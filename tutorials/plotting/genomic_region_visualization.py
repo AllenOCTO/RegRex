@@ -28,6 +28,12 @@
 # data** — no genome FASTA, GTF, or BigWig files are needed.  Predictions
 # come from running Enformer on a synthetic 196 608 bp sequence; gene
 # annotations and signal tracks are constructed in-memory.
+#
+# **Requirements:** one CUDA GPU with about 16 GB of memory (the CPU fallback works
+# but is much slower), and network access for the first run,
+# which downloads about 1 GB of Enformer weights from Hugging Face. Every signal here
+# is synthetic or simulated, so the figures show how to read each track type, not
+# biology at a real locus; the `chr7` coordinates only label the axes.
 
 # %% [markdown]
 # ## Setup
@@ -39,6 +45,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from IPython.display import Image, display
 from omegaconf import OmegaConf
 
 from regrex.data import SequenceData, generate_synthetic_sequence
@@ -106,6 +113,8 @@ with torch.no_grad():
 
 predictions_np = predictions[0].cpu().numpy()  # (output_bins, num_tracks)
 logger.info(f"Predictions shape: {predictions_np.shape}")
+assert predictions_np.shape == (OUTPUT_BINS, len(model.target_names["human"]))
+assert np.isfinite(predictions_np).all()
 
 # %% [markdown]
 # ## Compute attribution scores
@@ -126,14 +135,18 @@ scores, _ = contribution_scores(
 # scores: (1, 1, L, 4) — aggregate over bases → (L,) magnitude
 attributions_np = scores[0, 0].abs().sum(axis=-1).numpy()
 logger.info(f"Attribution shape: {attributions_np.shape}")
+assert attributions_np.shape == (INPUT_LENGTH,) and np.isfinite(attributions_np).all()
 
 # %% [markdown]
 # ## Simulate experimental tracks
 #
 # In real usage these come from BigWig files loaded via `extract_bigwig_values`.
 # Here we simulate:
-# - **targets_full** — model predictions plus Gaussian noise (stands in for a
-#   real experimental signal over the full 1536-bin input region)
+# - **targets_full** — a stand-in for a real experimental signal over the full
+#   1,536-bin input region. Enformer predicts only the central 896 bins, so the
+#   prediction plus Gaussian noise fills that central slice and noise alone fills
+#   the 320 cropped bins on each side. Keeping the slice aligned puts each simulated
+#   peak at the same genomic position as the predicted one.
 # - **phylop_scores** — random conservation-like scores
 
 # %%
@@ -141,16 +154,14 @@ n_input_bins = INPUT_LENGTH // BIN_SIZE  # 1536
 
 rng = np.random.default_rng(RANDOM_SEED)
 
-# Tile the 896-bin predictions up to 1536 bins and add noise
+# Place the 896 predicted bins in the matching central slice; noise only on the flanks
 pred_track = predictions_np[:, TARGET_IDX]  # (output_bins,)
-targets_full = np.abs(
-    np.interp(
-        np.linspace(0, 1, n_input_bins),
-        np.linspace(0, 1, OUTPUT_BINS),
-        pred_track,
-    )
-    + rng.normal(0, pred_track.std() * 0.3, n_input_bins)
-).clip(0)
+edge_crop_bins = (n_input_bins - OUTPUT_BINS) // 2  # 320 input bins cropped on each side
+noise_scale = pred_track.std() * 0.3
+targets_full = np.abs(rng.normal(0, noise_scale, n_input_bins))  # background signal
+center = slice(edge_crop_bins, edge_crop_bins + OUTPUT_BINS)
+targets_full[center] = np.abs(pred_track + rng.normal(0, noise_scale, OUTPUT_BINS))
+assert targets_full.shape == (n_input_bins,)
 
 phylop_scores = rng.normal(1.5, 0.8, n_input_bins).clip(0, 8)  # plausible PhyloP range
 
@@ -248,8 +259,13 @@ plt.show()
 # %% [markdown]
 # ## Multi-track genomic region plot
 #
-# `plot_genomic_region` assembles all tracks into a single figure and saves
-# it to `output_dir`.
+# `plot_genomic_region` assembles all tracks into a single figure, saves it to
+# `output_dir` and closes it; the cell then displays the saved PNG.
+#
+# Read it top to bottom: the grey flanks mark input that Enformer reads but does
+# not predict; the target and prediction rows should peak together inside the
+# central region; the attribution row shows which bases drive the prediction of
+# track 0. Look for attribution peaks near the motifs inserted at the centre.
 
 # %%
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -297,7 +313,9 @@ plot_genomic_region(
     ccre_tracks=None,
     bin_size=BIN_SIZE,
 )
-logger.info(f"Saved genomic region plot to {OUTPUT_DIR / 'genomic_region_simulated.png'}")
+region_png = OUTPUT_DIR / viz_cfg.output_file
+assert region_png.is_file()
+display(Image(filename=str(region_png)))
 
 # %% [markdown]
 # ## Variant effect plot
@@ -352,7 +370,6 @@ fig = plot_variant_effect(
     figsize_width=14,
     figsize_per_track=2.0,
 )
-plt.tight_layout()
 plt.show()
 
 logger.info("Tutorial complete.")

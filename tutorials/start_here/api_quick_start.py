@@ -26,7 +26,10 @@
 # cell types show a strong peak at its TSS, within fivefold of each other. These ratios
 # describe this checkpoint on these sequences; they are not thresholds every model must meet.
 #
-# **Requirements:** install RegRex first. This example needs network access for public
+# **Requirements:** install RegRex with the
+# [notebooks extra](../../../getting-started/installation/#from-github-into-your-own-project)
+# (`regrex-bio[notebooks]`, or `uv sync --extra notebooks` in a checkout), which provides
+# `pooch` for the checksum-verified download. This example needs network access for public
 # model weights and a checksum-verified sequence file under 1 MB. It uses a CUDA GPU when
 # one is available and the CPU otherwise. Tested on an NVIDIA H200: about one minute with
 # cached downloads and 6.5 GB peak GPU tensor allocation for the two sequences in one
@@ -90,8 +93,9 @@ loci = pd.read_csv(path, sep="\t", index_col="name").loc[["HBE1", "ACTB"]]
 # device placement for both sequences at once. Enformer has separate species heads, so
 # pass `species="human"`. Its 5,313 human tracks are listed by `load_target_metadata`;
 # we select the K562 and HepG2 CAGE tracks by their FANTOM5 library identifiers, because
-# descriptions alone need not be unique. `search_targets(r"^CAGE:.*K562")` finds the
-# candidates for another cell type. `inference_mode` avoids storing gradients for this
+# descriptions alone need not be unique. To find the candidates for another cell type, run
+# `from regrex.interpretation import search_targets` and then
+# `search_targets(r"^CAGE:.*K562")`. `inference_mode` avoids storing gradients for this
 # forward pass.
 #
 # The horizontal axis is the output-bin index, **not a genomic coordinate**. Each bin
@@ -162,6 +166,7 @@ pd.DataFrame(
 ).round(1)
 
 # %%
+# Peak GPU tensor memory of this run, as quoted in the requirements above (None on a CPU).
 {"peak_gpu_allocated_gb": torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else None}
 
 # %% [markdown]

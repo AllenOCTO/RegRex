@@ -39,18 +39,19 @@
 # 2. **In-silico mutagenesis (ISM)** predicts every substitution in the 318 bp tested
 #    fragment, which we compare with the measured effects.
 #
-# **Requirements.** One CUDA GPU with about 24 GB of memory, and network access for
+# **Requirements.** One CUDA GPU with at least 16 GB of memory, and network access for
 # the Enformer weights and under 1 MB of prepared data, both downloaded automatically.
 # On one NVIDIA L40S the notebook runs in about 4.5 minutes: IG takes about 1.5 minutes
 # (peak 14 GB allocated at `batch_size=1`) and ISM about 2 minutes (peak 23 GB at
-# `ISM_BATCH_SIZE = 8`; lower it on a smaller GPU).
+# `ISM_BATCH_SIZE = 8`). On a GPU with less than 30 GB the setup cell lowers
+# `ISM_BATCH_SIZE` to 4, which reduces ISM memory and does not change the scores.
 #
 # To run it, download [the notebook](attribution_validation_ldlr.ipynb) and open it in
-# a Jupyter environment where `regrex-bio` is installed, or execute it from a RegRex
-# checkout:
+# a Jupyter environment where `regrex-bio[notebooks]` is installed (the `notebooks` extra
+# provides `pooch` for the downloads), or execute it from a RegRex checkout:
 #
 # ```bash
-# uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
+# uv run --group tutorials --extra notebooks python scripts/tutorial_docs.py execute --execution gpu \
 #   --name attribution_validation_ldlr --output-dir executed
 # ```
 
@@ -105,12 +106,14 @@ plt.style.use(PUBLICATION_RC)  # the shared publication style for figures compos
 
 TRACK_INDEX = 5109  # FANTOM5 CAGE, HepG2 (CNhs12328)
 BINS = (447, 450)  # TSS bin 448 +/- 1, end exclusive
-ISM_BATCH_SIZE = 8  # mutants per forward pass; about 23 GB of GPU memory at 8
 
-if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_memory < 16e9:
-    message = "This tutorial needs a CUDA GPU with at least 16 GB of memory (24 GB at ISM_BATCH_SIZE = 8)."
+gpu_memory = torch.cuda.get_device_properties(0).total_memory if torch.cuda.is_available() else 0
+if gpu_memory < 16e9:
+    message = "This tutorial needs a CUDA GPU with at least 16 GB of memory."
     logger.error(message)
     raise RuntimeError(message)
+# Mutants per forward pass: 8 peaks at about 23 GB, so smaller GPUs run 4 at a time.
+ISM_BATCH_SIZE = 8 if gpu_memory >= 30e9 else 4
 
 # %% jupyter={"source_hidden": true}
 inputs = pooch.create(
@@ -425,6 +428,7 @@ def agreement(effects: np.ndarray) -> dict[str, float]:
 replicate = variants[variants["library"] == "LDLR.2"].merge(mpra, on=["position", "alt"], suffixes=("_2", ""))
 replicate_r = stats.pearsonr(replicate["log2_effect_2"], replicate["log2_effect"]).statistic
 pearson = agreement(predicted[0])["Pearson r"]
+assert np.isfinite(pearson) and pearson > 0.3, f"unexpectedly low agreement: Pearson r = {pearson:.3f}"
 logger.info(
     f"n = {len(mpra)} variants ({significant.sum()} with P < 1e-5); "
     f"library LDLR vs LDLR.2: Pearson r = {replicate_r:.3f} (n = {len(replicate)})"

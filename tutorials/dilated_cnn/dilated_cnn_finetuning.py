@@ -16,7 +16,7 @@
 #
 # This tutorial showcases the finetuning building blocks in regrex on a small,
 # fully synthetic example that runs anywhere (CPU, no downloads). It complements
-# `tutorials/dilated_cnn/dilated_cnn_inference.py`, which runs inference on a pretrained
+# [Dilated CNN inference](../dilated_cnn_inference/), which runs inference on a pretrained
 # model; here we take a (pretend-pretrained) `DilatedCNN` backbone and adapt it
 # to a **new task** with a **new head**.
 #
@@ -30,7 +30,9 @@
 # %% [markdown]
 # > **Note — this teaches the finetuning API, not a scientific result.**
 # > It uses fully synthetic data so it runs anywhere (CPU, no downloads). For
-# > finetuning on real data, see the
+# > finetuning on real data, see
+# > [Dilated CNN classification finetuning](../dilated_cnn_classification_finetuning/),
+# > which adapts the pretrained `BG-human-dilatedCNN` checkpoint to cortical enhancers, or the
 # > [AlphaGenome lentiMPRA tutorial](../alphagenome_mpra_finetuning/).
 
 # %% [markdown]
@@ -248,4 +250,4 @@ for epoch in range(n_epochs):
 #
 # Next steps: point the backbone at a real checkpoint via `load_model(...)`, and
 # swap the synthetic targets for a `ZarrDataModule` / scalar dataset to run the
-# full training pipeline (`regrex/train.py --config-name config_finetune_dilated_cnn`).
+# full training pipeline (`regrex-train --config-name config_finetune_dilated_cnn`).

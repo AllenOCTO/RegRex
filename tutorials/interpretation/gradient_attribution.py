@@ -41,11 +41,11 @@
 # minutes per promoter, with a peak of 13.5 GB allocated.
 #
 # To run it, download [the notebook](gradient_attribution.ipynb) and open it in a
-# Jupyter environment where `regrex-bio` is installed, or execute it from a RegRex
-# checkout:
+# Jupyter environment where `regrex-bio[notebooks]` is installed (the `notebooks` extra
+# provides `pooch` for the downloads), or execute it from a RegRex checkout:
 #
 # ```bash
-# uv run --group tutorials python scripts/tutorial_docs.py execute --execution gpu \
+# uv run --group tutorials --extra notebooks python scripts/tutorial_docs.py execute --execution gpu \
 #   --name gradient_attribution --output-dir executed
 # ```
 

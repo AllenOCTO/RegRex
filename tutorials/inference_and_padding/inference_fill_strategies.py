@@ -21,6 +21,12 @@
 #
 # See the [utility API](../../../api/utils/) and the
 # [inference guide](../../../guides/inference/#filling-short-sequences-at-inference).
+#
+# **Requirements:** one CUDA GPU with about 5 GB of memory (a CPU works but is much
+# slower), and network access for the first run,
+# which downloads about 1 GB of Enformer weights. The insert is random synthetic DNA,
+# so the bar heights show how much fill moves a prediction, not the activity of a
+# real enhancer.
 
 # %% [markdown]
 # ## Setup
@@ -57,7 +63,10 @@ STRATEGIES = ["pad_token", "N", "random", "dinucleotide_shuffle"]
 # %% [markdown]
 # ## Load a model from the zoo
 #
-# Any `BaseModel` works — swap in `borzoi-pretrained` or a checkpoint model.
+# Any `BaseModel` works — swap in `borzoi-pretrained` or a checkpoint model. `TRACKS`
+# and `load_target_metadata(SPECIES)` below are Enformer-specific: for another model,
+# pick track indices from its `model.target_names[SPECIES]` and label the bars with
+# those names.
 
 # %%
 model = load_model("enformer-pretrained", device=DEVICE)
@@ -103,11 +112,20 @@ for strategy in STRATEGIES:
 #
 # Same insert, different flanks: the predicted signal shifts with how the
 # context is filled.
+#
+# Each group is one CAGE track and each bar one fill. `pad_token` and `N` carry no
+# sequence, so they show the insert on its own; `random` and `dinucleotide_shuffle`
+# surround it with sequence-like DNA the model may read as context. When the bars in
+# a group differ a lot, the prediction depends on the context as much as on the
+# insert: report results under a fixed fill, and prefer `dinucleotide_shuffle` (a
+# composition-matched control) or `genomic` (the insert's real neighbourhood) for
+# biological comparisons.
 
 # %%
 descriptions = load_target_metadata(SPECIES).set_index("index").loc[TRACKS, "description"]
 labels = descriptions.str.removeprefix("CAGE:").str.rstrip(" ,_").str.wrap(24)  # readable tick labels
 table = pd.DataFrame({strategy: signals[strategy] for strategy in STRATEGIES}, index=labels.tolist())
+assert table.shape == (len(TRACKS), len(STRATEGIES)) and np.isfinite(table.to_numpy()).all()
 fig = plot_grouped_bars(
     table,
     ylabel="predicted signal (insert mean)",
@@ -150,7 +168,7 @@ logger.info(f"same seed identical: {torch.equal(a, b)}; different seed differs: 
 #     strategy_kwargs={"genome": GENOME, "chrom": "chr1", "start": 1_000_000,
 #                      "end": 1_000_000 + DESIGN_LENGTH},
 # )
-# y = model.predict_on_design(design, reduce="mean", target_tracks=TRACKS, fill=fill)
+# y = model.predict_on_design(design, species=SPECIES, reduce="mean", target_tracks=TRACKS, fill=fill)
 # ```
 #
 # To compare the spread across background loci, run `quiet_locus` once per locus

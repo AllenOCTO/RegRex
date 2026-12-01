@@ -24,7 +24,10 @@
 # and immune cells. For the region most specific to D1 matrix MSNs, the model also predicts
 # its highest accessibility in that cell type.
 #
-# **Requirements:** install RegRex. Runs on a CPU in about a minute (prediction takes about
+# **Requirements:** install RegRex with the
+# [notebooks extra](../../../getting-started/installation/#from-github-into-your-own-project)
+# (`regrex-bio[notebooks]`, or `uv sync --extra notebooks` in a checkout), which provides
+# `pooch` for the download. Runs on a CPU in about a minute (prediction takes about
 # 40 seconds; under a second on a GPU). Downloads the public 25 MB
 # [`BG-human-dilatedCNN`](https://huggingface.co/AllenInstitute/BG-human-dilatedCNN)
 # checkpoint and a checksum-verified 0.9 MB table of regions.
@@ -170,5 +173,6 @@ pearson.describe().round(3)
 # A model trained on accessibility atlases scores any 2,114 bp sequence the same way: pass
 # your own sequences to `SequenceData.from_model` in place of `regions["sequence"]`. To see
 # which bases drive a prediction, continue to the
-# [promoter-attribution tutorial](../gradient_attribution/); to adapt
-# this model to new data, see [Dilated CNN finetuning](../dilated_cnn_finetuning/).
+# [promoter-attribution tutorial](../gradient_attribution/); to adapt this same
+# `BG-human-dilatedCNN` checkpoint to real enhancers, see
+# [Dilated CNN classification finetuning](../dilated_cnn_classification_finetuning/).

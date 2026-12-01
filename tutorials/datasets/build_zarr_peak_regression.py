@@ -27,8 +27,7 @@
 #
 # | Stage | Call | What it does |
 # | --- | --- | --- |
-# | Build | `Data.from_bigwigs(...)` | Reads FASTA + BED + bigWigs into a dataset |
-# | Write | `data.to_zarr(path)` | Persists the dataset as a `.zarr` store |
+# | Build | `Data.from_bigwigs(..., output=path)` | Reads FASTA + BED + bigWigs into a `.zarr` store on disk |
 # | Summarise | `data.preview()` | Counts, input length, target shapes, missing declarations |
 # | Score | `data.compute_specificity(persist=True)` | Saves scores and flags on the stored regions |
 
@@ -40,6 +39,11 @@
 # FASTA and its index (3.3 GB), the merged peaks (20 MB) and 19 per-cell-type bigWigs (6.8 GB).
 # `pooch` checks each file's SHA-256 and caches it, so later runs reuse the downloads. Set
 # `REGREX_DATA_CACHE` to choose the cache directory; the default is your user cache.
+#
+# **Requirements:** install RegRex with the
+# [notebooks extra](../../../getting-started/installation/#from-github-into-your-own-project)
+# (`regrex-bio[notebooks]`, or `uv sync --extra notebooks` in a checkout), which provides `pooch`.
+# Runs on a CPU; allow about 10 GB of disk for the downloads plus space for the built store.
 
 # %%
 from pathlib import Path
@@ -114,6 +118,14 @@ print(f"{len(bigwigs)} tracks:", ", ".join(bigwigs))
 #   per track, so every example produces one number per cell type.
 # - `shift_pad` keeps 3 extra bases on each side so you can later jitter the input left or right as
 #   a data augmentation, without having to re-read the genome.
+# - `track_strands` declares each track's strand. snATAC-seq bigWigs are unstranded, so every
+#   track gets `"."`. Training reads this declaration before it enables reverse-complement
+#   augmentation: flipping the DNA of a stranded (`+`/`-`) track would also require swapping it
+#   with its opposite-strand partner, so a store without strands stops a reverse-complement run
+#   with `strandedness is undeclared`.
+# - `output` writes the store straight to disk in bounded batches instead of holding the whole
+#   dataset in memory. The build never overwrites: re-running over an existing path raises
+#   `FileExistsError`, so delete `zarr/M1/human/M1_human` first to rebuild.
 
 # %%
 data = Data.from_bigwigs(
@@ -127,8 +139,9 @@ data = Data.from_bigwigs(
     target_alignment="bp_centered",  # center the measured region in the DNA sequence
     shift_pad=3,  # enable optional input shifting by up to 3 extra bases
     target_metadata={"target": {"kind": "continuous"}},  # bigWig signal, not class labels
+    track_strands=dict.fromkeys(bigwigs, "."),  # snATAC-seq signal is unstranded
+    output=zarr_root,  # build directly on disk; never overwrites an existing store
 )
-data = data.to_zarr(zarr_root)
 print("Store written to", zarr_root)
 
 # %% [markdown]
