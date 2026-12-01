@@ -256,7 +256,10 @@ canonical encoding from `regrex.utils.sequence_encoding`:
   small, so such a model passes however incomplete its attributions are. The log therefore also
   gives the gap relative to the size of the attributions, which does not depend on the output
   scale, and a warning is logged, without raising, when that exceeds the tolerance although
-  the residual passed. Treat that warning as "completeness could not be confirmed".
+  the residual passed. Treat that warning as "completeness could not be confirmed". A residual
+  that is not finite means a prediction or an attribution was NaN or infinite, so the scores of
+  that sequence are unusable: `"report"` logs a warning that names the affected sequences and
+  `"strict"` raises.
 - **`content_mask`** `(B, L)` is optional. Mask-aware models receive it with every evaluated
   row, and positions it marks as fill are held fixed in the references and score zero. A plain
   `nn.Module` cannot be handed the mask, but its fill positions are held fixed and score zero

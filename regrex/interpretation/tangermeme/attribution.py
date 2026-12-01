@@ -36,6 +36,9 @@ COMPLETENESS_MODES: tuple[str, ...] = get_args(Completeness)
 #: absolute threshold tangermeme warns at.
 COMPLETENESS_TOLERANCE = 1e-3
 
+#: How many batch indices of sequences with non-finite residuals the completeness report lists.
+_NON_FINITE_INDICES_SHOWN = 10
+
 #: Prediction difference below which the completeness residual stops being relative. The gap
 #: is divided by ``max(|prediction difference|, COMPLETENESS_DIFFERENCE_FLOOR)``, so a
 #: difference that is zero up to rounding does not turn rounding error into a large residual.
@@ -173,7 +176,9 @@ def deep_lift_shap(
             and score zero.
         completeness: ``"report"`` (default) logs the residuals; ``"strict"`` also raises
             when any residual exceeds ``completeness_tolerance``; ``"off"`` skips the extra
-            forward passes (one per sequence and reference) the residuals need.
+            forward passes (one per sequence and reference) the residuals need. A residual
+            that is not finite, from a NaN or infinite prediction or attribution, is a
+            warning under ``"report"`` and an error under ``"strict"``.
         completeness_tolerance: Largest residual ``"strict"`` accepts, relative to the
             prediction difference it should equal (floored at 1 in absolute terms). Below a
             prediction difference of 1 the residual is an absolute gap, which a model with
@@ -190,7 +195,7 @@ def deep_lift_shap(
         ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
             N nor padding, ``target`` is out of range for the species, a module is a subclass
             of a rescale-rule module, a rescale-rule module runs more than once per forward pass, or ``completeness`` is ``"strict"`` and a
-            residual exceeds the tolerance.
+            residual exceeds the tolerance or is not finite.
 
     Examples:
         >>> from regrex.interpretation import deep_lift_shap
@@ -665,10 +670,11 @@ def relative_completeness_residuals(
     The summed absolute attribution is used rather than the prediction difference alone
     because the difference is often a small remainder of large positive and negative
     attributions; dividing by it would report rounding error as incompleteness. A sequence
-    with no gap is 0 also when it has no attribution at all.
+    with no gap is 0 also when it has no attribution at all. A gap that is not finite, from a
+    NaN or infinite prediction or attribution, stays non-finite rather than reading as complete.
     """
     size = torch.maximum(attributions.to(torch.float32).abs().sum(dim=(1, 2)), predicted_difference.abs())
-    return torch.where(gap > 0, gap / size.clamp(min=torch.finfo(torch.float32).tiny), torch.zeros_like(gap))
+    return torch.where(gap == 0, torch.zeros_like(gap), gap / size.clamp(min=torch.finfo(torch.float32).tiny))
 
 
 def completeness_residuals(
@@ -700,7 +706,45 @@ def _report_completeness(
     """Log the floored residuals ``(B,)``; raise on them when strict; warn when only the floor let them pass.
 
     ``relative`` ``(B,)`` are the same gaps from :func:`relative_completeness_residuals`.
+
+    A residual that is not finite means a prediction or an attribution was NaN or infinite, so
+    the scores of that sequence are unusable: strict raises and report warns, and the finite
+    residuals above the tolerance are counted in the same message. Comparisons with NaN are
+    False, so this is tested before the maximum is taken.
     """
+    finite = torch.isfinite(residuals) & torch.isfinite(relative)
+    if not bool(finite.all()):
+        affected = torch.nonzero(~finite).flatten().tolist()
+        shown = ", ".join(str(b) for b in affected[:_NON_FINITE_INDICES_SHOWN])
+        if len(affected) > _NON_FINITE_INDICES_SHOWN:
+            shown = f"{shown}, ..."
+        message = (
+            f"Completeness residuals are not finite for {len(affected)} of {residuals.numel()} sequence(s) "
+            f"(batch index {shown}): the model's prediction for the sequence or one of its references, or the "
+            "attributions, contain NaN or infinity, so the scores of these sequences are unusable. Check the "
+            "model output on these sequences and their shuffled references (for example a logarithm or division "
+            "of a non-positive value, or overflow in reduced precision), then rerun."
+        )
+        n_finite = int(finite.sum())
+        if n_finite:
+            finite_residuals = residuals[finite]
+            over = int((finite_residuals > tolerance).sum())
+            message = (
+                f"{message} Of the {n_finite} finite residual(s): max {float(finite_residuals.max()):.2e}, "
+                f"mean {float(finite_residuals.mean()):.2e} (tolerance {tolerance:.0e}); "
+                f"{over} sequence(s) exceed the tolerance"
+            )
+            if over:
+                message = (
+                    f"{message}, so some operation in the model also has no DeepLIFT rescale rule "
+                    "(see the module warning above, or a functional nonlinearity)"
+                )
+            message = f"{message}."
+        if completeness == "strict":
+            logger.error(message)
+            raise ValueError(message)
+        logger.warning(message)
+        return
     worst = float(residuals.max())
     message = (
         f"Completeness residuals over {residuals.numel()} sequence(s): max {worst:.2e}, "
