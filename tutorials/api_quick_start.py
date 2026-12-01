@@ -11,9 +11,6 @@
 #     name: python3
 # ---
 
-# Imports follow the notebook sections where they are introduced.
-# ruff: noqa: E402
-
 # %% [markdown]
 # # Python quick start: from DNA to a plot
 #

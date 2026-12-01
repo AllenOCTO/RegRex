@@ -174,17 +174,6 @@ def _source_notebook(spec: TutorialSpec) -> nbformat.NotebookNode:
     return notebook
 
 
-def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
-    import nbformat
-
-    if spec.execution in {"blocked", "manual"}:
-        detail = spec.reason
-    else:
-        detail = f"Requires {spec.execution.upper()} execution; review the prerequisites before running."
-    text = f"> **Tutorial execution status:** This notebook has not been executed. {detail}"
-    return nbformat.v4.new_markdown_cell(text)
-
-
 def _tutorial_directory() -> Traversable:
     packaged = files("regrex").joinpath("_tutorial_sources")
     if packaged.is_dir():
@@ -236,9 +225,8 @@ def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]
             notebooks = [_source_notebook(spec) for spec in specs]
             tutorial_names = {spec.name for spec in specs}
             output_dir.mkdir(parents=True, exist_ok=True)
-            for spec, notebook, output in zip(specs, notebooks, outputs, strict=True):
+            for notebook, output in zip(notebooks, outputs, strict=True):
                 _rewrite_exported_links(notebook, tutorial_names)
-                notebook.cells.insert(0, _status_cell(spec))
                 with output.open("w" if overwrite else "x", encoding="utf-8") as handle:
                     nbformat.write(notebook, handle)
                 logger.info("Exported tutorial %s", output)

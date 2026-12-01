@@ -34,10 +34,10 @@ def test_export_converts_cells_without_executing(tutorial_source: Path, tmp_path
 
     notebook = nbformat.read(output, as_version=4)
     nbformat.validate(notebook)
-    assert notebook.cells[1].source == "# Example"
-    assert notebook.cells[2].source == "raise RuntimeError('Do not execute during export')"
-    assert notebook.cells[2].outputs == []
-    assert notebook.cells[2].execution_count is None
+    assert notebook.cells[0].source == "# Example"
+    assert notebook.cells[1].source == "raise RuntimeError('Do not execute during export')"
+    assert notebook.cells[1].outputs == []
+    assert notebook.cells[1].execution_count is None
     metadata = notebook.metadata["regrex_tutorial"]
     assert metadata["source_sha256"] == tutorials._source_hash(tutorial_source / "example.py")
 
@@ -60,18 +60,18 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
     tutorials.export_tutorials(tmp_path / "notebooks")
     notebook = nbformat.read(tmp_path / "notebooks" / "example.ipynb", as_version=4)
 
-    assert "[Companion](companion.ipynb#section)" in notebook.cells[1].source
+    assert "[Companion](companion.ipynb#section)" in notebook.cells[0].source
     assert "[Guide](https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/training/#multi-gpu-training)" in (
-        notebook.cells[1].source
+        notebook.cells[0].source
     )
-    assert "[API](https://reimagined-lamp-kznyv6q.pages.github.io/dev/api/utils/)" in notebook.cells[1].source
-    assert "[External](https://example.com/)" in notebook.cells[1].source
-    assert "[Anchor](#section)" in notebook.cells[1].source
+    assert "[API](https://reimagined-lamp-kznyv6q.pages.github.io/dev/api/utils/)" in notebook.cells[0].source
+    assert "[External](https://example.com/)" in notebook.cells[0].source
+    assert "[Anchor](#section)" in notebook.cells[0].source
     assert "[Installation](https://reimagined-lamp-kznyv6q.pages.github.io/dev/getting-started/installation/)" in (
-        notebook.cells[1].source
+        notebook.cells[0].source
     )
-    assert "[Unknown](../unknown/)" in notebook.cells[1].source
-    assert notebook.cells[2].source == 'text = "[Companion](../companion/)"'
+    assert "[Unknown](../unknown/)" in notebook.cells[0].source
+    assert notebook.cells[1].source == 'text = "[Companion](../companion/)"'
     assert (tmp_path / "notebooks" / "companion.ipynb").is_file()
 
 
@@ -86,9 +86,7 @@ def test_export_preserves_execution_requirements(tutorial_source: Path, tmp_path
 
     notebook = nbformat.read(output, as_version=4)
     assert notebook.metadata["regrex_tutorial"]["execution"] == execution
-    assert "has not been executed" in notebook.cells[0].source
-    expected = "GPU" if execution == "gpu" else "Requires private data or external side effects."
-    assert expected in notebook.cells[0].source
+    assert all("execution status" not in cell.source for cell in notebook.cells)
 
 
 def test_export_checks_all_conflicts_before_writing(tutorial_source: Path, tmp_path: Path) -> None:

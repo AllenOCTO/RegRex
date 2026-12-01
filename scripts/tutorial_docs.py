@@ -16,7 +16,6 @@ from regrex.tutorials import (
     TutorialSpec,
     _source_hash,
     _source_notebook,
-    _status_cell,
     load_manifest,
 )
 from regrex.utils.logger import setup_logger
@@ -31,6 +30,15 @@ FIGURE_MIME_TYPES = {
     ".svg": "image/svg+xml",
     ".webp": "image/webp",
 }
+
+
+def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
+    if spec.execution in {"blocked", "manual"}:
+        detail = spec.reason
+    else:
+        detail = f"Requires {spec.execution.upper()} execution; review the prerequisites before running."
+    text = f"> **Tutorial execution status:** This notebook has not been executed. {detail}"
+    return nbformat.v4.new_markdown_cell(text)
 
 
 def _validate_executed_notebook(spec: TutorialSpec, notebook_path: Path) -> nbformat.NotebookNode:
