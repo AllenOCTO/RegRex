@@ -40,6 +40,12 @@
   --regrex-border: #d9d7ca;
   --regrex-rule: #879781;
   --regrex-focus: #315133;
+  --regrex-badge-hydra-fg: #315133;
+  --regrex-badge-hydra-bg: #3151331f;
+  --regrex-badge-hydra-border: #31513359;
+  --regrex-badge-api-fg: #7a4a1e;
+  --regrex-badge-api-bg: #7a4a1e1f;
+  --regrex-badge-api-border: #7a4a1e59;
 }
 
 [data-md-color-scheme="slate"] {
@@ -74,6 +80,12 @@
   --regrex-border: #4b554c;
   --regrex-rule: #768870;
   --regrex-focus: #b9cbb0;
+  --regrex-badge-hydra-fg: #c3d4ba;
+  --regrex-badge-hydra-bg: #c3d4ba1f;
+  --regrex-badge-hydra-border: #c3d4ba66;
+  --regrex-badge-api-fg: #e9c383;
+  --regrex-badge-api-bg: #e9c3831f;
+  --regrex-badge-api-border: #e9c38366;
 }
 
 /* Distinguish the current page and section without relying on color alone. */
@@ -197,6 +209,34 @@
   background: #fcedcd;
   border-radius: 0.5rem;
   padding: 0.75rem;
+}
+
+/* Section landing pages reuse the home hero at a smaller scale. Unlike the home
+   page they keep the navigation and the table of contents beside them, so the
+   full-size pixel title and mascot would leave the copy nowhere to go. */
+.regrex-hero--section {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
+  gap: 1.5rem;
+  padding: 0.5rem 0 1.5rem;
+}
+
+.md-typeset .regrex-hero--section h1 {
+  font-size: clamp(1.3rem, 2.6vw, 2rem);
+}
+
+.md-typeset .regrex-hero--section .regrex-tagline {
+  margin: 0.6rem 0 0.9rem;
+  font-size: clamp(0.6rem, 1vw, 0.8rem);
+}
+
+.regrex-hero--section .regrex-mascot {
+  max-width: 13rem;
+}
+
+@media (max-width: 40em) {
+  .regrex-hero--section .regrex-mascot {
+    max-width: 10rem;
+  }
 }
 
 .feature-grid {
@@ -400,5 +440,372 @@
   .md-typeset .regrex-pose {
     max-width: 8rem;
     justify-self: center;
+  }
+}
+
+/* Interface badges in the sidebar: which interface a page actually uses.
+   Tagging lives in `extra.interface_badges` in mkdocs.yml; the markup is added
+   by javascripts/nav-badges.js. */
+.nav-badge-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  gap: 0.15rem;
+  /* Pushed to the row's right edge, so badges line up in a column of their own
+     instead of starting at a different point on every row. */
+  margin-left: auto;
+  padding-left: 0.4rem;
+  vertical-align: baseline;
+}
+
+/* Keep every row on one flex line. Wrapping was how badges avoided being
+   clipped before the label could shrink; now it only pushes the badge below a
+   long title and out of its column. */
+.md-sidebar--primary .md-nav__link {
+  flex-wrap: nowrap;
+  /* Hold the badge level with the title's first line, not centred against a
+     title that runs to two or three. */
+  align-items: flex-start;
+}
+
+/* The badge group's auto margin claims the row's free space, so an expand or
+   table-of-contents chevron ends up flush against the title. Give it room. */
+.md-sidebar--primary .md-nav__link > .md-nav__icon {
+  margin-left: 0.25rem;
+}
+
+.md-sidebar--primary .md-nav__link > .md-ellipsis {
+  /* Shrinks when the row is tight, but does not grow: the leftover width is
+     what `margin-left: auto` on the badge group uses to reach the edge. */
+  flex: 0 1 auto;
+  min-width: 0;
+  /* Wrap instead of clipping. Sharing the row with a badge leaves less width,
+     and Material's default would cut the title off mid-word ("Classificati…")
+     rather than carry it to a second line. */
+  white-space: normal;
+  text-overflow: clip;
+  overflow: visible;
+}
+
+.nav-badge {
+  display: inline-block;
+  padding: 0 0.25em;
+  border: 1px solid var(--regrex-border);
+  border-radius: 0.15rem;
+  font-size: 0.5rem;
+  font-weight: 700;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  /* Keep the badge from inheriting the active link's heavier weight. */
+  font-feature-settings: "tnum";
+}
+
+.nav-badge--hydra {
+  color: var(--regrex-badge-hydra-fg);
+  background-color: var(--regrex-badge-hydra-bg);
+  border-color: var(--regrex-badge-hydra-border);
+}
+
+.nav-badge--api {
+  color: var(--regrex-badge-api-fg);
+  background-color: var(--regrex-badge-api-bg);
+  border-color: var(--regrex-badge-api-border);
+}
+
+/* The active entry is already bold and tinted; keep badges from competing. */
+.md-nav__link--active .nav-badge {
+  opacity: 0.9;
+}
+
+/* The same badges beside an `{ .interface-tag }` link in the page body. The
+   sidebar rules lean on the row being a flex container; in prose the group is
+   just an inline run, so it drops the auto margin that reached a row's right
+   edge and sizes itself against body text rather than the smaller nav text. */
+.md-typeset .nav-badge-group--inline {
+  margin-left: 0;
+  padding-left: 0.3rem;
+  gap: 0.2rem;
+  vertical-align: 0.05em;
+}
+
+.md-typeset .nav-badge-group--inline .nav-badge {
+  font-size: 0.55rem;
+}
+
+@media screen and (max-width: 76.1875em) {
+  /* The drawer nav has roomier rows, so align badges with the larger text. */
+  .nav-badge {
+    font-size: 0.56rem;
+  }
+}
+
+/* Below Material's drawer breakpoint the navigation slides to a separate panel
+   per level, so reaching a tutorial means drilling in and backing out again.
+   Expand sections in place instead: the drawer becomes one scrollable tree that
+   matches the wide-screen sidebar, and Material already marks the active page's
+   ancestors as open, so the drawer lands on the current page. */
+@media screen and (max-width: 76.1875em) {
+  .md-nav--primary .md-nav__item--nested > .md-nav:not(.md-nav--secondary) {
+    position: static;
+    display: none;
+    height: auto;
+    transform: none;
+    opacity: 1;
+    background-color: transparent;
+    transition: none;
+  }
+
+  .md-nav--primary .md-nav__toggle:checked ~ .md-nav:not(.md-nav--secondary) {
+    display: block;
+  }
+
+  /* Each sliding panel carried a back link as its header; inline sections need none. */
+  .md-nav--primary .md-nav__item--nested > .md-nav > .md-nav__title {
+    display: none;
+  }
+
+  /* The chevron pointed into a sub-panel; turn it down to mean "expanded". */
+  .md-nav--primary .md-nav__item--nested > .md-nav__link .md-nav__icon,
+  .md-nav--primary .md-nav__item--nested > .md-nav__container .md-nav__icon {
+    transition: transform 0.2s;
+  }
+
+  .md-nav--primary
+    .md-nav__toggle:checked
+    ~ .md-nav__link
+    .md-nav__icon,
+  .md-nav--primary
+    .md-nav__toggle:checked
+    ~ .md-nav__container
+    .md-nav__icon {
+    transform: rotate(90deg);
+  }
+
+  /* Indent each level, and mark it, so the tree stays readable when open. */
+  .md-nav--primary .md-nav__item--nested > .md-nav > .md-nav__list {
+    margin-left: 0.6rem;
+    border-left: 1px solid var(--regrex-border);
+  }
+
+  /* Set the top-level sections apart. Without this an expanded section's last
+     entry sits flush against the next section's label, and the two read as one
+     list: in the sidebar, "Hugging Face Hub" looked like a sibling of "Guides"
+     rather than the last tutorial. Only the outermost level gets the gap, so
+     nested groups stay tight. */
+  .md-nav--primary > .md-nav__list > .md-nav__item {
+    margin-top: 0.4rem;
+  }
+
+  .md-nav--primary
+    > .md-nav__list
+    > .md-nav__item--nested
+    > .md-nav
+    > .md-nav__list {
+    /* Larger than the gap between collapsed sections, so the end of an open
+       section reads as a break rather than another row. Adjacent margins
+       collapse, so this is the whole gap, not an addition to it. */
+    margin-bottom: 1rem;
+  }
+}
+
+/* Compact in-page jump buttons. The homepage hides its table of contents, so
+   these stand in as section navigation and should not compete with the hero's
+   call to action. */
+.md-typeset .md-button.regrex-jump {
+  padding: 0.3em 1em;
+  font-size: 0.6rem;
+}
+
+/* API reference summary tables.
+
+   Each table is a two-column list of symbol and docstring summary. Markdown
+   requires a header row, but there is nothing to label, so the empty row is
+   hidden rather than rendered as a blank band above every table. */
+.md-typeset .api-summary thead {
+  display: none;
+}
+
+/* Fixed layout so the symbol column is a predictable share of the width.
+   Left to size itself, it either collapses (once wrapping is allowed, the
+   browser shrinks it to the narrowest break) or forces the table wider than
+   the page (when wrapping is not). */
+.md-typeset .api-summary table {
+  /* Material renders tables as inline-block so wide ones can scroll, which
+     makes both `width` and `table-layout` inert here. These tables are two
+     columns of known shape and should simply fill the page. */
+  display: table;
+  width: 100%;
+  table-layout: fixed;
+}
+
+.md-typeset .api-summary td:first-child {
+  width: 34%;
+  /* Fully qualified names are one long token; let them break rather than
+     spill out of the cell. */
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+.md-typeset .api-summary td:last-child {
+  vertical-align: top;
+}
+
+@media screen and (max-width: 44.9375em) {
+  /* No room for two columns on a phone: stack the whole table so each symbol
+     gets the full width and its summary sits underneath. */
+  .md-typeset .api-summary table,
+  .md-typeset .api-summary tbody,
+  .md-typeset .api-summary tr {
+    display: block;
+    width: auto;
+  }
+
+  .md-typeset .api-summary td:first-child,
+  .md-typeset .api-summary td:last-child {
+    display: block;
+    width: auto;
+    border-top: none;
+  }
+
+  .md-typeset .api-summary td:first-child {
+    padding-bottom: 0;
+  }
+
+  .md-typeset .api-summary td:last-child {
+    padding-top: 0.1rem;
+  }
+
+  /* One rule between entries, now that the row is no longer a table row. */
+  .md-typeset .api-summary tr + tr {
+    border-top: 0.05rem solid var(--regrex-border);
+  }
+}
+
+/* Permanent sidebar below Material's 1220px breakpoint.
+
+   Material hides the sidebar behind the hamburger below 76.25em, which means
+   anything short of a wide desktop window — a docs pane beside an editor, a
+   tablet, a split screen — loses the navigation entirely. The drawer markup is
+   already a usable tree thanks to the accordion rules above, so rather than
+   rebuild the wide-screen sidebar this docks that drawer open and takes it out
+   of the off-canvas layer.
+
+   The floor is 45em (720px): the sidebar is 12.1rem wide, so below that it
+   would leave too little room for the content and the drawer is the better
+   answer. Phones keep the hamburger. */
+@media screen and (min-width: 45em) and (max-width: 76.1875em) {
+  /* Out of the fixed off-canvas layer and back into the page flow. */
+  .md-sidebar--primary {
+    position: sticky;
+    top: 2.4rem;
+    left: 0;
+    z-index: 1;
+    width: 12.1rem;
+    height: auto;
+    padding: 1.2rem 0;
+    background-color: transparent;
+    box-shadow: none;
+    transition: none;
+    align-self: flex-start;
+  }
+
+  /* Neutralise the open-drawer slide, so toggling it changes nothing. */
+  [data-md-toggle="drawer"]:checked ~ .md-container .md-sidebar--primary {
+    box-shadow: none;
+    transform: none;
+  }
+
+  /* The drawer pinned its scroll area to the viewport; bound it to the sidebar. */
+  .md-sidebar--primary .md-sidebar__scrollwrap {
+    position: static;
+    margin: 0 0.2rem;
+    max-height: calc(100vh - 4.8rem);
+    overflow-y: auto;
+    scroll-snap-type: none;
+  }
+
+  .md-nav--primary,
+  .md-nav--primary .md-nav {
+    position: static;
+    height: auto;
+    background-color: transparent;
+  }
+
+  .md-nav--primary .md-nav__title ~ .md-nav__list {
+    overflow: visible;
+    box-shadow: none;
+    scroll-snap-type: none;
+  }
+
+  /* Drawer chrome: the site-name header and the button that opened it. */
+  .md-nav--primary > .md-nav__title,
+  .md-header__button[for="__drawer"] {
+    display: none;
+  }
+
+  /* Drawer rows are sized for touch and ruled with borders; the permanent
+     sidebar is read at a glance, so match the wide-screen scale instead. */
+  .md-nav--primary .md-nav__item {
+    border-top: none;
+  }
+
+  .md-nav--primary .md-nav__item,
+  .md-nav--primary .md-nav__title {
+    font-size: 0.7rem;
+    line-height: 1.3;
+  }
+
+  .md-nav--primary .md-nav__link {
+    padding: 0.2rem 0.8rem;
+  }
+
+  .nav-badge {
+    font-size: 0.5rem;
+  }
+
+  /* `toc.integrate` puts the current page's table of contents in this sidebar.
+     In the drawer it is a slide-in panel: positioned absolutely, hidden with
+     opacity and pushed offscreen. Docking the sidebar returned it to the flow
+     while it was still invisible, leaving a blank ~360px gap under the current
+     page. Open it in place, which is what the wide layout does with it. */
+  .md-nav--integrated
+    > .md-nav__list
+    > .md-nav__item--active
+    .md-nav--secondary {
+    display: block;
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    margin-bottom: 1.25em;
+    border-left: 0.05rem solid var(--md-primary-fg-color);
+  }
+
+  .md-nav--integrated
+    > .md-nav__list
+    > .md-nav__item--active
+    .md-nav--secondary
+    > .md-nav__list {
+    padding-bottom: 0;
+    overflow: visible;
+  }
+
+  /* The panel's own "On this page" header, and the chevron that used to open
+     it: the contents are always open now, so the control does nothing.
+     `md-nav__link--active` is only ever the current page, so this leaves the
+     expand chevrons on section rows alone. */
+  .md-nav--integrated
+    > .md-nav__list
+    > .md-nav__item--active
+    .md-nav--secondary
+    > .md-nav__title,
+  .md-nav--primary .md-nav__link--active > .md-nav__icon {
+    display: none;
+  }
+
+  /* Keep the content clear of the sidebar, as Material does when wide. */
+  [dir="ltr"] .md-sidebar--primary:not([hidden]) ~ .md-content > .md-content__inner {
+    margin-left: 1.2rem;
   }
 }
