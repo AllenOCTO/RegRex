@@ -85,6 +85,10 @@
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
+         <loc>https://allenocto.github.io/RegRex/api/reference/regrex.VariantProfiles/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
          <loc>https://allenocto.github.io/RegRex/api/reference/regrex.api.data.Data.compute_specificity/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
@@ -686,6 +690,10 @@
     </url>
     <url>
          <loc>https://allenocto.github.io/RegRex/api/reference/regrex.interpretation.variant_effects.predict_variant_effects/</loc>
+         <lastmod>2026-12-01</lastmod>
+    </url>
+    <url>
+         <loc>https://allenocto.github.io/RegRex/api/reference/regrex.interpretation.variant_effects.predict_variant_profiles/</loc>
          <lastmod>2026-12-01</lastmod>
     </url>
     <url>
