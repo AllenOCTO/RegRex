@@ -526,15 +526,13 @@ same space.
     `forward_onehot()`. Standard training runs and scalar MPRA adapter runs are
     unaffected.
 
-    `prediction_space` is not stored in Lightning checkpoints — it comes from
-    the Hydra config at load time. `model=alphagenome_from_checkpoint` has no
-    `prediction_space` option, so a checkpoint reloaded through it always
-    predicts in the default `experimental` space. To continue a run trained with
-    `model.prediction_space=model`, keep `model=alphagenome
-    model.prediction_space=model` and resume with
-    `+resume_from_checkpoint=/path/to/last.ckpt`. When finetuning the pretrained
-    weights with `--config-name config_finetune_alphagenome`, set
-    `finetuning.pretrained_model.prediction_space=model`.
+    Lightning checkpoints save the model configuration, including
+    `prediction_space`, and `model=alphagenome_from_checkpoint` rebuilds the model
+    from it. A checkpoint trained with `model.prediction_space=model` therefore
+    still returns model-space values after reloading; check `model.prediction_space`
+    on the loaded model before comparing its outputs with BigWig targets. When
+    finetuning the pretrained weights with `--config-name config_finetune_alphagenome`,
+    choose the space with `finetuning.pretrained_model.prediction_space`.
 
 ## Key configuration options
 

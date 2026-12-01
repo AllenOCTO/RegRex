@@ -23,7 +23,7 @@ Allen Institute users can start from a baseline RegRex capsule on the
 
 RegRex cannot be set up interactively because of the complexity and size of its dependencies. Add the following to your capsule's Dockerfile:
 
-```bash
+```dockerfile
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \

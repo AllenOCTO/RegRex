@@ -300,9 +300,8 @@ changing scoring batch size. Disabling it allowed saved predictions and fresh
 single-candidate predictions to agree within `rtol=1e-4, atol=1e-5`. Check this
 agreement for your model and record the precision settings alongside its revision.
 
-A BG-human comparison, logged to a W&B project such as
-`https://wandb.ai/<your-wandb-entity>/bg-human-design-duet`, runs both methods on
-`AllenInstitute/BG-human-dilatedCNN`, with Astrocyte,
+The BG-human comparison runs both methods on `AllenInstitute/BG-human-dilatedCNN`;
+log your own runs to `https://wandb.ai/<your-wandb-entity>/<project>`. It uses Astrocyte,
 `SN_SOX6_Dopa` and `STRd_D1_Matrix_MSN` as separate targets. Each trial scores all
 58 other cell types as competitors. Run artifacts include the pinned checkpoint
 recipe, executable driver, saved generation record and predictions in a second
@@ -530,14 +529,15 @@ For single-model configs, see `conf/generator/ledidi_example.yaml`.
 
 ## Target tracks
 
-The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. You can design for any of Enformer's 5,313 human output tracks:
+The example config (`conf/generator/ledidi_example.yaml`) targets two DNASE tracks. You can design for any of Enformer's 5,313 human output tracks. Remove the preset's targets with `~` before adding your own; `++` would merge your tracks into the preset's two:
 
 ```bash
 uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
-    "++generator.target_configs.track_targets={DNASE_K562__ENCFF413AHU: 4.0, DNASE_GM12878__ENCFF915DFR: 0.0}" \
+    "~generator.target_configs.track_targets" \
+    "+generator.target_configs.track_targets={DNASE_K562__ENCFF413AHU: 4.0, DNASE_GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
 
@@ -593,7 +593,8 @@ uv run python regrex/generate.py \
     data=generate/fasta \
     data.file_path=/path/to/sequence.fa \
     loss@generator.method_params.output_loss=poisson \
-    "++generator.target_configs.track_targets={DNASE_K562__ENCFF413AHU: 4.0, DNASE_GM12878__ENCFF915DFR: 0.0}" \
+    "~generator.target_configs.track_targets" \
+    "+generator.target_configs.track_targets={DNASE_K562__ENCFF413AHU: 4.0, DNASE_GM12878__ENCFF915DFR: 0.0}" \
     name=k562_high_gm12878_low
 ```
 

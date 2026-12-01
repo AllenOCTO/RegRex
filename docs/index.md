@@ -46,8 +46,8 @@ to adapt an example to your model, data, or compute environment.
 
 **New to the Python API?** [List available models and go from real DNA to a plot](getting-started/quick-start.md#python-api-from-dna-to-a-plot)
 with pretrained Enformer, HBE1 and ACTB sequences, and named K562/HepG2 tracks. The prediction example
-runs on a CUDA GPU or a CPU (about 6 GB RAM) with public downloads and no W&B login; listing models
-does not download weights.
+runs on a CUDA GPU or a CPU (about 6 GB RAM and 2 minutes on 4 cores, after a one-time weight
+download) with no W&B login; listing models does not download weights.
 
 Start from a biological question. The links below take you to worked tutorials
 or a focused guide, with data and compute requirements stated up front.

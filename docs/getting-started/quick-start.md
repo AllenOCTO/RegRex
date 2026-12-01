@@ -113,11 +113,13 @@ uv run python regrex/train.py \
 
 Switch entire config sections using group overrides. The lines below are override
 fragments, not standalone commands: append them to a complete command such as the
-one above, which already sets `name`, `data`, and `datamodule`.
+one above, which already sets `name`, `data`, and `datamodule`. A later override of
+the same group replaces the earlier one.
 
 ```text
-# Switch model architecture
-model=dilated_cnn
+# Switch model architecture. DilatedCNN predicts one output bin, so it also needs the
+# scalar task and a scalar dataset (build the toy store first; see the training guide).
+model=dilated_cnn task=peak_regression_poisson data=demo/single_species_scalar_output
 
 # Switch dataset
 data=demo/single_species datamodule=demo/default
@@ -126,6 +128,9 @@ data=demo/single_species datamodule=demo/default
 scheduler=linear_warmup_linear_decay
 ```
 
+The scalar toy store is built with
+`uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species_scalar_output`;
+see [DilatedCNN training](../guides/training.md#dilatedcnn).
 Available configs are in subdirectories of `conf/` (e.g., `conf/model/`, `conf/data/`, `conf/scheduler/`).
 
 ### Using your own config directory

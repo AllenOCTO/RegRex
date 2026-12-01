@@ -212,13 +212,12 @@ use `open_dataset` (above) to load and inspect the result.
 
 **Chromosome name mismatch:**
 
-FASTA uses `chr1`, but BED or bigWig files use `1`. Write a two-column TSV without a
-header (old name, new name) and point the species' `chrom_mapping` field in the
-`preprocess` config at it:
+FASTA uses `chr1`, but BED or bigWig files use `1`. Write a tab-separated file
+without a header, with the old name and the new name on each row, and point the
+species' `chrom_mapping` field in the `preprocess` config at it:
 
-```text
-1 chr1
-2 chr2
+```bash
+printf '1\tchr1\n2\tchr2\n' > chrom_mapping.tsv
 ```
 
 ```yaml
