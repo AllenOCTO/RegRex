@@ -13,6 +13,7 @@ Contract under test (RegRex #343): the Tangermeme adapter must
   model's nonlinear modules are visible to its hooks.
 """
 
+import re
 import warnings
 from unittest.mock import MagicMock, patch
 
@@ -637,6 +638,29 @@ class _TwoActivationModel(ConvScalarModel):
         h = self.activation(self.conv(x.transpose(1, 2)))
         h = second_activation(self.second_conv(h))
         return self.head(h.mean(dim=-1)).unsqueeze(1)
+
+
+class TestSeed:
+    def test_seed_drawn_for_random_state_none_is_logged_and_reproduces_the_run(
+        self, recording_conv_model, acgt_onehot, caplog
+    ):
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            unseeded = deep_lift_shap(recording_conv_model, acgt_onehot, target=0, n_shuffles=4, device="cpu")
+
+        drawn = [
+            re.fullmatch(r"random_state=None was chosen, using seed (\d+)\.", r.getMessage()) for r in caplog.records
+        ]
+        seeds = [int(match.group(1)) for match in drawn if match]
+        assert len(seeds) == 1, "the drawn seed must be logged once"
+        reseeded = deep_lift_shap(
+            recording_conv_model, acgt_onehot, target=0, n_shuffles=4, random_state=seeds[0], device="cpu"
+        )
+        torch.testing.assert_close(reseeded, unseeded)
+
+    def test_a_given_random_state_is_not_reported_as_drawn(self, recording_conv_model, acgt_onehot, caplog):
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(recording_conv_model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+        assert not any("random_state=None" in r.getMessage() for r in caplog.records)
 
 
 class _DeviceRecordingModel(ConvScalarModel):

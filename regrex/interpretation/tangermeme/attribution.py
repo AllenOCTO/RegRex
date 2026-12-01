@@ -144,7 +144,8 @@ def deep_lift_shap(
         batch_size: Number of sequence-reference pairs per forward pass. It also bounds
             host memory: references are generated for ``ceil(batch_size / n_shuffles)``
             sequences at a time (see :func:`sequences_per_chunk`), never for the whole batch.
-        random_state: Seed for the shuffles; ``None`` draws one from the global torch RNG.
+        random_state: Seed for the shuffles; ``None`` draws one from the global torch RNG
+            and logs it, so the run can be repeated.
             Row ``b`` of ``X`` shuffles with ``random_state + b``, so a caller that explains
             row ``b`` of a larger input on its own passes ``random_state + b`` to match.
         device: Device to use ('cuda' or 'cpu'). The model is moved there before anything is
@@ -218,7 +219,11 @@ def deep_lift_shap(
     # input and contribute nothing to the convergence sum, as in the native methods.
     # tangermeme validates every column as one base, so N and padding travel as a
     # placeholder base and are restored by the wrapper from the sequence codes.
-    seed = random_state if random_state is not None else int(torch.randint(0, 2**31 - 1, (1,)).item())
+    if random_state is None:
+        seed = int(torch.randint(0, 2**31 - 1, (1,)).item())
+        logger.info("random_state=None was chosen, using seed %d.", seed)
+    else:
+        seed = random_state
 
     # A plain module receives tangermeme's own layout; a user's wrapper keeps its config, except
     # that construction-time disabling of checkpointing is off: the run below switches
