@@ -1,0 +1,79 @@
+"""VariantData built from paired DNA strings."""
+
+import pytest
+import torch
+
+from regrex.data.inputs.variant_data import VariantData, variant_window
+from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+
+
+def test_from_sequences_right_pads_short_windows_and_records_geometry():
+    variants = VariantData.from_sequences(["ACGT", "ACGTAC"], ["ACTT", "ACGTAG"], input_length=8)
+    expected_wt = torch.tensor([[0, 1, 2, 3, -1, -1, -1, -1], [0, 1, 2, 3, 0, 1, -1, -1]], dtype=torch.int64)
+    torch.testing.assert_close(variants.wt_sequences, expected_wt)
+    assert variants.alt_sequences[0, 2].item() == 3
+    assert variants.alt_sequences[1, 5].item() == 2
+    assert torch.all(variants.alt_sequences[:, 6:] == PADDING_INDEX)
+    assert variants.original_lengths == [4, 6]
+    assert [row["right_pad"] for row in variants.metadata()] == [4, 2]
+
+
+def test_from_sequences_defaults_input_length_to_longest_window_and_lowercase():
+    variants = VariantData.from_sequences(["acgt"], ["acgg"])
+    assert variants.input_length == 4
+    torch.testing.assert_close(variants.alt_sequences, torch.tensor([[0, 1, 2, 2]], dtype=torch.int64))
+    assert len(variants.metadata_df) == 1
+
+
+@pytest.mark.parametrize(
+    ("wt", "alt", "input_length", "match"),
+    [
+        (["ACGT"], ["ACGT", "ACGT"], None, "wt_sequences but"),
+        (["ACGT"], ["ACG"], None, "wt length 4 != alt length 3"),
+        (["ACGT"], ["ACGX"], None, "only A, C, G, T or N"),
+        (["ACGTACGT"], ["ACGTACGA"], 4, "exceeds input_length"),
+        ([], [], None, "input_length is required"),
+    ],
+)
+def test_from_sequences_rejects_invalid_pairs(wt, alt, input_length, match):
+    with pytest.raises(ValueError, match=match):
+        VariantData.from_sequences(wt, alt, input_length=input_length)
+
+
+@pytest.mark.parametrize(("wt", "alt"), [("ACGT", "ACGA"), (["ACGT"], "ACGA"), ("ACGT", ["ACGA"])])
+def test_from_sequences_rejects_a_bare_string(wt, alt):
+    with pytest.raises(TypeError, match=r"from_sequences\(\[wt\], \[alt\]\)"):
+        VariantData.from_sequences(wt, alt)
+
+
+@pytest.mark.parametrize(
+    ("pos_1based", "chrom_length", "expected"),
+    [
+        (33, 64, (16, 48)),  # centred: the variant is input_length // 2 into the window
+        (2, 64, (0, 32)),  # shifted to start at the chromosome start
+        (63, 64, (32, 64)),  # shifted to end at the chromosome end
+        (5, 20, (0, 20)),  # a chromosome shorter than the window
+    ],
+)
+def test_variant_window_is_centred_and_stays_inside_the_chromosome(pos_1based, chrom_length, expected):
+    assert variant_window(pos_1based, chrom_length, input_length=32) == expected
+
+
+def test_variant_window_is_the_window_the_vcf_loader_builds(tmp_path):
+    fasta = tmp_path / "toy.fa"
+    sequence = "ACGGTCATTGCAACGTTAGCCGATATCGGATTACAGCTTGCAAGGCTTAACCGGTTAATCGGCA"
+    fasta.write_text(f">chrToy\n{sequence}\n")
+    vcf = tmp_path / "toy.vcf"
+    rows = "".join(
+        f"chrToy\t{pos}\tv{pos}\t{sequence[pos - 1]}\t{'A' if sequence[pos - 1] != 'A' else 'C'}\t.\tPASS\t.\n"
+        for pos in (2, 33, 63)
+    )
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n##contig=<ID=chrToy,length=64>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n" + rows
+    )
+
+    variants = VariantData.from_vcf(vcf, fasta, input_length=32)
+
+    for row, pos in enumerate((2, 33, 63)):
+        start, end = variant_window(pos, len(sequence), 32)
+        assert variants.wt_sequences[row].tolist() == seq_to_indices(sequence[start:end]).tolist()

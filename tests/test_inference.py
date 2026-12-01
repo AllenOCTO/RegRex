@@ -7,8 +7,9 @@ import pandas as pd
 import pytest
 import torch
 
+import regrex
 from regrex.data.inputs.sequence_data import SequenceData
-from regrex.data.inputs.variant_data import _normalise_chrom
+from regrex.data.inputs.variant_data import VariantData, _normalise_chrom
 from regrex.data.inputs.variant_data import _parse_gwas_allele as _parse_risk_allele
 from regrex.inference import _load_seq_data, load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
@@ -2142,6 +2143,27 @@ class TestRunVariantEffects:
             window = kw["window_end"] - kw["window_start"]
             assert kw["bin_size"] == (window if geometry == "scalar" else conv_model.bin_size)
 
+    def test_top_hit_plot_draws_the_profiles_of_the_public_api(
+        self, conv_model, tmp_path, fasta_path, gwas_tsv, monkeypatch
+    ):
+        """The plotted REF and ALT profiles come from the scoring path, not a second forward loop."""
+        from regrex.interpretation.genomic import visualization
+
+        calls = []
+        plot = visualization.plot_variant_effect
+        monkeypatch.setattr(visualization, "plot_variant_effect", lambda **kw: calls.append(kw) or plot(**kw))
+        run_variant_effects(conv_model, self._make_cfg(tmp_path, fasta_path, gwas_tsv), tmp_path)
+
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        profiles = regrex.variant_profiles(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        assert len(calls) == 1
+        np.testing.assert_allclose(calls[0]["wt_bins"], profiles.reference[0, :, 0], rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(calls[0]["alt_bins"], profiles.alternate[0, :, 0], rtol=1e-5, atol=1e-7)
+        offset = calls[0]["var_pos"]
+        assert variants.wt_sequences[0, offset] != variants.alt_sequences[0, offset], (
+            "the marked position is the variant"
+        )
+
     def test_output_has_delta_column(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
         run_variant_effects(conv_model, cfg, tmp_path)
@@ -2157,6 +2179,17 @@ class TestRunVariantEffects:
         assert "ref" in df.columns
         assert "alt" in df.columns
         assert df["alt"].iloc[0] == "C"
+
+    def test_matches_public_api(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """The runner's TSV carries the same paired predictions as regrex.score_variants."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        effects = regrex.score_variants(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        assert len(df) == len(effects.variants) == 1
+        for column, expected in (("ref", effects.reference), ("alt", effects.alternate), ("delta", effects.delta)):
+            np.testing.assert_allclose(df[f"{column}_track_0"].to_numpy(), expected[:, 0], rtol=1e-5)
 
     def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
         """When the risk allele equals the reference base, delta must be 0."""

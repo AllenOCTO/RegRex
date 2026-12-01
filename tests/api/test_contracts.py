@@ -41,6 +41,10 @@ PUBLIC_EXPORTS = (
     "TrainingResult",
     "TrainingStageResult",
     "set_config_dirs",
+    "VariantEffects",
+    "VariantProfiles",
+    "score_variants",
+    "variant_profiles",
 )
 LEGACY_MODULES = ("evaluation", "generating", "hub", "models", "training", "utils")
 MODULE_EXPORTS = (*LEGACY_MODULES, "experiments")
