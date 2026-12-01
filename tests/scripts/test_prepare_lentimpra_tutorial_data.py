@@ -112,11 +112,18 @@ def test_published_version_is_never_overwritten(bundle: ModuleType, tmp_path: Pa
     assert (out / "README.md").read_text() == "published"
 
 
-def test_served_licence_must_match_its_pin(bundle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_build_leaves_output_reusable(
+    bundle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pinned = bundle.LICENSE_SHA256
     monkeypatch.setattr(bundle, "LICENSE_SHA256", "0" * 64)
     with pytest.raises(ValueError, match="pinned licence"):
         bundle.build_bundle(tmp_path / "v1", ["HepG2"])
-    assert not (tmp_path / "v1" / "LICENSE.human_legnet").exists()
+    assert not (tmp_path / "v1").exists()
+
+    monkeypatch.setattr(bundle, "LICENSE_SHA256", pinned)
+    bundle.build_bundle(tmp_path / "v1", ["HepG2"])
+    assert (tmp_path / "v1" / "LICENSE.human_legnet").exists()
 
 
 def test_duplicate_measured_ids_are_refused(bundle: ModuleType) -> None:

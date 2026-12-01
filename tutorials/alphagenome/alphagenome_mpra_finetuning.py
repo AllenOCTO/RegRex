@@ -26,20 +26,30 @@
 # ```
 #
 # With the full training split (about 10 minutes on one L40S GPU) the fine-tuned encoder reaches a
-# test-fold Pearson *r* of **0.89**, matching the published two-stage reference
-# ([genomicsxai.github.io/blogs/2026-002](https://genomicsxai.github.io/blogs/2026-002/), by Alan
-# Murphy, Alejandra Durán and Peter K. Koo).
+# test-fold Pearson *r* of **0.89**, on par with the published two-stage reference by Alan Murphy,
+# Alejandra Durán and Peter K. Koo ([blog post](https://genomicsxai.github.io/blogs/2026-002/),
+# [results](https://huggingface.co/Al-Murphy/alphagenome-encoder-ft)).
 #
 # **Modes.** By default this page runs a short `preview`: a few training batches and 512 test
 # constructs, enough to exercise every step on one GPU in a few minutes. Set
-# `REGREX_TUTORIAL_MODE=full` for the complete run. You need one CUDA GPU and network access for
-# the data and the pretrained weights; no RegRex checkout is required.
+# `REGREX_TUTORIAL_MODE=full` for the complete run.
+#
+# **You need:**
+#
+# * one CUDA GPU with BF16 support (Ampere or newer, such as an A100, L40S or H100);
+# * network access for the data (5–21 MB per cell type) and the pretrained weights (about 1 GB);
+# * about 3 GB of free disk for the saved checkpoint.
+#
+# The data and weights download on first use, so no RegRex checkout is required. On an older GPU
+# without BF16 (for example a T4 or V100), add `"trainer.precision=32"` to `overrides` in the
+# training cell; it runs slower and uses more memory.
 
 # %%
 import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import pooch
 import torch
@@ -59,6 +69,10 @@ PREVIEW = TUTORIAL_MODE == "preview"
 CELL_TYPE = "HepG2"  # the bundle also holds "K562" and "WTC11"
 RUN_DIR = Path("outputs") / f"alphagenome_mpra_{CELL_TYPE}_{TUTORIAL_MODE}"
 DEVICE = torch.device("cuda")
+SEED = 2301
+# The test-fold Pearson r must clear this floor, or the evaluation cell raises. It sits well below
+# the expected result, so it only catches a broken model or evaluation path.
+MIN_PEARSON_R = 0.1 if PREVIEW else 0.8
 
 # %% [markdown]
 # ## Data
@@ -91,7 +105,9 @@ pooch.retrieve(
     processor=pooch.Unzip(extract_dir=CELL_TYPE),
 )
 data = rr.Data(cache / CELL_TYPE / f"{CELL_TYPE}.zarr").split("split")
-logger.info("%d constructs of %d bp, track %s", len(data.sequences), data.input_length, data.tracks["track_id"].tolist())
+logger.info(
+    "%d constructs of %d bp, track %s", len(data.sequences), data.input_length, data.tracks["track_id"].tolist()
+)
 data.sequences["split"].value_counts().to_frame()
 
 # %% [markdown]
@@ -163,7 +179,7 @@ training = rr.experiments.Training(
     learning_rate=1e-4,
     num_workers=0 if PREVIEW else 4,
     augment=[],
-    seed=2301,
+    seed=SEED,
     freezing={"unfreeze_groups": ["encoder", "head"]},
     output_dir=RUN_DIR,
     overrides=overrides,
@@ -187,20 +203,29 @@ pd.Series({name: float(value) for name, value in result.metrics.items() if name.
 # `result.load_model("best")` rebuilds an independent model from the checkpoint file, as a later
 # session would with `rr.Model.from_checkpoint(path)`. We predict the test constructs with it in
 # evaluation mode; the model takes the integer-encoded sequences and returns one value per
-# construct, shaped `(constructs, 1, 1)`.
+# construct, shaped `(constructs, 1, 1)`. The preview scores a seeded random sample of 512 test
+# constructs, so it covers every element class rather than the first rows in ID order.
 
 # %%
 trained = result.load_model("best")
 test = data.select(sequences=data.sequences["split"] == "test")
 if PREVIEW:
-    test = test.isel(sequences=range(512))
+    sample = np.random.default_rng(SEED).choice(len(test.sequences), size=512, replace=False)
+    test = test.isel(sequences=np.sort(sample))
 
 module = trained.module.to(DEVICE).eval()
 with torch.inference_mode():
     predicted = torch.cat([module(batch.to(DEVICE)).float().cpu() for batch in torch.as_tensor(test.seq()).split(256)])
 measured = test.target()[:, 0, 0]
 predicted = predicted[:, 0, 0].numpy()
-paired_metrics(measured, predicted)
+test_metrics = paired_metrics(measured, predicted)
+if not test_metrics["pearson"] > MIN_PEARSON_R:
+    message = (
+        f"Test Pearson r = {test_metrics['pearson']:.3f} is below the {TUTORIAL_MODE}-mode floor of {MIN_PEARSON_R}"
+    )
+    logger.error(message)
+    raise RuntimeError(message)
+pd.Series(test_metrics, name="value")
 
 # %%
 plot_measured_predicted(
@@ -216,15 +241,28 @@ plt.show()
 # %% [markdown]
 # The preview trains on 768 constructs for a minute, so its correlation only shows that the path
 # works. In full mode (4 epochs over 98,336 training constructs, batch 256) this direct fine-tune
-# reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.891),
-# on par with the 0.887 the reference reports after its 150-epoch, two-stage schedule (0.864 with
-# the frozen encoder).
+# reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.891) in
+# a single run with seed 2301. The reference's two-stage schedule reports 0.889 on HepG2 after
+# fine-tuning the encoder and 0.864 with the frozen encoder (JAX checkpoints; its PyTorch ports
+# give 0.888 and 0.868), per its
+# [published checkpoints](https://huggingface.co/Al-Murphy/alphagenome-encoder-ft).
 #
 # ## Next steps
 #
 # * **Another cell type:** set `CELL_TYPE = "K562"` or `"WTC11"`.
 # * **The reference's two-stage schedule** (train the head on the frozen encoder, then unfreeze):
 #   pass `freezing={"unfreeze_groups": ["head"]}` first, then start a second `Training` from
-#   `result.load_model("best")`; the CLI preset is `config_finetune_alphagenome_mpra`.
-# * **Replay this run from the command line:** `training.to_yaml("run.yaml")` writes the complete
-#   configuration, which `python -m regrex.train` composes.
+#   `result.load_model("best")`.
+# * **Run the two-stage schedule from the command line:** download and decompress the table
+#   (`HepG2.csv.gz` in the [bundle](https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/README.md)),
+#   then run the two-stage `config_finetune_alphagenome_mpra` preset on it:
+#
+#   ```bash
+#   curl -O https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/HepG2.csv.gz
+#   gunzip HepG2.csv.gz
+#   python -m regrex.train --config-name config_finetune_alphagenome_mpra data.table_path=HepG2.csv
+#   ```
+#
+# * **Replay this run from the command line:** write the complete configuration with
+#   `training.to_yaml("run.yaml")`, then run
+#   `python -m regrex.train --config-dir . --config-name run`.
