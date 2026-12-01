@@ -77,3 +77,26 @@ def test_variant_window_is_the_window_the_vcf_loader_builds(tmp_path):
     for row, pos in enumerate((2, 33, 63)):
         start, end = variant_window(pos, len(sequence), 32)
         assert variants.wt_sequences[row].tolist() == seq_to_indices(sequence[start:end]).tolist()
+
+
+def test_from_tsv_counts_skipped_rows_by_reason(tmp_path):
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(">chrToy\n" + "ACGT" * 16 + "\n")
+    table = tmp_path / "gwas.tsv"
+    rows = [
+        ("chrToy", "32", "rs1-A"),  # kept
+        ("chrToy", "32", "rs1-A"),  # repeats the row above
+        ("chrOther", "10", "rs2-A"),  # chromosome absent from the FASTA
+        ("chrToy", "not_a_number", "rs3-A"),  # no usable position
+        ("chrToy", "20", "rs4-?"),  # no usable allele
+    ]
+    table.write_text("CHR_ID\tCHR_POS\tSTRONGEST SNP-RISK ALLELE\n" + "".join("\t".join(row) + "\n" for row in rows))
+
+    variants = VariantData.from_tsv(table, fasta, input_length=8)
+
+    assert len(variants) == 1
+    assert variants.skipped == {"duplicate": 1, "unknown_chromosome": 1, "unparsed": 1, "not_a_snp": 1}
+
+
+def test_variant_data_built_in_memory_has_nothing_skipped():
+    assert VariantData.from_sequences(["ACGT"], ["ACGA"]).skipped == {}

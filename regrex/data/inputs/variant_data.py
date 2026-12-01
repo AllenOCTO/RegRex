@@ -7,7 +7,8 @@ Each record is a biallelic SNP; indels and multi-allelic sites are skipped.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,14 @@ from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices, validate_dna_sequence
 
 logger = setup_logger(__name__)
+
+#: Reasons a loader leaves a record out, the keys of `VariantData.skipped`.
+SKIPPED_NOT_SNP = "not_a_snp"  # an indel, a symbolic allele or an allele that is not one of A/C/G/T
+SKIPPED_UNKNOWN_CHROMOSOME = "unknown_chromosome"  # the chromosome is not in the reference FASTA
+SKIPPED_REFERENCE_MISMATCH = "reference_mismatch"  # the stated REF allele is not the FASTA base
+SKIPPED_WINDOW_ERROR = "window_error"  # the window around the variant could not be read
+SKIPPED_UNPARSED = "unparsed"  # a table row without a usable chromosome, position or variant ID
+SKIPPED_DUPLICATE = "duplicate"  # a table row repeating an earlier variant
 
 
 # ---------------------------------------------------------------------------
@@ -219,6 +228,7 @@ class VariantData(BaseSequenceData):
         input_length: int | None = None,
         bin_size: int = 1,
         device: torch.device = torch.device("cpu"),
+        skipped: Mapping[str, int] | None = None,
     ) -> None:
         if wt_sequences.shape != alt_sequences.shape:
             logger.error(
@@ -247,6 +257,7 @@ class VariantData(BaseSequenceData):
         self._input_length = int(input_length)
         self._bin_size = int(bin_size)
         self._model_device = device
+        self._skipped = {reason: int(count) for reason, count in (skipped or {}).items() if count}
 
     def __len__(self) -> int:
         return int(self._integer_encoded.shape[0])
@@ -270,6 +281,15 @@ class VariantData(BaseSequenceData):
     def metadata_df(self) -> pd.DataFrame:
         """Variant metadata DataFrame with `N` rows."""
         return self._metadata_df
+
+    @property
+    def skipped(self) -> dict[str, int]:
+        """How many input records the loader left out, by reason; empty when none were.
+
+        The reasons are the ``SKIPPED_*`` constants of this module. The counts describe the
+        file the data was loaded from, so a selection of the variants keeps them.
+        """
+        return dict(self._skipped)
 
     @property
     def original_lengths(self) -> list[int]:
@@ -316,6 +336,7 @@ class VariantData(BaseSequenceData):
             input_length=self._input_length,
             bin_size=self._bin_size,
             device=self._model_device,
+            skipped=self._skipped,
         )
 
     def iter_batches(self, batch_size: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, pd.DataFrame]]:
@@ -463,9 +484,7 @@ class VariantData(BaseSequenceData):
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
 
-        n_skipped_indel = 0
-        n_skipped_chrom = 0
-        n_skipped_error = 0
+        skipped: Counter[str] = Counter()
         n_loaded = 0
 
         with pysam.VariantFile(str(vcf_path)) as vcf:
@@ -485,12 +504,12 @@ class VariantData(BaseSequenceData):
 
                     # Skip indels and symbolic alleles
                     if len(ref) != 1 or len(alt) != 1 or alt.upper() not in "ACGT":
-                        n_skipped_indel += 1
+                        skipped[SKIPPED_NOT_SNP] += 1
                         continue
 
                     chrom = _normalise_chrom(record.chrom, fasta_keys)
                     if chrom is None:
-                        n_skipped_chrom += 1
+                        skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1
                         continue
 
                     # pysam VariantRecord.pos is 1-based (same as VCF POS field)
@@ -508,11 +527,11 @@ class VariantData(BaseSequenceData):
                                 ref,
                                 ref_base,
                             )
-                            n_skipped_error += 1
+                            skipped[SKIPPED_REFERENCE_MISMATCH] += 1
                             continue
                     except (KeyError, IndexError, ValueError) as exc:
                         logger.warning("Skipping %s:%d — %s", chrom, pos_1based, exc)
-                        n_skipped_error += 1
+                        skipped[SKIPPED_WINDOW_ERROR] += 1
                         continue
 
                     wt_list.append(wt_t)
@@ -528,24 +547,25 @@ class VariantData(BaseSequenceData):
                     )
                     n_loaded += 1
 
-        logger.info(
-            "Loaded %d SNPs from VCF (%d indels/symbolic skipped, %d unknown chrom, %d errors)",
-            n_loaded,
-            n_skipped_indel,
-            n_skipped_chrom,
-            n_skipped_error,
-        )
+        logger.info("Loaded %d SNPs from VCF; skipped by reason: %s", n_loaded, dict(skipped) or "none")
 
         if n_loaded == 0:
             logger.warning("No valid SNPs found in %s — returning empty VariantData", vcf_path)
             empty = torch.empty((0, input_length), dtype=torch.int64)
-            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame(), input_length=input_length)
+            return cls(
+                wt_sequences=empty,
+                alt_sequences=empty,
+                metadata_df=pd.DataFrame(),
+                input_length=input_length,
+                skipped=skipped,
+            )
 
         return cls(
             wt_sequences=torch.stack(wt_list),
             alt_sequences=torch.stack(alt_list),
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
+            skipped=skipped,
         )
 
     # ------------------------------------------------------------------
@@ -649,49 +669,49 @@ class VariantData(BaseSequenceData):
         wt_list: list[torch.Tensor] = []
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
-        n_skipped = 0
+        skipped: Counter[str] = Counter({SKIPPED_DUPLICATE: n_dup})
 
         for _, row in tqdm(df.iterrows(), total=len(df), desc="Loading TSV variants", leave=False):
             if variant_col is not None:
                 parsed = _parse_variant_id(str(row[variant_col]))
-                if parsed is None:
-                    n_skipped += 1
+                if parsed is None:  # not chrom:pos:ref:alt with single-base alleles
+                    skipped[SKIPPED_UNPARSED] += 1
                     continue
                 chrom_raw, pos, ref_from_col, alt_allele = parsed
                 chrom = _normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
-                    n_skipped += 1
+                    skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1
                     continue
             else:
                 ref_from_col = None
                 chrom_raw = str(row[chr_col]).strip()
                 if chrom_raw in ("nan", "NaN", ""):
-                    n_skipped += 1
+                    skipped[SKIPPED_UNPARSED] += 1
                     continue
                 chrom = _normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
-                    n_skipped += 1
+                    skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1
                     continue
 
                 try:
                     pos = int(row[pos_col])
                     if pos <= 0:
-                        n_skipped += 1
+                        skipped[SKIPPED_UNPARSED] += 1
                         continue
                 except (ValueError, TypeError):
-                    n_skipped += 1
+                    skipped[SKIPPED_UNPARSED] += 1
                     continue
 
                 alt_allele = _parse_gwas_allele(str(row[allele_col]))
                 if alt_allele is None or len(alt_allele) != 1:
-                    n_skipped += 1
+                    skipped[SKIPPED_NOT_SNP] += 1
                     continue
 
             try:
                 wt_t, alt_t, ref_base = _build_wt_alt_tensors(fasta, chrom, pos, alt_allele, input_length)
             except (KeyError, IndexError, ValueError) as exc:
                 logger.warning("Skipping %s:%d — %s", chrom, pos, exc)
-                n_skipped += 1
+                skipped[SKIPPED_WINDOW_ERROR] += 1
                 continue
 
             if ref_from_col is not None and ref_from_col != ref_base:
@@ -716,16 +736,24 @@ class VariantData(BaseSequenceData):
             meta_row["alt"] = alt_allele
             meta_rows.append(meta_row)
 
-        logger.info("Loaded %d variants from TSV (%d skipped)", len(wt_list), n_skipped)
+        loaded_skipped = {reason: count for reason, count in skipped.items() if count}
+        logger.info("Loaded %d variants from TSV; skipped by reason: %s", len(wt_list), loaded_skipped or "none")
 
         if len(wt_list) == 0:
             logger.warning("No valid variants found in %s — returning empty VariantData", tsv_path)
             empty = torch.empty((0, input_length), dtype=torch.int64)
-            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame(), input_length=input_length)
+            return cls(
+                wt_sequences=empty,
+                alt_sequences=empty,
+                metadata_df=pd.DataFrame(),
+                input_length=input_length,
+                skipped=skipped,
+            )
 
         return cls(
             wt_sequences=torch.stack(wt_list),
             alt_sequences=torch.stack(alt_list),
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
+            skipped=skipped,
         )

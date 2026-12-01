@@ -2191,6 +2191,26 @@ class TestRunVariantEffects:
         for column, expected in (("ref", effects.reference), ("alt", effects.alternate), ("delta", effects.delta)):
             np.testing.assert_allclose(df[f"{column}_track_0"].to_numpy(), expected[:, 0], rtol=1e-5)
 
+    def test_log2_fold_change_column_matches_public_api(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """`log2_fold_change` adds the column the Python result computes; it is absent by default."""
+        pseudocount = 100.0  # larger than any prediction of the toy model, so every ratio is defined
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_tsv,
+            **{"variant_effects.log2_fold_change": True, "variant_effects.pseudocount": pseudocount},
+        )
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        effects = regrex.score_variants(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        np.testing.assert_allclose(
+            df["log2fc_track_0"].to_numpy(), effects.log2_fold_change(pseudocount)[:, 0], rtol=1e-4, atol=1e-7
+        )
+
+        run_variant_effects(conv_model, self._make_cfg(tmp_path, fasta_path, gwas_tsv), tmp_path)
+        assert "log2fc_track_0" not in pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t").columns
+
     def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
         """When the risk allele equals the reference base, delta must be 0."""
 

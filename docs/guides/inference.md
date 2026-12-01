@@ -209,6 +209,16 @@ models with `variant_effects.target_idx`. To average bins 2 and 3, set `variant_
 and `variant_effects.reduce_bins=mean`. For a TSV with a `chrom:pos:ref:alt` column, pass its name
 as `variant_effects.variant_col`.
 
+Both routes report the same two extras:
+
+- **Log2 fold change.** `effects.log2_fold_change(pseudocount=...)` in Python, or
+  `variant_effects.log2_fold_change=true` (with `variant_effects.pseudocount`) on the command
+  line, which adds a `log2fc_<track>` column. It needs positive predictions; for a model whose
+  outputs can be zero or negative, compare with the difference instead.
+- **Skipped records.** Indels, records on a chromosome the FASTA lacks, and records whose REF
+  allele disagrees with the FASTA are not scored. `effects.skipped` (and `VariantData.skipped`)
+  counts them by reason, and the run logs the counts.
+
 ```bash
 # From a GWAS Catalog TSV
 uv run regrex-variant-effects \

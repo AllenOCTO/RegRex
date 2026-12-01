@@ -91,8 +91,14 @@ def score_variants(
     ``VariantData``. Unsupported variant types are handled by the loaders.
 
     Selected tracks must have distinct names, and the variant metadata must not
-    already hold a ``ref_``, ``alt_`` or ``delta_`` column of a selected track:
-    each prediction gets its own column in ``VariantEffects.to_dataframe``.
+    already hold a ``ref_``, ``alt_``, ``delta_`` or ``log2fc_`` column of a
+    selected track: each prediction gets its own column in
+    ``VariantEffects.to_dataframe``.
+
+    Records the loaders cannot score (indels, unknown chromosomes, a REF allele
+    that disagrees with the FASTA) are left out; ``VariantEffects.skipped``
+    counts them by reason. ``VariantEffects.log2_fold_change`` gives the ratio
+    of the predictions where a difference is not the right scale.
     """
     module, variants = _scoring_inputs("score_variants", model, variants, fasta, max_variants)
     return predict_variant_effects(
