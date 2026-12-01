@@ -41,7 +41,7 @@ def build_celltype_union_mapping(
     zarr_root: str | Path, species_list: list[str], selection: Mapping[str, object] | None = None
 ) -> dict:
     """Build a union mapping of track (cell type) names across species, from each species'
-    tracks annotation (see :mod:`regrex.data.storage.annotations`)."""
+    tracks annotation (see `regrex.data.storage.annotations`)."""
     store_path = resolve_store_path(zarr_root)
     selections = selection_for_species(selection, species_list, label="Track union")
     root = open_store(store_path)
@@ -113,7 +113,7 @@ class SingleSpecieDataset(Dataset):
     A registered tracks annotation is required because it is the authoritative source of target
     labels and target-axis order. The sequence annotation is optional; features that depend on
     per-window metadata (such as annotation- or chromosome-based splits and specificity
-    filtering) raise a clear ``ValueError`` when it is absent.
+    filtering) raise a clear `ValueError` when it is absent.
     """
 
     def __init__(
@@ -131,15 +131,15 @@ class SingleSpecieDataset(Dataset):
     ) -> None:
         """
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it
+            zarr_root: Dataset directory or the `*.zarr` store inside it
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
             target_array: Source or published derived target array to load.
             selection: Recorded Data selection, applied after splitting and before specificity filtering.
             augmentations: Ordered list of augmentations to apply, each either a bare
-                name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
-                its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
+                name (e.g. `"reverse_complement"`) or a single-key mapping of name to
+                its params (e.g. `{"stochastic_shift": {"max_shift": 4}}`). See
                 `regrex.data.loading.augmentations` for the registry of available augmentations.
                 A `StochasticShift` entry, if present, always runs first regardless of
                 its position in this list — it determines the crop window (falling back
@@ -352,19 +352,19 @@ class SingleSpecieDataset(Dataset):
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
         """Construct from a dataset directory (or a store path) using the canonical layout.
 
-        Resolves ``path`` to its Zarr store -- either the ``*.zarr`` store itself or a dataset
+        Resolves `path` to its Zarr store -- either the `*.zarr` store itself or a dataset
         directory containing one -- then delegates to the normal constructor, which reads the
         dataset's own registered annotations.
 
         Args:
-            path: Dataset directory or the ``*.zarr`` store path.
+            path: Dataset directory or the `*.zarr` store path.
             species: Species group to load.
-            split: ``'train'``, ``'val'``, or ``'test'``.
-            **kwargs: Forwarded to :class:`SingleSpecieDataset` (notably the required
-                ``split_config``).
+            split: `'train'`, `'val'`, or `'test'`.
+            **kwargs: Forwarded to `SingleSpecieDataset` (notably the required
+                `split_config`).
 
         Returns:
-            A :class:`SingleSpecieDataset` for the requested species and split.
+            A `SingleSpecieDataset` for the requested species and split.
         """
         store_path = resolve_store_path(path)
         return cls(zarr_root=store_path, split=split, species=species, **kwargs)
@@ -400,16 +400,16 @@ class SingleSpecieDataset(Dataset):
             split_config: Must contain {split}_chroms for each split. Chromosomes always come
                 from the dataset's own sequence annotation.
 
-                Each ``{split}_chroms`` accepts these forms:
+                Each `{split}_chroms` accepts these forms:
                 - an explicit list -> exactly those chromosomes;
-                - ``[]`` -> no windows for that split (any split);
-                - ``"auto"`` -> **train only**: every chromosome in the data not
-                  listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
-                  ``val_chroms``/``test_chroms`` is an error.
-                Only explicit non-string collections on ``val_chroms``/``test_chroms``
-                reserve chromosomes away from an ``"auto"`` train split. A missing
-                ``val_chroms`` or ``test_chroms`` key reserves nothing; the selected
-                split's own ``{split}_chroms`` key is still required.
+                - `[]` -> no windows for that split (any split);
+                - `"auto"` -> **train only**: every chromosome in the data not
+                  listed in `val_chroms`/`test_chroms`. Using `"auto"` for
+                  `val_chroms`/`test_chroms` is an error.
+                Only explicit non-string collections on `val_chroms`/`test_chroms`
+                reserve chromosomes away from an `"auto"` train split. A missing
+                `val_chroms` or `test_chroms` key reserves nothing; the selected
+                split's own `{split}_chroms` key is still required.
 
         Returns:
             List of indices for windows on specified chromosomes
@@ -521,10 +521,10 @@ class SingleSpecieDataset(Dataset):
         """Load precomputed splits from a variable on the dataset's own sequence annotation.
 
         Args:
-            split_config: ``column`` (default ``"split"``) names the sequence-annotation
+            split_config: `column` (default `"split"`) names the sequence-annotation
                 variable holding train/val/test assignments. Naming the variable lets one
-                dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
-                and a config select one. The named variable must carry role ``split``
+                dataset hold several split schemes at once (e.g. `split`, `fold_0`, ...)
+                and a config select one. The named variable must carry role `split`
                 (see `regrex.data.storage.annotations`); its values are then guaranteed by the
                 annotation's own write-time validation, so they are not re-checked here.
 
@@ -574,13 +574,13 @@ class SingleSpecieDataset(Dataset):
         return indices
 
     def _apply_specificity_filter(self, split_config: dict) -> None:
-        """Optionally restrict ``self.indices`` to specific peaks.
+        """Optionally restrict `self.indices` to specific peaks.
 
-        Reads ``split_config["specificity_filter"]`` and, when enabled and the current split is
-        listed in ``apply_to``, intersects the base split indices with rows where the (already
-        loaded) sequence annotation's ``is_specific`` variable is ``True``.
+        Reads `split_config["specificity_filter"]` and, when enabled and the current split is
+        listed in `apply_to`, intersects the base split indices with rows where the (already
+        loaded) sequence annotation's `is_specific` variable is `True`.
 
-        Split-config schema::
+        Split-config schema:
 
             specificity_filter:
               enabled: bool              # default false; no-op when false
@@ -636,7 +636,7 @@ class SingleSpecieDataset(Dataset):
         """Content identity of the sequence and tracks annotations this dataset read.
 
         A verified annotation reuses its registered digest; one read with
-        ``verify_annotations=False`` is digested from disk instead and marked ``verified: False``,
+        `verify_annotations=False` is digested from disk instead and marked `verified: False`,
         so an evaluation cache is never reused when the masks or row selection it was built from
         changed without a corresponding registration.
 
@@ -653,7 +653,7 @@ class SingleSpecieDataset(Dataset):
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.
 
-        ``None`` means the target space is *unknown*, not that it is raw coverage: a zarr
+        `None` means the target space is *unknown*, not that it is raw coverage: a zarr
         converted from published TFRecords before these attrs were persisted still holds
         squashed targets, and its parameters simply cannot be recovered from the store.
         Callers must not treat a missing record as "no inverse needed".
@@ -755,10 +755,10 @@ class MultiSpecieRandomDataset(Dataset):
 
     Use for: Baseline multi-species training without orthology constraints.
 
-    An integer index ``i`` returns row ``i`` of every species with more than ``i`` rows, so
-    ``range(len(dataset))`` visits every row of every species exactly once; validation, test and
-    evaluation iterate this way. Training indexes with ``{species: row}`` mappings drawn by
-    :class:`MultiSpecieEpochSampler`. The dataset keeps no per-epoch state, so DataLoader worker
+    An integer index `i` returns row `i` of every species with more than `i` rows, so
+    `range(len(dataset))` visits every row of every species exactly once; validation, test and
+    evaluation iterate this way. Training indexes with `{species: row}` mappings drawn by
+    `MultiSpecieEpochSampler`. The dataset keeps no per-epoch state, so DataLoader worker
     copies cannot go stale.
     """
 
@@ -777,7 +777,7 @@ class MultiSpecieRandomDataset(Dataset):
     ) -> None:
         """
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it
+            zarr_root: Dataset directory or the `*.zarr` store inside it
             split: 'train', 'val', or 'test'
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)
@@ -837,12 +837,12 @@ class MultiSpecieRandomDataset(Dataset):
         return max(self.dataset_sizes.values(), default=0)
 
     def __getitem__(self, idx: int | Mapping[str, int] | SpeciesRows) -> Any:
-        """Return the samples selected by ``idx``.
+        """Return the samples selected by `idx`.
 
-        An integer index or a ``{species: row}`` mapping returns one ``{species: sample}`` bundle.
-        A :class:`SpeciesRows` batch index, drawn by :class:`SingleSpecieStepSampler`, returns a
-        list of one-species bundles, ``[{species: sample}, ...]``, for
-        :func:`collate_multispecies_random` to batch.
+        An integer index or a `{species: row}` mapping returns one `{species: sample}` bundle.
+        A `SpeciesRows` batch index, drawn by `SingleSpecieStepSampler`, returns a
+        list of one-species bundles, `[{species: sample}, ...]`, for
+        `collate_multispecies_random()` to batch.
         """
         if isinstance(idx, SpeciesRows):
             if idx.species not in self.datasets:
@@ -868,9 +868,9 @@ class MultiSpecieRandomDataset(Dataset):
 class MultiSpecieEpochSampler(Sampler[dict[str, int]]):
     """Draw each training epoch's per-species rows in the main process.
 
-    Each epoch samples ``samples_per_specie`` rows of every species from ``(seed, epoch)``, without
-    replacement when the species has enough rows, and yields one ``{species: row}`` mapping per
-    item. Lightning calls :meth:`set_epoch` before every epoch, also through its DDP sampler wrapper,
+    Each epoch samples `samples_per_specie` rows of every species from `(seed, epoch)`, without
+    replacement when the species has enough rows, and yields one `{species: row}` mapping per
+    item. Lightning calls `set_epoch()` before every epoch, also through its DDP sampler wrapper,
     so larger species contribute a new random subset each epoch and all ranks draw the same one.
     """
 
@@ -878,8 +878,8 @@ class MultiSpecieEpochSampler(Sampler[dict[str, int]]):
         """
         Args:
             dataset_sizes: Row count of each species.
-            seed: Experiment seed; each epoch draws from ``(seed, epoch)``.
-            samples_per_specie: Rows per species per epoch; ``None`` uses the smallest species' count.
+            seed: Experiment seed; each epoch draws from `(seed, epoch)`.
+            samples_per_specie: Rows per species per epoch; `None` uses the smallest species' count.
         """
         self.dataset_sizes = dict(dataset_sizes)
         self.seed = seed
@@ -923,27 +923,27 @@ class SingleSpecieStepSampler(DistributedSampler):
     """Yield one single-species batch per optimizer step, using each training row at most once per epoch.
 
     Use for: multi-species training where each optimizer step sees one species (Baskerville-style
-    batches), selected with ``ZarrDataModule(species_batching="single")``.
+    batches), selected with `ZarrDataModule(species_batching="single")`.
 
-    Each epoch permutes every species' rows from ``(seed, epoch)`` and cuts each permutation into
-    global batches of ``batch_size * num_replicas`` rows. The global batches of all species are
+    Each epoch permutes every species' rows from `(seed, epoch)` and cuts each permutation into
+    global batches of `batch_size * num_replicas` rows. The global batches of all species are
     then shuffled together from the same generator, so species interleave in a seeded order. Every
     rank derives the same step list and takes its own contiguous slice of each global batch, so all
     ranks train the same species at every step on disjoint rows.
 
     No row is repeated within an epoch. Incomplete global batches: a species' last global batch
-    keeps its ``r`` remaining rows and is split as evenly as possible across ranks (per-rank sizes
-    differ by at most one). When ``r < num_replicas`` some rank would get no row, so that tail is
-    dropped: at most ``num_replicas - 1`` rows per species per epoch go unseen (none on a single
-    process), and the permutation makes them different rows each epoch. With ``drop_last`` a step
-    is also dropped when any rank's batch would be smaller than ``batch_size``. Each epoch logs the
+    keeps its `r` remaining rows and is split as evenly as possible across ranks (per-rank sizes
+    differ by at most one). When `r < num_replicas` some rank would get no row, so that tail is
+    dropped: at most `num_replicas - 1` rows per species per epoch go unseen (none on a single
+    process), and the permutation makes them different rows each epoch. With `drop_last` a step
+    is also dropped when any rank's batch would be smaller than `batch_size`. Each epoch logs the
     dropped row count per species. Uneven per-rank sizes are reweighted in the training step so the
     gradient is the global supervised mean.
 
-    Each yielded item is a :class:`SpeciesRows` batch index for this rank, so the DataLoader is
-    built with ``batch_size=None``. Subclassing :class:`~torch.utils.data.DistributedSampler` makes
-    Lightning keep this sampler instead of wrapping it (its documented ``use_distributed_sampler``
-    behaviour); Lightning calls :meth:`set_epoch` before every epoch.
+    Each yielded item is a `SpeciesRows` batch index for this rank, so the DataLoader is
+    built with `batch_size=None`. Subclassing `DistributedSampler` makes
+    Lightning keep this sampler instead of wrapping it (its documented `use_distributed_sampler`
+    behaviour); Lightning calls `set_epoch()` before every epoch.
     """
 
     def __init__(
@@ -960,13 +960,13 @@ class SingleSpecieStepSampler(DistributedSampler):
         Args:
             dataset_sizes: Training row count of each species, in a rank-independent order.
             batch_size: Rows per rank per step.
-            seed: Experiment seed; each epoch's order is drawn from ``(seed, epoch)``.
+            seed: Experiment seed; each epoch's order is drawn from `(seed, epoch)`.
             num_replicas: Number of ranks; defaults to the initialised process group, else 1.
             rank: This process's rank; defaults to the initialised process group, else 0.
-            drop_last: Drop steps whose per-rank batch would be smaller than ``batch_size``.
+            drop_last: Drop steps whose per-rank batch would be smaller than `batch_size`.
 
         Raises:
-            ValueError: ``batch_size`` is not positive, the rank is out of range, or a species has
+            ValueError: `batch_size` is not positive, the rank is out of range, or a species has
                 fewer training rows than there are ranks.
         """
         distributed = dist.is_available() and dist.is_initialized()
@@ -999,19 +999,19 @@ class SingleSpecieStepSampler(DistributedSampler):
         self.batch_size = batch_size
 
     def _counts(self, size: int) -> tuple[int, int]:
-        """Return ``(steps, rows_left_out)`` for a species of ``size`` rows, without building index arrays."""
+        """Return `(steps, rows_left_out)` for a species of `size` rows, without building index arrays."""
         full, tail = divmod(size, self.batch_size * self.num_replicas)
         keep_tail = tail >= self.num_replicas and not self.drop_last
         return full + int(keep_tail), 0 if keep_tail else tail
 
     def _global_batches(self, rows: np.ndarray) -> list[np.ndarray]:
-        """Cut one species' permuted rows into this epoch's global batches (see :meth:`_counts`)."""
+        """Cut one species' permuted rows into this epoch's global batches (see `_counts()`)."""
         width = self.batch_size * self.num_replicas
         steps, _ = self._counts(len(rows))
         return [rows[i * width : (i + 1) * width] for i in range(steps)]
 
     def epoch_steps(self) -> list[tuple[str, np.ndarray]]:
-        """Return this epoch's ``(species, global_batch_rows)`` steps, identical on every rank."""
+        """Return this epoch's `(species, global_batch_rows)` steps, identical on every rank."""
         rng = np.random.default_rng((self.seed, self.epoch))
         steps = [
             (species, batch)

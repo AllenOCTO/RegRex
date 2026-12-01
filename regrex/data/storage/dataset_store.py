@@ -1,7 +1,7 @@
 """Dataset store opening, schema/layout validation and annotation inventory primitives.
 
-A dataset is one Zarr store. Each species group holds ``seq``, ``target`` and ``id`` arrays and
-its annotations (see :mod:`regrex.data.storage.annotations`)::
+A dataset is one Zarr store. Each species group holds `seq`, `target` and `id` arrays and
+its annotations (see `regrex.data.storage.annotations`):
 
     data.zarr/                      attrs: regrex_dataset_schema_version, regrex_annotations
     └── <species>/
@@ -10,10 +10,10 @@ its annotations (see :mod:`regrex.data.storage.annotations`)::
             ├── sequences/<generation>
             └── tracks/<generation>
 
-The inventory (``regrex_annotations`` root attr) names the authoritative generation of every
+The inventory (`regrex_annotations` root attr) names the authoritative generation of every
 annotation together with its row count and logical digest. Generation loading, verification and
-publication live in :mod:`regrex.data.storage.annotation_storage`; core arrays and sequence
-integrity live in :mod:`regrex.data.storage.store_arrays` and :mod:`regrex.data.storage.sequence_integrity`.
+publication live in `regrex.data.storage.annotation_storage`; core arrays and sequence
+integrity live in `regrex.data.storage.store_arrays` and `regrex.data.storage.sequence_integrity`.
 """
 
 from __future__ import annotations
@@ -73,13 +73,13 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 
 def read_schema_version(root: zarr.Group) -> int | None:
-    """Schema version stamped on the store root, or ``None`` when absent."""
+    """Schema version stamped on the store root, or `None` when absent."""
     raw = root.attrs.get(SCHEMA_VERSION_ATTR)
     return None if raw is None else int(cast(int, raw))
 
 
 def require_supported_schema(root: zarr.Group, store_path: str) -> None:
-    """Raise unless the store carries :data:`DATASET_SCHEMA_VERSION`.
+    """Raise unless the store carries `DATASET_SCHEMA_VERSION`.
 
     Raises:
         UnsupportedDatasetError: Absent or different schema version.
@@ -94,9 +94,9 @@ def require_supported_schema(root: zarr.Group, store_path: str) -> None:
 
 
 def stamp_schema_version(root: zarr.Group) -> None:
-    """Stamp :data:`DATASET_SCHEMA_VERSION` onto a store being built.
+    """Stamp `DATASET_SCHEMA_VERSION` onto a store being built.
 
-    A no-op when already stamped: ``zarr.Group.attrs`` writes back its whole client-side snapshot,
+    A no-op when already stamped: `zarr.Group.attrs` writes back its whole client-side snapshot,
     so re-stamping through a long-lived handle would erase inventory entries registered meanwhile
     through another handle.
 
@@ -118,7 +118,7 @@ def stamp_schema_version(root: zarr.Group) -> None:
 
 
 def store_path_of(root: zarr.Group) -> str:
-    """Local path or fsspec URL (e.g. ``gs://bucket/x.zarr``) of an open store root.
+    """Local path or fsspec URL (e.g. `gs://bucket/x.zarr`) of an open store root.
 
     Raises:
         ValueError: The store is neither local nor fsspec-backed.
@@ -137,7 +137,7 @@ class AnnotationEntry:
 
     Attributes:
         species: Species group.
-        axis: ``"sequences"`` or ``"tracks"``.
+        axis: `"sequences"` or `"tracks"`.
         path: Store-relative path of the generation group.
         n_rows: Rows along the axis at registration.
         sha256: Logical digest at registration.
@@ -167,11 +167,11 @@ class AnnotationEntry:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> AnnotationEntry:
-        """Rebuild an entry; malformed records raise :class:`InvalidAnnotationError`.
+        """Rebuild an entry; malformed records raise `InvalidAnnotationError`.
 
         Raises:
-            UnsupportedDatasetError: The entry uses the ``regions`` axis of stores written before
-                the axis was named ``sequences``.
+            UnsupportedDatasetError: The entry uses the `regions` axis of stores written before
+                the axis was named `sequences`.
         """
         if isinstance(data, Mapping) and data.get("axis") == PRE_RELEASE_AXIS:
             _fail(UnsupportedDatasetError, PRE_RELEASE_MESSAGE.format(species=data.get("species")))
@@ -196,7 +196,7 @@ class AnnotationEntry:
 
 @dataclass(frozen=True)
 class AnnotationInventory:
-    """Registered annotations of one dataset, at most one entry per ``(species, axis)``."""
+    """Registered annotations of one dataset, at most one entry per `(species, axis)`."""
 
     entries: tuple[AnnotationEntry, ...] = ()
 
@@ -207,11 +207,11 @@ class AnnotationInventory:
             _fail(InvalidAnnotationError, f"Annotation inventory registers {duplicates} more than once.")
 
     def entry_for(self, species: str, axis: AxisName) -> AnnotationEntry | None:
-        """Registered entry, or ``None``."""
+        """Registered entry, or `None`."""
         return next((e for e in self.entries if e.species == species and e.axis == axis), None)
 
     def with_entry(self, entry: AnnotationEntry) -> AnnotationInventory:
-        """Copy in which ``entry`` replaces any entry for the same ``(species, axis)``."""
+        """Copy in which `entry` replaces any entry for the same `(species, axis)`."""
         kept = [e for e in self.entries if (e.species, e.axis) != (entry.species, entry.axis)]
         return AnnotationInventory(tuple(sorted([*kept, entry], key=lambda e: (e.species, e.axis))))
 
@@ -247,11 +247,11 @@ def open_store(store_path: str | Path, mode: Literal["r", "a"] = "r") -> zarr.Gr
     """Open a dataset store root, requiring Zarr format 3 and the supported schema and layout.
 
     Runtime readers and annotation writers share this boundary. Builders and conversion use
-    :func:`require_supported_layout` before stamping or upgrading the dataset schema.
+    `require_supported_layout()` before stamping or upgrading the dataset schema.
 
     Raises:
         UnsupportedDatasetError: Another physical format or schema version, or a species
-            carrying the development ``annotations/regions`` layout (registered or not).
+            carrying the development `annotations/regions` layout (registered or not).
     """
     root = zarr.open_group(str(store_path), mode=mode)
     require_supported_layout(root)

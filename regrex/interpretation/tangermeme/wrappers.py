@@ -19,7 +19,7 @@ class TangermemeWrapper(nn.Module):
     General wrapper for models to work with tangermeme.
 
     Handles tensor transposition and gradient checkpointing settings.
-    Supports any model that implements ``disable_gradient_checkpointing()``.
+    Supports any model that implements `disable_gradient_checkpointing()`.
     """
 
     def __init__(self, model: nn.Module, config: DictConfig):

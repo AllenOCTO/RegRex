@@ -1,43 +1,43 @@
 """Sequence and track annotations of a RegRex dataset, stored with Xarray inside the Zarr store.
 
-Each species group carries two annotation axes next to its ``seq``, ``target`` and ``id`` arrays:
+Each species group carries two annotation axes next to its `seq`, `target` and `id` arrays:
 
-* ``sequences`` -- one row per sequence (a genomic window or a synthetic construct), dimension
-  ``sequence``, indexed by ``id``. Row ``i`` describes ``<species>/seq[i]``, ``target[i]`` and
-  ``id[i]``. Genome coordinates (``chromosome``, ``start``, ``end``) are optional but
+* `sequences` -- one row per sequence (a genomic window or a synthetic construct), dimension
+  `sequence`, indexed by `id`. Row `i` describes `<species>/seq[i]`, `target[i]` and
+  `id[i]`. Genome coordinates (`chromosome`, `start`, `end`) are optional but
   all-or-none; other variables include split schemes
-  (``split``, ``fold_0``, ...) and specificity (``specificity_score``, ``is_specific``).
-* ``tracks`` -- one row per output track, dimension ``track``, indexed by ``track_id``. Row ``j``
-  describes ``target[:, :, j]``.
+  (`split`, `fold_0`, ...) and specificity (`specificity_score`, `is_specific`).
+* `tracks` -- one row per output track, dimension `track`, indexed by `track_id`. Row `j`
+  describes `target[:, :, j]`.
 
 The sequences annotation is optional. A tracks annotation is required by
-:class:`regrex.data.loading.zarr_dataset.SingleSpecieDataset`, because it supplies the authoritative
+[`regrex.data.loading.zarr_dataset.SingleSpecieDataset`][regrex.data.loading.zarr_dataset.SingleSpecieDataset], because it supplies the authoritative
 target-axis labels; builders may create the arrays before publishing it. An annotation is an
-:class:`xarray.Dataset` of 1-D variables along the axis dimension, described by a required
-``description`` attr, as is every variable.
-A variable may declare a ``role`` that RegRex checks and uses:
+`xarray.Dataset` of 1-D variables along the axis dimension, described by a required
+`description` attr, as is every variable.
+A variable may declare a `role` that RegRex checks and uses:
 
-* ``coordinate`` -- ``chromosome`` (str), ``start`` and ``end`` (int, BED convention).
-* ``split`` -- values in ``train``/``val``/``test``/``unassigned``; selectable for training.
-* ``strand`` -- tracks only, at most one per annotation: each track's BED strand ``+``, ``-``
-  or ``.`` (unstranded).
+* `coordinate` -- `chromosome` (str), `start` and `end` (int, BED convention).
+* `split` -- values in `train`/`val`/`test`/`unassigned`; selectable for training.
+* `strand` -- tracks only, at most one per annotation: each track's BED strand `+`, `-`
+  or `.` (unstranded).
 
-The sequence variables ``left_pad``/``right_pad`` and ``tgt_n_left_invalid``/
-``tgt_n_right_invalid`` are recognized by name, not role: the loader turns them into the
-geometric ``content_mask`` and ``target_mask`` (see :func:`declared_target_invalidity`).
+The sequence variables `left_pad`/`right_pad` and `tgt_n_left_invalid`/
+`tgt_n_right_invalid` are recognized by name, not role: the loader turns them into the
+geometric `content_mask` and `target_mask` (see `declared_target_invalidity()`).
 
 Only integer, float, boolean and string variables are supported. Only float variables that are
-not coordinates may hold missing values (``NaN``); integer, boolean and string variables always
+not coordinates may hold missing values (`NaN`); integer, boolean and string variables always
 carry a value. Values violating these rules are rejected before anything is written.
 
 Integrity
 ---------
-:func:`annotation_digest` hashes the logical content -- variable names, logical dtypes, roles and
+`annotation_digest()` hashes the logical content -- variable names, logical dtypes, roles and
 values, plus the sequence duplicate policy -- so rechunking or moving the store leaves it
 unchanged, while any semantic change invalidates it. Descriptions and provenance are excluded.
 
-This module holds the schema only; storage lives in :mod:`regrex.data.storage.annotation_storage` and the
-public write operations in :mod:`regrex.data.storage.annotation_access`.
+This module holds the schema only; storage lives in `regrex.data.storage.annotation_storage` and the
+public write operations in `regrex.data.storage.annotation_access`.
 """
 
 from __future__ import annotations
@@ -129,7 +129,7 @@ class AnnotationAxis:
     """Schema of one annotation axis.
 
     Attributes:
-        name: Axis name, also the store group name under ``<species>/annotations``.
+        name: Axis name, also the store group name under `<species>/annotations`.
         dim: Xarray dimension name.
         id_name: Name of the index coordinate (and of the ID column in DataFrame form).
         coordinates: Coordinate variables with their kinds; present all together or not at all.
@@ -168,7 +168,7 @@ class VariableInfo:
 
     Attributes:
         description: One line saying what the values mean (required, non-empty).
-        role: Optional role RegRex checks and uses (``"coordinate"``, ``"split"`` or ``"strand"``).
+        role: Optional role RegRex checks and uses (`"coordinate"`, `"split"` or `"strand"`).
         attrs: Further JSON-serializable attrs, e.g. method parameters.
     """
 
@@ -185,7 +185,7 @@ class VariableInfo:
 
 
 def split_info(description: str, **attrs: Any) -> VariableInfo:
-    """:class:`VariableInfo` of a split scheme."""
+    """`VariableInfo` of a split scheme."""
     return VariableInfo(description, role=ROLE_SPLIT, attrs=attrs)
 
 
@@ -221,7 +221,7 @@ def _kind(values: np.ndarray) -> VariableKind | None:
 
 
 def _as_strings(label: str, values: np.ndarray) -> np.ndarray:
-    """Object array of ``str``; rejects ``None``/``NaN``/non-string entries."""
+    """Object array of `str`; rejects `None`/`NaN`/non-string entries."""
     out = np.asarray(values, dtype=object)
     bad = [i for i, v in enumerate(out) if not isinstance(v, str)]
     if bad:
@@ -239,7 +239,7 @@ def normalize_values(label: str, values: Any, *, kind: VariableKind | None = Non
     Args:
         label: Context for error messages.
         values: 1-D values.
-        kind: Required kind; such a variable also cannot hold ``NaN``.
+        kind: Required kind; such a variable also cannot hold `NaN`.
     """
     if isinstance(values, pd.Series | pd.Index):
         dtype = values.dtype
@@ -296,10 +296,10 @@ _ROLE_VALUES: dict[str, tuple[str, ...]] = {
 
 
 def check_role_values(where: str, role: object, values: np.ndarray) -> None:
-    """Check the values of a variable declaring ``role`` against that role's rules.
+    """Check the values of a variable declaring `role` against that role's rules.
 
-    Shared by stored annotations and in-memory Data. ``values`` are normalized (see
-    :func:`normalize_values`); roles without value rules, or no role, pass.
+    Shared by stored annotations and in-memory Data. `values` are normalized (see
+    `normalize_values()`); roles without value rules, or no role, pass.
 
     Raises:
         InvalidAnnotationError: A split or strand variable does not hold strings from its allowed set.
@@ -315,7 +315,7 @@ def check_role_values(where: str, role: object, values: np.ndarray) -> None:
 
 
 def strand_variable(roles: Mapping[str, object], axis: AnnotationAxis, *, label: str) -> str | None:
-    """Return the variable declaring role ``strand``, given each variable's role attr.
+    """Return the variable declaring role `strand`, given each variable's role attr.
 
     The role applies only to the tracks axis, and at most one variable may declare it.
 
@@ -331,12 +331,12 @@ def strand_variable(roles: Mapping[str, object], axis: AnnotationAxis, *, label:
 
 
 def declared_target_invalidity(names: Sequence[str], *, label: str) -> bool:
-    """Whether sequence variable ``names`` declare geometric target invalidity, from names only.
+    """Whether sequence variable `names` declare geometric target invalidity, from names only.
 
     Follows the loader's name rules: padding, stored-window padding and target-invalidity
     variables come in pairs, and both target invalidity and stored-window padding require the
     central padding. True only when the padding and target-invalidity pairs are present, which is
-    when the loader emits a per-row ``target_mask``. Count ranges and the ``shift_pad`` rule (stored
+    when the loader emits a per-row `target_mask`. Count ranges and the `shift_pad` rule (stored
     padding is required when the store carries a flank) need values and stay with the loader.
 
     Raises:
@@ -374,7 +374,7 @@ def declared_target_invalidity(names: Sequence[str], *, label: str) -> bool:
 
 
 def split_variables(ds: xr.Dataset) -> list[str]:
-    """Names of the variables with role ``split``."""
+    """Names of the variables with role `split`."""
     return sorted(str(name) for name in ds.data_vars if ds[name].attrs.get(ROLE_ATTR) == ROLE_SPLIT)
 
 
@@ -454,15 +454,15 @@ def from_frame(
     variables: Mapping[str, str | VariableInfo] | None = None,
     attrs: Mapping[str, Any] | None = None,
 ) -> xr.Dataset:
-    """Build a validated annotation from a DataFrame holding the ID column ``axis.id_name``.
+    """Build a validated annotation from a DataFrame holding the ID column `axis.id_name`.
 
     Args:
         frame: One row per axis entry; the index is ignored and row order is preserved.
         axis: Axis schema.
         label: Context for error messages.
         description: One line describing the annotation.
-        variables: Per column, its description or a :class:`VariableInfo`. Coordinates default
-            to :data:`COORDINATE_DESCRIPTIONS` with role ``coordinate``.
+        variables: Per column, its description or a `VariableInfo`. Coordinates default
+            to `COORDINATE_DESCRIPTIONS` with role `coordinate`.
         attrs: Further annotation-level attrs (e.g. provenance).
     """
     columns = [str(c) for c in frame.columns]
@@ -499,7 +499,7 @@ def from_frame(
 
 
 def check_not_reserved(names: Sequence[str], axis: AnnotationAxis, *, label: str) -> None:
-    """Reject variable names that would shadow the axis identifiers (see :attr:`AnnotationAxis.reserved`).
+    """Reject variable names that would shadow the axis identifiers (see `AnnotationAxis.reserved`).
 
     Raises:
         InvalidAnnotationError: A name equals the axis dimension or ID column.
@@ -513,7 +513,7 @@ def check_not_reserved(names: Sequence[str], axis: AnnotationAxis, *, label: str
 
 
 def info_of(info: str | VariableInfo) -> VariableInfo:
-    """A plain string is shorthand for ``VariableInfo(description)``."""
+    """A plain string is shorthand for `VariableInfo(description)`."""
     return VariableInfo(info) if isinstance(info, str) else info
 
 
@@ -576,7 +576,7 @@ def annotation_digest(ds: xr.Dataset, axis: AnnotationAxis) -> AnnotationDigest:
 
 
 def check_alignment(ds: xr.Dataset, axis: AnnotationAxis, expected_ids: np.ndarray, *, label: str) -> None:
-    """Require the annotation's IDs to equal ``expected_ids`` row for row.
+    """Require the annotation's IDs to equal `expected_ids` row for row.
 
     Raises:
         InvalidAnnotationError: Row count or any ID differs.
@@ -602,7 +602,7 @@ class AnnotationVariable:
     Attributes:
         values: 1-D values, one per axis entry.
         description: One line saying what the values mean.
-        role: Optional role (``"coordinate"``, ``"split"`` or ``"strand"``).
+        role: Optional role (`"coordinate"`, `"split"` or `"strand"`).
         attrs: Further JSON-serializable attrs, e.g. method parameters.
     """
 

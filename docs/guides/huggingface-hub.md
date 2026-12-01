@@ -112,6 +112,9 @@ url = push_to_hub(
 )
 ```
 
+With `private=True` (the default), a new repository is created private, and an existing public
+repository is refused with an error instead of receiving the upload.
+
 ### CLI
 
 ```bash

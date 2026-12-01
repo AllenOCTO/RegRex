@@ -95,9 +95,9 @@ on asymmetric synthetic data, so every family can be checked at a glance.
 
 ## Sequence logos and per-base bars
 
-::: regrex.plotting.logos
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.logos.*
+-->
 
 ## Genomic tracks
 
@@ -112,21 +112,21 @@ x range covers every bin drawn on the axes and on axes sharing its x axis, and t
 over earlier content. A prediction over part of a locus therefore never trims the full-length
 target beside it.
 
-::: regrex.plotting.tracks
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.tracks.*
+-->
 
 ## Measured versus predicted
 
-::: regrex.plotting.scatter
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.scatter.*
+-->
 
 ## Bars, heatmaps and curves
 
-::: regrex.plotting.bars
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.bars.*
+-->
 
 ### Grouped heatmaps
 
@@ -160,13 +160,10 @@ The evaluation wrapper owns `PredictionMatrix`, `GroupSpan`, normalization, orde
 CSV data and file naming. It converts spans to plain tuples for this helper and owns
 writing, closing and returning paths; the plotting package imports no evaluation types. On supplied axes the caller owns final layout, as with other helpers.
 
-::: regrex.plotting.heatmaps
-    options:
-      show_source: true
-
-::: regrex.plotting.curves
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.heatmaps.*
+regrex.plotting.curves.*
+-->
 
 ## Grouped distributions
 
@@ -202,22 +199,19 @@ and both views and point overlays use the exact supplied arrays. Large overlays 
 via `max_points` without downsampling. Singleton/constant violin marks remain visible
 even with all summary options disabled.
 
-::: regrex.plotting.distributions
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.distributions.*
+-->
 
 ## Annotations
 
-::: regrex.plotting.annotations
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.annotations.*
+-->
 
 ## Style and palettes
 
-::: regrex.plotting.style
-    options:
-      show_source: true
-
-::: regrex.plotting.palettes
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.plotting.style.*
+regrex.plotting.palettes.*
+-->

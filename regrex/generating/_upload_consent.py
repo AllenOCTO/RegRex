@@ -1,10 +1,10 @@
 """Consent for a generation run to publish its sequences.
 
 A design writes its sequences to disk whether or not anyone is watching. Sending
-them anywhere else is a separate, per-run decision: ``upload_sequences`` defaults
-to ``False`` and is never inferred from W&B being active or from a project's
+them anywhere else is a separate, per-run decision: `upload_sequences` defaults
+to `False` and is never inferred from W&B being active or from a project's
 visibility. This module says what that decision covers; the W&B transport in
-:mod:`regrex.generating._reporting` and the CLI in :mod:`regrex.generate` apply it.
+`regrex.generating._reporting` and the CLI in `regrex.generate` apply it.
 
 Kept free of W&B and plotting imports so the Python API can validate the setting
 when a run is composed.
@@ -50,8 +50,8 @@ _NO_CONSENT_CAPTURE: dict[str, Any] = {"x_disable_meta": True, "console": "off"}
 def checked_upload_sequences(value: object) -> bool:
     """Return *value* as the run's sequence-upload consent, which must be a real bool.
 
-    A string such as ``"false"`` is truthy, so accepting anything but ``True`` or
-    ``False`` could upload sequences nobody agreed to send.
+    A string such as `"false"` is truthy, so accepting anything but `True` or
+    `False` could upload sequences nobody agreed to send.
     """
     if not isinstance(value, bool):
         msg = f"upload_sequences must be true or false, got {value!r} ({type(value).__name__})"
@@ -98,7 +98,7 @@ def _withheld(value: Any) -> Any:
 
 
 def wandb_capture_settings(upload_sequences: bool) -> dict[str, Any]:
-    """Return the ``wandb.Settings`` fields that keep W&B's own capture within the consent.
+    """Return the `wandb.Settings` fields that keep W&B's own capture within the consent.
 
     Without consent W&B skips its system-metadata collection, which holds the command
     line and the hardware description, and captures no console output. It still records

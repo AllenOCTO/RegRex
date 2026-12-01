@@ -1,0 +1,230 @@
+# ---
+# jupyter:
+#   jupytext:
+#     text_representation:
+#       extension: .py
+#       format_name: percent
+#       format_version: '1.3'
+#   kernelspec:
+#     display_name: Python 3
+#     language: python
+#     name: python3
+# ---
+
+# %% [markdown]
+# # Fine-tuning the AlphaGenome encoder on lentiMPRA activity
+#
+# Can a pretrained genome model learn what a short reporter construct does? Here we fine-tune the
+# **AlphaGenome** sequence encoder to predict lentiMPRA reporter activity in **HepG2** cells from the
+# 281 bp construct alone, then score it on held-out elements. It takes four calls:
+#
+# ```python
+# data = rr.Data(store).split("split")
+# model = rr.Model("alphagenome", checkpoint="alphagenome_all_folds", head="mpra", data=data)
+# result = rr.experiments.Training(model=model, data=data, task="mpra_regression", ...).run()
+# result.load_model("best")
+# ```
+#
+# With the full training split (about 10 minutes on one L40S GPU) the fine-tuned encoder reaches a
+# test-fold Pearson *r* of **0.89**, matching the published two-stage reference
+# ([genomicsxai.github.io/blogs/2026-002](https://genomicsxai.github.io/blogs/2026-002/), by Alan
+# Murphy, Alejandra Durán and Peter K. Koo).
+#
+# **Modes.** By default this page runs a short `preview`: a few training batches and 512 test
+# constructs, enough to exercise every step on one GPU in a few minutes. Set
+# `REGREX_TUTORIAL_MODE=full` for the complete run. You need one CUDA GPU and network access for
+# the data and the pretrained weights; no RegRex checkout is required.
+
+# %%
+import os
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import pooch
+import torch
+
+import regrex as rr
+from regrex.plotting import paired_metrics, plot_measured_predicted
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger("alphagenome_mpra_finetuning")
+TUTORIAL_MODE = os.environ.get("REGREX_TUTORIAL_MODE", "preview")
+if TUTORIAL_MODE not in {"preview", "full"}:
+    message = f"REGREX_TUTORIAL_MODE must be 'preview' or 'full', got {TUTORIAL_MODE!r}"
+    logger.error(message)
+    raise ValueError(message)
+PREVIEW = TUTORIAL_MODE == "preview"
+
+CELL_TYPE = "HepG2"  # the bundle also holds "K562" and "WTC11"
+RUN_DIR = Path("outputs") / f"alphagenome_mpra_{CELL_TYPE}_{TUTORIAL_MODE}"
+DEVICE = torch.device("cuda")
+
+# %% [markdown]
+# ## Data
+#
+# The [lentiMPRA tutorial bundle](https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/README.md)
+# holds one prepared dataset store per cell type. The measurements are from
+# [Agarwal et al. 2025](https://doi.org/10.1038/s41586-024-08430-9) (cite them when you use the
+# data), in the table and cross-validation folds of
+# [autosome-ru/human_legnet](https://github.com/autosome-ru/human_legnet). Each row is one
+# candidate regulatory element in the orientation it was measured, extended with the reporter's
+# minimal promoter and barcode to the **281 bp** the assay reads. Fold 10 is the test fold and
+# fold 1 the validation fold. The bundle README records every preparation step and the
+# upstream checksums.
+#
+# `pooch` downloads the store once, checks it against the SHA-256 pinned below and caches it.
+
+# %%
+BUNDLE = "https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/"
+STORE_SHA256 = {
+    "HepG2": "bbb24f902591e024561fb590ba6b951116d84bfecd950f334d3a44ac2aea52fd",
+    "K562": "cb4676c0c7ac9c2d67fe171209968b41584832d4e0d8b54c7fc909a613726b67",
+    "WTC11": "e98874006e0b812fb50dcebb9c5e17fd89d41a8c4b8d72be0f04e9a6ee65c923",
+}
+cache = pooch.os_cache("regrex") / "tutorial-mpra-lentimpra-v1"
+pooch.retrieve(
+    f"{BUNDLE}{CELL_TYPE}.zarr.zip",
+    known_hash=f"sha256:{STORE_SHA256[CELL_TYPE]}",
+    fname=f"{CELL_TYPE}.zarr.zip",
+    path=cache,
+    processor=pooch.Unzip(extract_dir=CELL_TYPE),
+)
+data = rr.Data(cache / CELL_TYPE / f"{CELL_TYPE}.zarr").split("split")
+logger.info("%d constructs of %d bp, track %s", len(data.sequences), data.input_length, data.tracks["track_id"].tolist())
+data.sequences["split"].value_counts().to_frame()
+
+# %% [markdown]
+# The activity is the published `mean_value`, the log2 RNA/DNA ratio averaged over each element's
+# barcodes, so it is a signed value around zero:
+
+# %%
+pd.DataFrame(
+    {
+        "id": data.sequences["id"],
+        "split": data.sequences["split"],
+        "activity": data.target()[:, 0, 0],
+    }
+).head()
+
+# %% [markdown]
+# ## Model
+#
+# `alphagenome_all_folds` is DeepMind's published all-folds AlphaGenome checkpoint, ported to
+# PyTorch. The `mpra` head is a small readout attached at the model's **encoder**: the
+# convolutional stack that turns each 128 bp of sequence into one 1,536-channel vector. At 281 bp
+# that is 3 vectors, which the head flattens and maps through one hidden layer to a single
+# activity value. Because the head sits before the transformer, the full model's 2,048 bp
+# minimum input does not apply and nothing is padded.
+#
+# `Model` only declares the model here; the weights load when training starts. The checkpoint
+# fixes the architecture, and `data` supplies the input length and track name.
+
+# %%
+model = rr.Model("alphagenome", checkpoint="alphagenome_all_folds", head="mpra", data=data)
+model.config["head"]
+
+# %% [markdown]
+# ## Training
+#
+# The `mpra_regression` task trains the scalar output with a mean-squared-error loss. Starting
+# from a checkpoint selects the packaged `finetune` setup: Adam with a linear warm-up, BF16 mixed
+# precision, early stopping and best-by-validation-loss checkpoints. We change only:
+#
+# | Argument | Value | Why |
+# | --- | --- | --- |
+# | `freezing` | `unfreeze_groups: [encoder, head]` | Train the encoder and the new head. The rest of the checkpoint stays frozen and is never run. |
+# | `augment` | `[]` | The reporter has a fixed orientation, so the task refuses reverse-complement augmentation. |
+# | `overrides` | see below | Shorten the warm-up to one epoch, train locally without W&B, keep one best checkpoint (each holds the whole model, about 2.5 GB) and, in the preview, stop after a few batches. |
+#
+# `training.preview()` checks the composition against the data and task without building
+# anything; its `stages` entry shows which groups will train. During `run`, a progress bar
+# tracks each epoch (in Jupyter it needs `ipywidgets`, part of the `notebooks` extra).
+
+# %%
+BATCH_SIZE = 32 if PREVIEW else 256
+train_batches = 24 if PREVIEW else (data.sequences["split"] == "train").sum() // BATCH_SIZE
+overrides = [
+    f"scheduler.total_iters={train_batches}",  # warm up over the first epoch
+    "~logger",
+    "trainer.devices=1",
+    "trainer.enable_model_summary=false",
+    "callbacks.model_checkpoint.save_top_k=1",
+]
+if PREVIEW:
+    overrides += [f"+trainer.limit_train_batches={train_batches}", "+trainer.limit_val_batches=4"]
+
+training = rr.experiments.Training(
+    model=model,
+    data=data,
+    task="mpra_regression",
+    max_epochs=1 if PREVIEW else 4,
+    batch_size=BATCH_SIZE,
+    learning_rate=1e-4,
+    num_workers=0 if PREVIEW else 4,
+    augment=[],
+    seed=2301,
+    freezing={"unfreeze_groups": ["encoder", "head"]},
+    output_dir=RUN_DIR,
+    overrides=overrides,
+)
+training.preview()["stages"]
+
+# %%
+result = training.run()
+pd.Series({name: float(value) for name, value in result.metrics.items() if name.startswith("val__")}, name="value")
+
+# %% [markdown]
+# `run` writes the checkpoints under `RUN_DIR` and refuses a directory that already holds some, so
+# move it before running again. The table shows the last epoch's validation metrics (`val__corr`
+# is Pearson's *r* over the validation constructs); `result.metrics` also holds the training
+# ones. `result.model` now holds the weights of the selected best checkpoint (lowest validation
+# loss).
+
+# %% [markdown]
+# ## Evaluate on the held-out test fold
+#
+# `result.load_model("best")` rebuilds an independent model from the checkpoint file, as a later
+# session would with `rr.Model.from_checkpoint(path)`. We predict the test constructs with it in
+# evaluation mode; the model takes the integer-encoded sequences and returns one value per
+# construct, shaped `(constructs, 1, 1)`.
+
+# %%
+trained = result.load_model("best")
+test = data.select(sequences=data.sequences["split"] == "test")
+if PREVIEW:
+    test = test.isel(sequences=range(512))
+
+module = trained.module.to(DEVICE).eval()
+with torch.inference_mode():
+    predicted = torch.cat([module(batch.to(DEVICE)).float().cpu() for batch in torch.as_tensor(test.seq()).split(256)])
+measured = test.target()[:, 0, 0]
+predicted = predicted[:, 0, 0].numpy()
+paired_metrics(measured, predicted)
+
+# %%
+plot_measured_predicted(
+    measured,
+    predicted,
+    metrics=("pearson", "spearman"),
+    xlabel="measured activity (log2 RNA/DNA)",
+    ylabel="predicted activity",
+    title=f"{CELL_TYPE} {'preview subset' if PREVIEW else 'held-out test fold'}",
+)
+plt.show()
+
+# %% [markdown]
+# The preview trains on 768 constructs for a minute, so its correlation only shows that the path
+# works. In full mode (4 epochs over 98,336 training constructs, batch 256) this direct fine-tune
+# reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.891),
+# on par with the 0.887 the reference reports after its 150-epoch, two-stage schedule (0.864 with
+# the frozen encoder).
+#
+# ## Next steps
+#
+# * **Another cell type:** set `CELL_TYPE = "K562"` or `"WTC11"`.
+# * **The reference's two-stage schedule** (train the head on the frozen encoder, then unfreeze):
+#   pass `freezing={"unfreeze_groups": ["head"]}` first, then start a second `Training` from
+#   `result.load_model("best")`; the CLI preset is `config_finetune_alphagenome_mpra`.
+# * **Replay this run from the command line:** `training.to_yaml("run.yaml")` writes the complete
+#   configuration, which `python -m regrex.train` composes.

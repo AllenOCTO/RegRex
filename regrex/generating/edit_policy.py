@@ -28,7 +28,7 @@ class EditDiagnostics:
 class HardEditBudget:
     """Metadata aligned with candidates retained by a strict nucleotide edit cap.
 
-    ``retained_indices`` records each returned candidate's position in the
+    `retained_indices` records each returned candidate's position in the
     unfiltered optimizer output.
     """
 
@@ -41,10 +41,10 @@ class HardEditBudget:
 
 
 def validate_edit_fraction(value: object, name: str = "edit_fraction") -> float:
-    """Return a finite fraction in ``[0, 1]``.
+    """Return a finite fraction in `[0, 1]`.
 
     Raises:
-        ValueError: If ``value`` is not a finite real number in ``[0, 1]``.
+        ValueError: If `value` is not a finite real number in `[0, 1]`.
     """
     if isinstance(value, bool) or not isinstance(value, Real):
         msg = f"{name} must be a finite number in [0, 1], got {value!r}"
@@ -59,7 +59,7 @@ def validate_edit_fraction(value: object, name: str = "edit_fraction") -> float:
 
 
 def hard_edit_allowance(fraction: float, design_length: int) -> int:
-    """Convert a fractional cap to ``floor(fraction * design_length)`` edits."""
+    """Convert a fractional cap to `floor(fraction * design_length)` edits."""
     validated = validate_edit_fraction(fraction, "hard_edit_budget_fraction")
     if not isinstance(design_length, int) or isinstance(design_length, bool) or design_length <= 0:
         msg = f"design_length must be a positive integer, got {design_length!r}"
@@ -101,8 +101,8 @@ class EditAccounting:
     """Measure discrete edits against one persistent original sequence.
 
     Args:
-        edit_reference: Channels-first one-hot original of shape ``(1, 4, L)``.
-        content_mask: Authoritative biological-content geometry, shape ``(1, L)``.
+        edit_reference: Channels-first one-hot original of shape `(1, 4, L)`.
+        content_mask: Authoritative biological-content geometry, shape `(1, L)`.
     """
 
     def __init__(self, edit_reference: torch.Tensor, *, content_mask: torch.Tensor | None = None) -> None:
@@ -125,7 +125,7 @@ class EditAccounting:
 
     @property
     def valid_position_mask(self) -> torch.Tensor:
-        """Return the persistent reference content mask of shape ``(L,)``."""
+        """Return the persistent reference content mask of shape `(L,)`."""
         return self._valid_position_mask
 
     def edit_counts(
@@ -134,15 +134,15 @@ class EditAccounting:
         *,
         comparison: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Count discrete edits for candidates of shape ``(B, 4, L)``.
+        """Count discrete edits for candidates of shape `(B, 4, L)`.
 
         Args:
             candidates: Candidate one-hot or probability tensors.
-            comparison: Optional stage initialization of shape ``(1, 4, L)``;
+            comparison: Optional stage initialization of shape `(1, 4, L)`;
                 the persistent original reference is used when omitted.
 
         Returns:
-            Integer edit counts of shape ``(B,)``.
+            Integer edit counts of shape `(B,)`.
         """
         return self._changed_positions(candidates, comparison=comparison).sum(dim=1)
 
@@ -152,7 +152,7 @@ class EditAccounting:
         *,
         comparison: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Return the counted edits of each candidate as a mask of shape ``(B, L)``."""
+        """Return the counted edits of each candidate as a mask of shape `(B, L)`."""
         comparison = self._edit_reference if comparison is None else comparison
         self._validate_comparison(comparison, "comparison")
         self._validate_candidates(candidates)
@@ -192,23 +192,23 @@ class EditAccounting:
         reverted edit, and spends its allowance on the edits it prefers.
 
         Args:
-            candidates: Candidate sequences of shape ``(B, 4, L)``.
+            candidates: Candidate sequences of shape `(B, 4, L)`.
             allowance: Counted edits each candidate may keep.
-            priority: Finite keep-preference per position, shape ``(B, L)``.
+            priority: Finite keep-preference per position, shape `(B, L)`.
                 Larger values are kept first; ties resolve by position, lowest
                 index first, so one priority always projects to one result.
             revertible: Optional positions this projection may revert, shape
-                ``(L,)``. Edits elsewhere still count against the allowance but
+                `(L,)`. Edits elsewhere still count against the allowance but
                 are kept, which is how frozen positions hold their value.
 
         Returns:
-            Candidates of shape ``(B, 4, L)`` keeping at most ``allowance``
+            Candidates of shape `(B, 4, L)` keeping at most `allowance`
             counted edits, less whatever edits outside *revertible* consume.
             Edits that cannot be reverted can therefore leave a candidate above
-            the allowance, which :meth:`apply_hard_budget` still refuses.
+            the allowance, which `apply_hard_budget()` still refuses.
 
         Raises:
-            ValueError: ``allowance`` is not a nonnegative integer, or *priority*
+            ValueError: `allowance` is not a nonnegative integer, or *priority*
                 or *revertible* does not match the candidates.
         """
         self._validate_candidates(candidates)
@@ -261,7 +261,7 @@ class EditAccounting:
     ) -> tuple[torch.Tensor, HardEditBudget | None]:
         """Retain candidates within a cumulative hard edit cap, preserving order.
 
-        A ``None`` cap leaves candidates unfiltered. Budget decisions always use
+        A `None` cap leaves candidates unfiltered. Budget decisions always use
         the persistent original reference, never a stage initialization.
 
         Raises:
@@ -306,8 +306,8 @@ class EditAccounting:
     def discrete_indices(sequences: torch.Tensor) -> torch.Tensor:
         """Convert channels-first sequence encodings to discrete base indices.
 
-        ``argmax`` alone maps canonical ``N`` (`[0, 0, 0, 0]`) to A. Preserve
-        the encoding contract by assigning those positions :data:`N_INDEX`.
+        `argmax` alone maps canonical `N` (`[0, 0, 0, 0]`) to A. Preserve
+        the encoding contract by assigning those positions `N_INDEX`.
         Padding is separately excluded by the persistent reference mask.
         """
         indices = sequences.argmax(dim=1)
@@ -319,7 +319,7 @@ class EditAccounting:
     def _position_mask(sequences: torch.Tensor) -> torch.Tensor:
         """Return content positions, treating only canonical uniform padding as fill.
 
-        A canonical ``N`` is represented by ``[0, 0, 0, 0]`` and is therefore
+        A canonical `N` is represented by `[0, 0, 0, 0]` and is therefore
         biological content even though it does not sum to one. Candidate
         distributions from Ledidi do sum to one at every position, so their
         representation cannot be used to infer the reference's padding mask.
@@ -376,8 +376,8 @@ class EditAccounting:
 def frozen_positions(design_window: tuple[int, int], design_length: int) -> list[int]:
     """Return the positions outside *design_window*, which the optimizer must not edit.
 
-    ``design_window`` is inclusive on both ends and names the region that may be
-    edited, which is the opposite of the optimizers' ``input_mask``: that freezes
+    `design_window` is inclusive on both ends and names the region that may be
+    edited, which is the opposite of the optimizers' `input_mask`: that freezes
     the positions it lists, so the window is inverted here.
 
     Raises:
@@ -397,15 +397,15 @@ def frozen_positions(design_window: tuple[int, int], design_length: int) -> list
 
 
 def resolve_input_mask(mask_cfg: object) -> list[int]:
-    """Expand an ``input_mask`` config value into a flat sorted list of frozen positions.
+    """Expand an `input_mask` config value into a flat sorted list of frozen positions.
 
     Accepted formats:
 
     * **Plain list of ints**: returned sorted and deduplicated.
-    * **Dict with ``ranges`` key**: each range is ``[start, end]`` (inclusive on
+    * **Dict with `ranges` key**: each range is `[start, end]` (inclusive on
       both ends) and all ranges are expanded and merged.
 
-    Examples (YAML)::
+    Examples (YAML):
 
         input_mask: [0, 1, 2, 500, 501]
         input_mask:
@@ -453,7 +453,7 @@ def validate_protected_positions(positions: list[int], design_length: int) -> li
     """Return *positions* once every one of them lies inside a design of *design_length*.
 
     Raises:
-        ValueError: A position is negative or at/after ``design_length``.
+        ValueError: A position is negative or at/after `design_length`.
     """
     out_of_bounds = [index for index in positions if index < 0 or index >= design_length]
     if out_of_bounds:
@@ -467,8 +467,8 @@ def validate_protected_positions(positions: list[int], design_length: int) -> li
 def window_from_frozen(frozen: object, design_length: int) -> tuple[int, int] | None:
     """Recover the design window a run froze everything outside of.
 
-    ``design_window`` and ``input_mask`` are the same statement from either end, and
-    only one of them survives into a CLI job. All-editable masks become ``None``;
+    `design_window` and `input_mask` are the same statement from either end, and
+    only one of them survives into a CLI job. All-editable masks become `None`;
     masks with no editable positions or several editable stretches are refused
     because the public constructor cannot represent them as one window.
 

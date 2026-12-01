@@ -1,6 +1,6 @@
 """Internal Hydra config discovery and isolated composition.
 
-Helpers take an optional explicit :class:`_ConfigContext` of captured external
+Helpers take an optional explicit `_ConfigContext` of captured external
 config directories; they never consult the public API's global defaults.
 """
 
@@ -29,10 +29,10 @@ logger = setup_logger(__name__)
 
 
 def _config_path() -> str:
-    """Return the ``config_path`` for ``hydra.main``: a package URI, or an absolute path in a verified checkout.
+    """Return the `config_path` for `hydra.main`: a package URI, or an absolute path in a verified checkout.
 
-    Only ``hydra.main`` accepts both forms. Python code composes with ``_compose_config`` and reads
-    preset files through ``_config_root``.
+    Only `hydra.main` accepts both forms. Python code composes with `_compose_config` and reads
+    preset files through `_config_root`.
     """
     if files("regrex").joinpath("conf", "config_train.yaml").is_file():
         return "pkg://regrex.conf"
@@ -55,7 +55,7 @@ def _config_path() -> str:
 
 
 def _config_root() -> Traversable:
-    """Return the config tree behind ``_config_path`` for reading preset files directly."""
+    """Return the config tree behind `_config_path` for reading preset files directly."""
     config_path = _config_path()
     if config_path.startswith("pkg://"):
         return files(config_path.removeprefix("pkg://"))
@@ -74,7 +74,7 @@ def _normalize_config_dirs(config_dirs: Sequence[str | Path]) -> tuple[str, ...]
     """Return *config_dirs* as absolute, normalized directory strings in the given order.
 
     Relative entries resolve against the current working directory once, here;
-    ``~`` is expanded. Every entry must name an existing directory.
+    `~` is expanded. Every entry must name an existing directory.
     """
     if isinstance(config_dirs, (str, bytes, os.PathLike)) or not isinstance(config_dirs, Sequence):
         raise _config_error(
@@ -108,7 +108,7 @@ def _normalize_config_dirs(config_dirs: Sequence[str | Path]) -> tuple[str, ...]
 class _ConfigContext:
     """Captured external config directories, searched in order after packaged configs.
 
-    ``dirs`` holds absolute directory strings from :func:`_normalize_config_dirs`;
+    `dirs` holds absolute directory strings from `_normalize_config_dirs()`;
     an empty tuple selects packaged configs only. Instances are immutable and do not
     follow later global defaults or working-directory changes.
     """
@@ -116,12 +116,12 @@ class _ConfigContext:
     dirs: tuple[str, ...] = ()
 
     def searchpath(self) -> list[str]:
-        """Return the lossless ``hydra.searchpath`` representation of :attr:`dirs`."""
+        """Return the lossless `hydra.searchpath` representation of `dirs`."""
         return [f"{_FILE_SCHEME}{directory}" for directory in self.dirs]
 
     @classmethod
     def from_searchpath(cls, searchpath: Sequence[str]) -> "_ConfigContext":
-        """Rebuild the context recorded by :meth:`searchpath`."""
+        """Rebuild the context recorded by `searchpath()`."""
         if isinstance(searchpath, str) or not isinstance(searchpath, Sequence):
             raise _config_error(TypeError, f"hydra.searchpath must be a list of strings, got {searchpath!r}.")
         dirs = []
@@ -144,7 +144,7 @@ class _ConfigContext:
 
 
 def _search_path(context: _ConfigContext | None) -> ConfigSearchPath:
-    """Return the packaged search path with *context* directories where ``hydra.searchpath`` goes."""
+    """Return the packaged search path with *context* directories where `hydra.searchpath` goes."""
     search_path = create_config_search_path(_config_path())
     if context is None or not context.dirs:
         return search_path
@@ -159,14 +159,14 @@ def _search_path(context: _ConfigContext | None) -> ConfigSearchPath:
 
 
 def _group_options(group: str, context: _ConfigContext | None = None, *, nested: bool = False) -> list[str]:
-    """Return the config options of *group* on the search path :func:`_compose_config` uses.
+    """Return the config options of *group* on the search path `_compose_config()` uses.
 
     By default only the group's own options are listed; configs in its subgroups
-    (such as ``checkpoint/zoo/aliases``) are not options of *group*. With
-    ``nested=True``, subgroup configs are included under the slash-separated option
-    names Hydra accepts for the group (``lab/custom`` for ``task/lab/custom.yaml``),
+    (such as `checkpoint/zoo/aliases`) are not options of *group*. With
+    `nested=True`, subgroup configs are included under the slash-separated option
+    names Hydra accepts for the group (`lab/custom` for `task/lab/custom.yaml`),
     sorted together with the direct options. *context* adds captured directories
-    exactly as :func:`_compose_config` does for the same context.
+    exactly as `_compose_config()` does for the same context.
     """
     loader = ConfigLoaderImpl(config_search_path=_search_path(context))
     if not nested:
@@ -188,7 +188,7 @@ def _reject_searchpath_inputs(
 ) -> None:
     """Fail if an override or the primary config would add to *context*'s search path.
 
-    Hydra builds sources from the first ``hydra.searchpath`` override, or else from the
+    Hydra builds sources from the first `hydra.searchpath` override, or else from the
     primary config, before composition; the composed value can differ, so check inputs.
     """
     sources = [
@@ -212,10 +212,10 @@ def _compose_config(
 ) -> DictConfig:
     """Compose a job config with lazy interpolations, without changing Hydra application state.
 
-    Without *context*, a ``hydra.searchpath`` override or primary-config entry behaves
+    Without *context*, a `hydra.searchpath` override or primary-config entry behaves
     as in Hydra. With an explicit *context*, the context is the only external search
-    path: a ``hydra.searchpath`` override (any spelling) or primary-config entry, even
-    ``[]``, raises ``ValueError`` before composition.
+    path: a `hydra.searchpath` override (any spelling) or primary-config entry, even
+    `[]`, raises `ValueError` before composition.
     """
     # Public hydra.compose uses GlobalHydra; this loader belongs only to this call.
     loader = ConfigLoaderImpl(config_search_path=_search_path(context))
@@ -242,8 +242,8 @@ def _split_overrides(
     """Split Hydra *overrides* into defaults-list (group) overrides and config value overrides.
 
     Hydra applies group overrides while building the defaults list and value overrides to the
-    composed config; this returns the group overrides as strings for :func:`_compose_config`
-    and the parsed value overrides for :func:`_apply_value_overrides`, in their given order.
+    composed config; this returns the group overrides as strings for `_compose_config()`
+    and the parsed value overrides for `_apply_value_overrides()`, in their given order.
     """
     loader = ConfigLoaderImpl(config_search_path=_search_path(context))
     try:

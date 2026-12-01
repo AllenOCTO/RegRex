@@ -1,9 +1,9 @@
 """Public Generation: binds a Model and a sequence container to one sequence-design run.
 
-Composition happens here; execution is ``SequenceGenerator.generate()``, the same
+Composition happens here; execution is `SequenceGenerator.generate()`, the same
 call the CLI makes. There is no second design path and no scientific logic in
-this facade: a reviewer traces ``Generation.run()`` into the generator, into
-the selected optimizer, and out into ``candidates.csv``.
+this facade: a reviewer traces `Generation.run()` into the generator, into
+the selected optimizer, and out into `candidates.csv`.
 """
 
 from __future__ import annotations
@@ -84,14 +84,14 @@ class Generation:
     Construction composes and validates the run from explicit arguments and
     builds nothing: no optimization starts, no directory is created, no random
     generator is seeded. Unknown track names, an unknown preset, a design window
-    outside the sequence or an edit fraction outside ``(0, 1]`` fail here rather
+    outside the sequence or an edit fraction outside `(0, 1]` fail here rather
     than after an hour of optimization.
 
-    Nothing scientific is inherited. A ``generator/`` preset would otherwise
+    Nothing scientific is inherited. A `generator/` preset would otherwise
     decide, silently, which tracks compete with the design and how sparsity is
     handled; this API makes the caller state both. Method defaults are resolved
-    from ``generator/method/``; they contain only optimizer settings. Named
-    ``generation_objective/``, ``loss/`` and ``fill/`` presets use the same
+    from `generator/method/`; they contain only optimizer settings. Named
+    `generation_objective/`, `loss/` and `fill/` presets use the same
     configuration lookup as the CLI.
 
     The composed run is a snapshot: later changes to the caller's mappings do
@@ -149,78 +149,78 @@ class Generation:
     ) -> None:
         """Compose the run; see the class docstring.
 
-        ``model`` is the oracle, or several oracles whose predictions are
-        concatenated. ``sequences`` is the container the design starts from
-        (``SequenceData``, ``GenomicData`` or ``VariantData``); one holding
-        several sequences needs ``sequence_index``, since a run designs from one.
+        `model` is the oracle, or several oracles whose predictions are
+        concatenated. `sequences` is the container the design starts from
+        (`SequenceData`, `GenomicData` or `VariantData`); one holding
+        several sequences needs `sequence_index`, since a run designs from one.
 
-        ``on_target`` names the tracks the design is *for*. ``off_target`` says
+        `on_target` names the tracks the design is *for*. `off_target` says
         what competes with it and is **required whenever an objective is set**,
-        with no default: ``"all"`` for every other track the oracle predicts,
-        ``"none"`` to keep them out of the objective, or an explicit list of
+        with no default: `"all"` for every other track the oracle predicts,
+        `"none"` to keep them out of the objective, or an explicit list of
         competing tracks. An explicit list excludes every unlisted output from
         the objective. On-target and off-target names must be disjoint and unique.
 
-        ``objective`` is a ``generation_objective/`` preset name or a live
+        `objective` is a `generation_objective/` preset name or a live
         objective, and is required: it is what turns the named tracks into the
-        targets the engine optimizes. ``design_window`` is the inclusive region that may be
-        edited; everything outside it is frozen. ``max_edit_fraction`` caps how
-        much of the design may change. For Ledidi, ``n_candidates`` draws that
+        targets the engine optimizes. `design_window` is the inclusive region that may be
+        edited; everything outside it is frozen. `max_edit_fraction` caps how
+        much of the design may change. For Ledidi, `n_candidates` draws that
         many candidates from the fitted distribution; omitted, it returns the
         retained optimization batch. For GrAdaBeam, it limits retained beam
-        members. An omitted ``seed`` is allocated at composition and
-        recorded in preview/export. An omitted ``output_dir`` allocates a fresh
-        run directory; explicit directories may be replaced by subsequent runs. ``trajectory`` captures Ledidi per-position state every
+        members. An omitted `seed` is allocated at composition and
+        recorded in preview/export. An omitted `output_dir` allocates a fresh
+        run directory; explicit directories may be replaced by subsequent runs. `trajectory` captures Ledidi per-position state every
         *n* iterations, which is off by default because it writes one array per
         capture.
 
-        ``fill`` names a ``fill/`` preset (or supplies a ``FillConfig``) for the
+        `fill` names a `fill/` preset (or supplies a `FillConfig`) for the
         flanks when the design is shorter than the oracle's input window; it
-        defaults to the same seeded preset the CLI uses. ``None`` leaves the
+        defaults to the same seeded preset the CLI uses. `None` leaves the
         engine's padding in place for full-window designs. Short designs require
         an explicit fill so entropy-based padding cannot undermine recorded identity.
-        A supplied fill with no seed inherits the run's recorded seed. ``record_fill_context`` writes
+        A supplied fill with no seed inherits the run's recorded seed. `record_fill_context` writes
         those flanks into the record, which is what lets
-        :meth:`~regrex.api.generation.GenerationResult.predict` replay the
+        [`predict()`][regrex.api.generation.GenerationResult.predict] replay the
         oracle's exact input rather than draw new flanks under the same strategy.
         It is off by default because the window is the largest thing a run can
         write; it needs a fill that stays fixed for the run, which the default
         preset is.
 
-        ``method`` selects ``"ledidi"`` (default) or ``"gradabeam"``.
-        ``max_iter`` bounds the selected optimizer's native iterations; a Ledidi
-        step and a GrAdaBeam round are different units of work. ``device`` selects
+        `method` selects `"ledidi"` (default) or `"gradabeam"`.
+        `max_iter` bounds the selected optimizer's native iterations; a Ledidi
+        step and a GrAdaBeam round are different units of work. `device` selects
         execution hardware; null selects automatically at execution. Omitted
-        controls use the method's Hydra preset defaults. ``overrides`` applies
-        Hydra settings at ``generator.max_iter``, ``generator.device`` or
-        ``generator.method_params.*``. Supplying a field both by argument/mapping
+        controls use the method's Hydra preset defaults. `overrides` applies
+        Hydra settings at `generator.max_iter`, `generator.device` or
+        `generator.method_params.*`. Supplying a field both by argument/mapping
         and override is an error. Scientific inputs must use named arguments.
 
-        ``method_params`` also accepts programmatic options or live Python losses:
-        for example ``lr`` for Ledidi, or ``beam_size`` and ``max_rollout_len``
-        for GrAdaBeam. Ledidi losses may be ``loss/`` preset names; its input
-        diagnostics default to the CLI's ``l1`` preset. GrAdaBeam
+        `method_params` also accepts programmatic options or live Python losses:
+        for example `lr` for Ledidi, or `beam_size` and `max_rollout_len`
+        for GrAdaBeam. Ledidi losses may be `loss/` preset names; its input
+        diagnostics default to the CLI's `l1` preset. GrAdaBeam
         requires an objective, a recorded seed and fixed deterministic CNN
-        evaluation. It retains up to ``n_candidates`` beam members, so that
-        number cannot exceed ``beam_size``. Both methods return the same
+        evaluation. It retains up to `n_candidates` beam members, so that
+        number cannot exceed `beam_size`. Both methods return the same
         recorded result with ranked losses, edits and scalar loss history.
 
-        ``max_edits`` is an integer substitution cap against the original
-        sequence; supply it or ``max_edit_fraction``, never both. Repeatedly
+        `max_edits` is an integer substitution cap against the original
+        sequence; supply it or `max_edit_fraction`, never both. Repeatedly
         changing one position counts once; reverting it removes that edit.
-        Keys this API already owns are rejected in ``method_params``.
+        Keys this API already owns are rejected in `method_params`.
 
-        ``upload_sequences`` is this run's consent to upload its sequence files
-        as the ``designed_sequences`` artifact to a W&B run the caller started.
+        `upload_sequences` is this run's consent to upload its sequence files
+        as the `designed_sequences` artifact to a W&B run the caller started.
         It is off by default: an active W&B run receives losses, edit counts,
         composition statistics, prediction heatmaps and tables, and the sequences
-        stay in ``output_dir``. It is recorded but not part of the run identity,
-        and neither :meth:`to_yaml` nor :meth:`from_yaml` carries it to a replay.
+        stay in `output_dir`. It is recorded but not part of the run identity,
+        and neither `to_yaml()` nor `from_yaml()` carries it to a replay.
 
         Raises:
             TypeError: An argument of the wrong kind.
             ValueError: An unknown track or preset name, a window outside the
-                design, an invalid edit fraction, or a ``method_params`` key this API owns.
+                design, an invalid edit fraction, or a `method_params` key this API owns.
             RuntimeError: A Model that is only a declaration, with no live module.
         """
         from regrex.data.inputs.base import BaseSequenceData
@@ -380,7 +380,7 @@ class Generation:
     def preview(self) -> DictConfig:
         """Return the composed run as a read-only config; nothing is built or written.
 
-        This is the same document ``run()`` records as ``generation.yaml``, so
+        This is the same document `run()` records as `generation.yaml`, so
         what a preview shows is what the run will say it was. Live objects (a
         resolved objective, a loss module) appear as the descriptor the record
         stores for them, never as a memory address.
@@ -391,14 +391,14 @@ class Generation:
         """Write this run as CLI generation YAML; fail naming every input YAML cannot replay.
 
         The file is the CLI's primary config, and designs the same sequence again in
-        a fresh process::
+        a fresh process:
 
             python regrex/generate.py --config-dir <dir> --config-name <name>
 
-        It names the objective, the losses and a named fill in ``defaults`` so they
-        compose from the same ``conf/`` groups the Python call used, records the
-        caller's config directories in ``hydra.searchpath``, and writes the oracle,
-        the starting sequence and optimizer settings inline. :meth:`from_yaml`
+        It names the objective, the losses and a named fill in `defaults` so they
+        compose from the same `conf/` groups the Python call used, records the
+        caller's config directories in `hydra.searchpath`, and writes the oracle,
+        the starting sequence and optimizer settings inline. `from_yaml()`
         reads it back, so the same file replays either way.
 
         A borrowed live module, a live objective or loss, and a tensor-valued Ledidi
@@ -456,7 +456,7 @@ class Generation:
         return blockers
 
     def _cli_document(self) -> dict[str, Any]:
-        """This run in the layout ``regrex/generate.py`` composes."""
+        """This run in the layout `regrex/generate.py` composes."""
         stated = dict(self._config.get("stated") or {})
         defaults: list[Any] = []
         if isinstance(self._stated_objective, str):
@@ -548,11 +548,11 @@ class Generation:
 
         The oracle and the starting sequence are not in the file, so both are
         required: a file cannot carry a live module, and silently rebuilding one
-        from a name would not be the same oracle. ``output_dir`` defaults to
-        a fresh directory, so replay preserves the source run. ``upload_sequences``
+        from a name would not be the same oracle. `output_dir` defaults to
+        a fresh directory, so replay preserves the source run. `upload_sequences`
         is the replay's own consent; a recorded run's consent is never inherited.
 
-        Reads the file written by :meth:`to_yaml` or the ``generation.yaml`` a
+        Reads the file written by `to_yaml()` or the `generation.yaml` a
         run records.
 
         Raises:
@@ -705,12 +705,12 @@ class Generation:
     def run(self) -> GenerationResult:
         """Design the sequences and return the run as it was recorded.
 
-        Runs the CLI's own core (``SequenceGenerator.generate()``) and then reads
-        the record back from ``output_dir``, so the returned result is the one a
-        later ``GenerationResult.open`` gives: the API cannot report a candidate
+        Runs the CLI's own core (`SequenceGenerator.generate()`) and then reads
+        the record back from `output_dir`, so the returned result is the one a
+        later `GenerationResult.open` gives: the API cannot report a candidate
         the run did not durably write.
 
-        A ``seed`` is applied to the global generators before optimization, since
+        A `seed` is applied to the global generators before optimization, since
         drawing candidates consumes the global torch RNG.
 
         Raises:
@@ -767,7 +767,7 @@ class Generation:
     def _refresh_model_context(self) -> None:
         """Re-read the borrowed oracles immediately before they run.
 
-        The caller keeps their model between constructing a ``Generation`` and
+        The caller keeps their model between constructing a `Generation` and
         running it, and anything they do to it in between — load a checkpoint,
         fine-tune a layer — is what the run will actually use. Fingerprinting only
         at construction recorded the model that *was* there, so the record named
@@ -801,10 +801,10 @@ def _as_sequence(model: Any) -> list[Any]:
 def _as_config(value: Any) -> Any:
     """Describe *value* so Hydra rebuilds it, rather than describing what it is.
 
-    A dataclass the caller built — a ``FillConfig``, say — has no preset name, but
+    A dataclass the caller built — a `FillConfig`, say — has no preset name, but
     it does have a constructor and fields, so a config can name both. Anything the
     record would turn into a descriptor string instead is refused before this, by
-    :meth:`Generation._export_blockers`.
+    `Generation._export_blockers()`.
     """
     from dataclasses import fields, is_dataclass
 
@@ -823,7 +823,7 @@ def _as_config(value: Any) -> Any:
 
 
 def _oracle_config(declaration: Mapping[str, Any] | None, module: BaseModel) -> dict[str, Any]:
-    """The ``model`` config that loads one oracle's own weights back.
+    """The `model` config that loads one oracle's own weights back.
 
     The architecture is read from the checkpoint, so one target serves every model
     class; rebuilding the architecture from a config instead would give the right
@@ -843,9 +843,9 @@ def _oracle_config(declaration: Mapping[str, Any] | None, module: BaseModel) -> 
 
 
 def _declaration_of(entry: Any) -> dict[str, Any] | None:
-    """What a supplied ``regrex.Model`` says about where its weights came from.
+    """What a supplied `regrex.Model` says about where its weights came from.
 
-    ``None`` for a bare module, which declares nothing: it is a live object the
+    `None` for a bare module, which declares nothing: it is a live object the
     caller assembled, and inventing provenance for it would be worse than saying
     there is none.
     """
@@ -862,7 +862,7 @@ def _declaration_of(entry: Any) -> dict[str, Any] | None:
 
 
 def _as_module(entry: Any) -> BaseModel:
-    """Return the live module behind a ``regrex.Model``, or the module itself."""
+    """Return the live module behind a `regrex.Model`, or the module itself."""
     from regrex.api.model import Model as PublicModel
 
     if isinstance(entry, PublicModel):
@@ -936,10 +936,10 @@ def _stated_fill(stated: Mapping[str, Any], chosen: Mapping[str, str]) -> Any:
 
 
 def _job_defaults(document: Mapping[str, Any]) -> dict[str, str]:
-    """The preset each group is set to in a CLI job's ``defaults`` list.
+    """The preset each group is set to in a CLI job's `defaults` list.
 
     A job names its objective, its losses and its fill there rather than writing
-    them out, because that is how they compose from ``conf/``. Reading only the
+    them out, because that is how they compose from `conf/`. Reading only the
     nodes therefore found no loss at all and replayed the run without one.
     """
     chosen: dict[str, str] = {}
@@ -995,7 +995,7 @@ def _checked_objective(objective: object) -> WeightedCompositeObjective:
 
     An objective is required. The engine needs one to turn named tracks into
     targets, so omitting it was accepted at construction and then failed in the
-    middle of the run with ``target_names requires generation_objective`` — a
+    middle of the run with `target_names requires generation_objective` — a
     message about an argument this API never asks for.
     """
     if objective is None:
@@ -1051,8 +1051,8 @@ def _checked_method_params(method_params: Mapping[str, Any] | None) -> dict[str,
 def _snapshot(value: Any) -> Any:
     """Copy array data the caller keeps a reference to.
 
-    ``preview()`` says what the run will do, and these settings decide it. A tensor
-    passed as ``initial_weights`` stayed the caller's object, so editing it after
+    `preview()` says what the run will do, and these settings decide it. A tensor
+    passed as `initial_weights` stayed the caller's object, so editing it after
     construction silently changed what an already-composed Generation would run —
     and what its preview had already reported. Live collaborators the API is
     documented to borrow, the oracle above all, are deliberately not copied.

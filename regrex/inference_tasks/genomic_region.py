@@ -30,7 +30,7 @@ def run_genomic_region(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full config with genomic region parameters in ``method``.
+        cfg: Full config with genomic region parameters in `method`.
         output_dir: Directory for saved outputs.
     """
 

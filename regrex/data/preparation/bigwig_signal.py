@@ -1,11 +1,11 @@
 """Read measured signal from per-cell-type bigWig tracks by genomic coordinate.
 
-:class:`BigWigSignalReader` is a plain data reader — not a model. Given a mapping
+`BigWigSignalReader` is a plain data reader — not a model. Given a mapping
 of cell-type/track name to a bigWig file, it summarizes the measured signal
 (e.g. ATAC-seq) over a genomic interval, one value per track. It backs the
 bigWig-signal *oracle* baseline in the validated-enhancer evaluation, where the
 measured accessibility is scored head-to-head against trained models (see
-:class:`regrex.evaluation.score_source.BigWigScoreSource`).
+`regrex.evaluation.score_source.BigWigScoreSource`).
 """
 
 from __future__ import annotations
@@ -35,26 +35,26 @@ def bigwig_bins_intervals(
     require_chrom: bool = True,
     chroms: dict[str, int] | None = None,
 ) -> np.ndarray:
-    """Bin sparse bigWig signal into equal-width bins over ``[start, end)``.
+    """Bin sparse bigWig signal into equal-width bins over `[start, end)`.
 
     Missing bases are treated as zero. Signal intervals are integrated by
-    base-pair overlap, so ``mean`` divides by the full bin width rather than
+    base-pair overlap, so `mean` divides by the full bin width rather than
     only the number of covered bases. This is the shared aggregation used by
     training-data preparation and validated-enhancer bigWig scoring.
 
     Args:
         bw: Open pyBigWig handle.
-        chrom: Contig name, with automatic ``chr`` prefix fallback.
+        chrom: Contig name, with automatic `chr` prefix fallback.
         start: Zero-based start of the genomic window.
         end: Zero-based exclusive end of the genomic window.
         T: Number of bins; must evenly divide the window length.
-        agg_name: Aggregation to apply, either ``"mean"`` or ``"sum"``.
-        require_chrom: Whether a missing contig raises ``ValueError``. When
-            ``False``, a missing contig returns zeros.
+        agg_name: Aggregation to apply, either `"mean"` or `"sum"`.
+        require_chrom: Whether a missing contig raises `ValueError`. When
+            `False`, a missing contig returns zeros.
         chroms: Optional cached mapping of contig names to lengths.
 
     Returns:
-        Aggregated signal with shape ``(T,)`` and dtype ``float32``.
+        Aggregated signal with shape `(T,)` and dtype `float32`.
     """
     if agg_name not in ("mean", "sum"):
         msg = f"Unsupported agg_name '{agg_name}'. Only 'mean' and 'sum' are currently supported."
@@ -134,7 +134,7 @@ class BigWigSignalReader:
     ----------
     tracks
         Mapping from cell-type/track name to a bigWig file path. The track
-        names become :attr:`track_names` and are what ``target_to_track`` maps
+        names become `track_names` and are what `target_to_track` maps
         onto in an evaluation manifest.
     """
 
@@ -157,7 +157,7 @@ class BigWigSignalReader:
 
     # -- signal lookup -----------------------------------------------------
     def _handle(self, name: str) -> object:
-        """Return an open bigWig handle for ``name``, opening it on first use."""
+        """Return an open bigWig handle for `name`, opening it on first use."""
         handle = self._handles.get(name)
         if handle is None:
             handle = pyBigWig.open(self._paths[name])
@@ -165,7 +165,7 @@ class BigWigSignalReader:
         return handle
 
     def _chrom_sizes(self, name: str) -> dict[str, int]:
-        """Return ``name``'s chromosome sizes, caching the static per-file map."""
+        """Return `name`'s chromosome sizes, caching the static per-file map."""
         chroms = self._chroms.get(name)
         if chroms is None:
             chroms = self._handle(name).chroms()  # type: ignore[attr-defined]
@@ -173,15 +173,15 @@ class BigWigSignalReader:
         return chroms
 
     def summarize(self, name: str, chrom: str, start: int, end: int, summary: BigWigSummary) -> float | None:
-        """Summarize one track's signal over ``chrom:start-end``.
+        """Summarize one track's signal over `chrom:start-end`.
 
-        ``mean`` uses :func:`bigwig_bins_intervals` with one bin, matching
+        `mean` uses `bigwig_bins_intervals()` with one bin, matching
         training-target preparation: uncovered bases contribute zero and the
-        integrated signal is divided by the full genomic span. ``max`` uses the
+        integrated signal is divided by the full genomic span. `max` uses the
         bigWig maximum over covered bases because a full-span denominator is not
         meaningful for an extremum. Chromosome names are matched with and
-        without a ``chr`` prefix. Returns ``None`` for an absent chromosome or
-        invalid/out-of-bounds interval; no covered bases yields ``0.0``.
+        without a `chr` prefix. Returns `None` for an absent chromosome or
+        invalid/out-of-bounds interval; no covered bases yields `0.0`.
         """
         if summary not in BIGWIG_SUMMARY_METHODS:
             msg = f"Unsupported bigWig summary '{summary}'. Expected one of {BIGWIG_SUMMARY_METHODS}."
@@ -236,10 +236,10 @@ class BigWigSignalReader:
 
 
 def read_bigwig_tracks(path: str | Path) -> dict[str, str]:
-    """Read a ``{name: bigWig path}`` mapping from a YAML track manifest.
+    """Read a `{name: bigWig path}` mapping from a YAML track manifest.
 
-    The manifest is a YAML file with a ``tracks`` mapping of cell-type name to
-    bigWig file path::
+    The manifest is a YAML file with a `tracks` mapping of cell-type name to
+    bigWig file path:
 
         tracks:
           Astrocyte: /data/atac/human/Astrocyte.bw
@@ -250,7 +250,7 @@ def read_bigwig_tracks(path: str | Path) -> dict[str, str]:
     FileNotFoundError
         If the manifest file does not exist.
     ValueError
-        If the manifest has no non-empty ``tracks`` mapping.
+        If the manifest has no non-empty `tracks` mapping.
     """
     manifest_path = Path(path).expanduser().resolve()
     if not manifest_path.is_file():
@@ -274,5 +274,5 @@ def read_bigwig_tracks(path: str | Path) -> dict[str, str]:
 
 
 def load_bigwig_reader(path: str | Path) -> BigWigSignalReader:
-    """Build a :class:`BigWigSignalReader` from a YAML bigWig-track manifest."""
+    """Build a `BigWigSignalReader` from a YAML bigWig-track manifest."""
     return BigWigSignalReader(read_bigwig_tracks(path))

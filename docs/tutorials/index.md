@@ -1,136 +1,192 @@
+---
+title: Tutorials
+---
+
+<div class="regrex-hero regrex-hero--section" markdown="1">
+
+<div class="regrex-hero-copy" markdown="1">
+
 # Tutorials
 
-!!! tip "Choose a starting point"
-    For a first Python result, [list models and plot HBE1 and ACTB predictions](../generated/tutorials/api_quick_start.ipynb)
-    with public pretrained Enformer weights (CUDA GPU required).
-    For real-data training, [prepare the human motor-cortex dataset](../generated/tutorials/build_zarr_peak_regression.ipynb)
+<p class="regrex-tagline">Runnable workflows.<br>Real data where it matters.</p>
+
+Each tutorial is a complete workflow you can inspect, run and adapt. Every
+entry states whether it works on real or synthetic data, and what it needs
+before you start it.
+
+[Start here](#start-here){ .md-button .md-button--primary }
+[What each tutorial needs](#what-each-tutorial-needs){ .md-button }
+
+</div>
+
+![Professor Rex raises a hand beside two sample boxes, with one behind a striped barrier](../assets/rex-held-out-matched.png){ .regrex-mascot width="1254" height="1254" }
+
+</div>
+
+!!! tip "TL;DR"
+    For a first result, run [Python quick start: from DNA to a plot](../generated/tutorials/api_quick_start.ipynb)
+    (one CUDA GPU, public downloads, no training).
+    For real data, [build the peak-regression store](../generated/tutorials/build_zarr_peak_regression.ipynb)
     and then [train a DilatedCNN](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
-    For a public reporter-assay dataset, start with [AlphaGenome on HepG2 lentiMPRA](../generated/tutorials/alphagenome_mpra_finetuning.ipynb).
-    Check the data and GPU requirements below before running a notebook.
+    Check [what each tutorial needs](#what-each-tutorial-needs) before you start one.
 
-Each tutorial walks through a workflow with code you can inspect and adapt.
-Start with [installation](../getting-started/installation.md), then
-choose the question you want to explore. Tutorial pages state whether their code
-was executed for the documentation build; source-only previews show code without
-computed results.
+The sections below follow the navigation, so a tutorial sits where you would look for it: under the
+model it uses, or under the task it teaches.
 
-## First prediction from Python
+Install RegRex first — see [installation](../getting-started/installation.md).
+Tutorial pages state whether their code was executed for this build; source-only
+previews show code without computed results.
 
-[From DNA to a plot](../generated/tutorials/api_quick_start.ipynb) lists registered models,
-loads real HBE1 and ACTB sequences, and plots pretrained Enformer CAGE predictions for K562
-and HepG2. **Requirements:** one CUDA GPU and public downloads; no training or W&B
-login. The [compact quick start](../getting-started/quick-start.md#python-api-from-dna-to-a-plot)
-shows the same code and both example figures.
+!!! note "Real data or synthetic"
+    Tutorials on **real data** support biological conclusions, within the limits each
+    one states. Tutorials on **synthetic** sequences, measurements, or models teach an
+    interface and controlled comparisons only — their numbers and designs carry no
+    biological meaning. Every entry below says which it is.
 
-## Work with real biological data
+## Start here
 
-<div class="feature-grid" markdown="1">
+[Python quick start: from DNA to a plot](../generated/tutorials/api_quick_start.ipynb)
+lists registered models, loads real HBE1 and ACTB sequences, and plots pretrained
+Enformer CAGE predictions for K562 and HepG2. **Real data.** Needs one CUDA GPU and public
+downloads; no training and no W&B login. The
+[compact quick start](../getting-started/quick-start.md#python-api-from-dna-to-a-plot)
+shows the same code with both example figures.
 
-<div class="feature-card" markdown="1">
+## Datasets
 
-### Predict accessibility in human motor cortex
+Prepare the stores the training tutorials read.
 
-Use human M1 10X Multiome data from Zemke et al. to connect DNA sequences with
-cell-type-specific accessibility.
+- [Building a peak-regression dataset store](../generated/tutorials/build_zarr_peak_regression.ipynb)
+  — assemble human M1 10X Multiome data from Zemke et al. into a Zarr store from a
+  genome FASTA, peak coordinates, and per-cell-type bigWigs. **Real data**, and the
+  prerequisite for the DilatedCNN training tutorial.
+- [Saving a sequence table as a dataset store](../generated/tutorials/supervised_table_export.ipynb)
+  — work through sequence/target tables, annotations, and export. **Synthetic**, and
+  the fastest way to learn the storage API.
 
-1. [Build the dataset](../generated/tutorials/build_zarr_peak_regression.ipynb)
-   from a genome FASTA, peak coordinates, and per-cell-type bigWigs.
-2. [Train a DilatedCNN](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb)
-   with chromosome splits, then inspect metrics and checkpoints.
+## Dilated CNN
 
-**Requirements:** access to the tutorial's S3 files. Training needs the prepared
-store, a BF16-capable CUDA GPU, and a writable W&B project. These are manual,
-full-workflow tutorials; the training recipe runs for 100 epochs.
+- [Training for peak regression](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb)
+  — bind the prepared M1 store to a `dilated_cnn` model, compose a training recipe with
+  chromosome splits, then inspect metrics and checkpoints. **Real data.** Needs the
+  store above, a BF16-capable CUDA GPU, and a writable W&B project; the recipe runs
+  for 100 epochs.
+- [Finetuning](../generated/tutorials/dilated_cnn_finetuning.ipynb)
+  — replace the output head and explore freezing. **Synthetic**, CPU-sized.
+- [Classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb)
+  — adapt a regression checkpoint into a sequence classifier.
+  **Not runnable from a fresh checkout:** its benchmark table and starting checkpoint
+  are not public yet.
+- [Inference](../generated/tutorials/dilated_cnn_inference.ipynb)
+  — run the pretrained basal ganglia model on 1,000 held-out regions, compare its
+  predictions with measured accessibility in 59 cell types, and check whether it finds
+  the cell type a region is specific to. **Real data.** CPU, about a minute, public
+  downloads under 30 MB.
 
-</div>
+## Enformer
 
-<div class="feature-card" markdown="1">
+[Training from scratch](../generated/tutorials/train_enformer.ipynb) runs four training
+batches against a human barnyard store to teach the API — one optimizer step, not a
+trained predictor. **Real data.** Needs a prepared store, configured input/output paths,
+a BF16-capable CUDA GPU, and network access for public pretrained weights. The
+illustrative human/mouse CLI commands are documentation and are not executed.
 
-### Learn measured reporter activity in HepG2
+To finetune Enformer on your own prepared dataset, follow the
+[Enformer finetuning guide](../guides/finetuning.md#enformer-finetuning); it is a
+configuration guide rather than a bundled notebook.
 
-[Finetune AlphaGenome on lentiMPRA](../generated/tutorials/alphagenome_mpra_finetuning.ipynb)
-using a frozen-encoder probe followed by full finetuning, then compare predictions
-with held-out reporter measurements.
+## AlphaGenome
 
-**Requirements:** a GPU, public data downloads, and pretrained model weights.
-The default preview uses a bounded run. Use full mode for comparison with the
-reported full-training metrics; preview results are not a reproduction of them.
+[lentiMPRA finetuning](../generated/tutorials/alphagenome_mpra_finetuning.ipynb) learns
+measured reporter activity in HepG2 by fine-tuning the pretrained encoder with a new
+MPRA head, then compares predictions with held-out measurements. **Real data**, from a
+public reporter assay, prepared and pinned in regrex-data. Needs a GPU, public downloads,
+and pretrained weights. The
+default preview is a bounded run; preview results do not reproduce the reported
+full-training metrics.
 
-</div>
+## Custom model
 
-</div>
+[Implement a new model](../generated/tutorials/implement_new_model.ipynb) implements the
+shared model interface, registers it, and checks that differentiable one-hot inputs
+preserve gradients. **Synthetic**, CPU-sized. Start here before adding an architecture.
 
-## Interpret real sequences
+## Interpretation
 
-- [Explain Enformer predictions at a promoter](../generated/tutorials/gradient_attribution.ipynb)
-  — inspect HBE1 predictions for K562, with an optional ALB example for HepG2.
-  Attribution and motif overlap suggest hypotheses; they do not identify causal mechanisms.
-- [Compare LDLR mutation effects with experiment](../generated/tutorials/attribution_validation_ldlr.ipynb)
-  — compare predictions with measured HepG2 MPRA results, keeping the chosen-first
-  analysis separate from the optional post-hoc check.
+Attribution and motif overlap suggest hypotheses; they do not establish causal
+mechanisms.
 
-Both tutorials need a CUDA GPU, pretrained Enformer weights, and versioned inputs
-from the tutorial S3 bucket. Check each notebook’s memory and download requirements.
+- [Attribution at a promoter, by cell type](../generated/tutorials/gradient_attribution.ipynb)
+  — explain Enformer predictions at HBE1 for K562, with an optional ALB example for
+  HepG2. **Real data.**
+- [Attribution against experiment: LDLR saturation mutagenesis](../generated/tutorials/attribution_validation_ldlr.ipynb)
+  — compare predicted mutation effects with measured HepG2 MPRA results, keeping the
+  chosen-first analysis separate from the optional post-hoc check. **Real data.**
+- [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb)
+  — explore motif and position effects. **Synthetic.**
+- [Enhancer cell types across Enformer layers](../generated/tutorials/model_interpretation.ipynb)
+  — probe every Enformer layer for the cell type that cortical enhancers label in mouse.
+  **Real data.**
 
-## Find another workflow
+The first two need a CUDA GPU, pretrained Enformer weights, and versioned inputs from
+the tutorial S3 bucket; check each notebook's memory and download requirements.
 
-- **Train Enformer:** [use the human barnyard training tutorial](../generated/tutorials/train_enformer.ipynb).
-  It requires a prepared store and a BF16-capable CUDA GPU; four training batches
-  teach the API, producing one optimizer step rather than a trained predictor.
-- **Finetune Enformer:** follow the [Enformer finetuning guide](../guides/finetuning.md#enformer-finetuning)
-  with your own prepared dataset. This is a configuration guide, not a bundled
-  real-data training notebook.
-- **Design candidate sequences:** the [sequence-design guide](../guides/generation.md#basic-usage)
-  uses pretrained Enformer with named HepG2 and K562 prediction targets.
-  Candidates still need experimental validation.
-- **Benchmark models:** the benchmark models and worked tutorial are planned.
-  The [evaluation guide](../guides/evaluation.md) documents the existing evaluation tools.
+## Sequence design
 
-## Learn the APIs with synthetic examples
+[Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) runs,
+reopens, and inspects a design workflow against a small random oracle. **Synthetic** —
+its candidates teach the interface and have no biological meaning. For design against a
+pretrained model with named HepG2 and K562 targets, see the
+[generation guide](../guides/generation.md#basic-usage). Candidates from either route
+still need experimental validation.
 
-These examples teach interfaces and controlled comparisons. Synthetic sequences,
-measurements, or models do not establish biological performance.
+## Plotting
 
-### Small CPU examples
+[Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb)
+teaches the plotting API — tracks, regions, and annotation overlays. **Synthetic** tracks.
 
-- [Save a sequence table as a dataset store](../generated/tutorials/supervised_table_export.ipynb)
-  — work through sequence/target tables, annotations, and export.
-- [Finetune a DilatedCNN with a custom head](../generated/tutorials/dilated_cnn_finetuning.ipynb)
-  — replace the output head and explore freezing with a small synthetic model and data.
-- [Implement a new model](../generated/tutorials/implement_new_model.ipynb)
-  — implement the shared model interface and check differentiable one-hot inputs.
+## Inference and padding
 
-- [Design sequences from Python](../generated/tutorials/sequence_design.ipynb)
-  — run, reopen, and inspect a design workflow with a small random oracle. Its
-  candidates teach the interface and have no biological meaning.
+[Inference fill strategies](../generated/tutorials/inference_fill_strategies.ipynb)
+compares how the surrounding context you pad a short sequence with changes its
+prediction. **Synthetic** sequences against pretrained weights.
 
-### GPU analysis examples
+## Hugging Face Hub
 
-These tutorials are classified for GPU execution and may download pretrained weights.
+[Push a model to Hugging Face Hub](../generated/tutorials/push_model_to_hub.ipynb) shows
+a model-card preview and the upload workflow, using a **synthetic** checkpoint. Real
+uploads need your own checkpoint, credentials, and a repository you can write to; run
+the publishing steps deliberately. It is a manual tutorial because it writes to an
+external service.
 
-- [Inference fill strategies](../generated/tutorials/inference_fill_strategies.ipynb)
-  — compare how surrounding context changes a short sequence's prediction.
-- [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb)
-  — learn the plotting API with synthetic tracks.
-- [Motif marginalization](../generated/tutorials/marginalization_analysis.ipynb)
-  — explore motif and position effects on synthetic sequences.
-- [Model interpretation](../generated/tutorials/model_interpretation.ipynb)
-  — extract embeddings and compare dimensionality-reduction views of synthetic inputs.
+## What each tutorial needs
 
-## Share a model
+"Manual" tutorials are complete workflows that are not executed during the
+documentation build, because they need private data, long runs, or an external account.
 
-[Push a model to Hugging Face Hub](../generated/tutorials/push_model_to_hub.ipynb)
-shows a model-card preview and the upload workflow. Its preview uses a synthetic
-checkpoint. Uploads require your own checkpoint, credentials, and a repository
-you can write to; run the publishing steps deliberately. This tutorial is manual
-because it writes to an external service.
+| Tutorial | Runs on | Data | Notes |
+| --- | --- | --- | --- |
+| [Python quick start](../generated/tutorials/api_quick_start.ipynb) | GPU | Real | Public downloads only |
+| [Building a peak-regression store](../generated/tutorials/build_zarr_peak_regression.ipynb) | Manual | Real | Needs the tutorial S3 files |
+| [Saving a sequence table](../generated/tutorials/supervised_table_export.ipynb) | CPU | Synthetic | |
+| [DilatedCNN training](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb) | Manual | Real | Prepared store, BF16 GPU, W&B |
+| [DilatedCNN finetuning](../generated/tutorials/dilated_cnn_finetuning.ipynb) | CPU | Synthetic | |
+| [DilatedCNN classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb) | Blocked | — | Benchmark table not public |
+| [DilatedCNN inference](../generated/tutorials/dilated_cnn_inference.ipynb) | CPU | Real | Public downloads only |
+| [Enformer training](../generated/tutorials/train_enformer.ipynb) | Manual | Real | Prepared store, BF16 GPU |
+| [AlphaGenome lentiMPRA finetuning](../generated/tutorials/alphagenome_mpra_finetuning.ipynb) | GPU | Real | Bounded preview by default |
+| [Implement a new model](../generated/tutorials/implement_new_model.ipynb) | CPU | Synthetic | |
+| [Attribution at a promoter](../generated/tutorials/gradient_attribution.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
+| [Attribution vs LDLR experiment](../generated/tutorials/attribution_validation_ldlr.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
+| [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb) | GPU | Synthetic | |
+| [Enhancer cell types across Enformer layers](../generated/tutorials/model_interpretation.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
+| [Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) | CPU | Synthetic | |
+| [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb) | GPU | Synthetic | |
+| [Inference fill strategies](../generated/tutorials/inference_fill_strategies.ipynb) | GPU | Synthetic | |
+| [Push a model to the Hub](../generated/tutorials/push_model_to_hub.ipynb) | Manual | Synthetic | Writes to an external service |
 
-## Tutorials with unavailable inputs
+## Not yet covered
 
-These sources remain available for reference, but are not ready to run from a
-fresh checkout. Public replacements for their private inputs are still needed.
-
-- [DilatedCNN inference](../generated/tutorials/dilated_cnn_inference.ipynb)
-  requires the AnnData, genome FASTA, and checkpoint used by that workflow.
-- [DilatedCNN classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb)
-  requires its benchmark table and starting checkpoint.
+- **Benchmarking models:** the benchmark models and a worked tutorial are planned. The
+  [evaluation guide](../guides/evaluation.md) documents the evaluation tools that exist
+  today.

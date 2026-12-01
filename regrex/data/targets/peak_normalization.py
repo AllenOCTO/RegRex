@@ -33,8 +33,8 @@ def _fail(message: str) -> ValueError:
 class PeakNormalization:
     """Immutable fitted per-track scaling, reconstructible from its stage record.
 
-    Fit on scalar peaks with :class:`PeakNormalizationFitter`; application is elementwise
-    on ``(B, output_bins, C)`` so masked :class:`TargetPipeline` execution can gather
+    Fit on scalar peaks with `PeakNormalizationFitter`; application is elementwise
+    on `(B, output_bins, C)` so masked `TargetPipeline` execution can gather
     valid bins. Forward multiplies by the weights; inverse divides, without clipping.
     Floating-point input dtype and device are preserved. Neither path mutates input.
     """
@@ -86,7 +86,7 @@ class PeakNormalization:
         return result
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Scale ``(B, output_bins, C)`` values without changing their shape."""
+        """Scale `(B, output_bins, C)` values without changing their shape."""
         return self._apply(x, inverse=False)
 
     def inverse(self, x: torch.Tensor) -> torch.Tensor:
@@ -99,14 +99,14 @@ class PeakNormalizationFitter:
     """Fit CREsted-style weights from an explicitly selected scalar-peak population.
 
     The caller supplies a reusable source containing exactly the fitting rows.
-    ``fit_scope`` declares dataset-wide or training-only fitting; ``fit_population``
+    `fit_scope` declares dataset-wide or training-only fitting; `fit_population`
     identifies the dataset revision and row selection (including split, if used).
     No splitting or population inference happens here. Invalid bins are excluded.
 
-    Per track, retain ``floor(eligible_peaks * top_k_percent)`` highest peaks above
-    ``peak_threshold``, then retain those with Gini strictly below population mean
-    minus ``gini_std_threshold`` population standard deviations. Scale their mean
-    to the largest such mean across tracks. Gini uses CREsted's ``1e-7`` offset;
+    Per track, retain `floor(eligible_peaks * top_k_percent)` highest peaks above
+    `peak_threshold`, then retain those with Gini strictly below population mean
+    minus `gini_std_threshold` population standard deviations. Scale their mean
+    to the largest such mean across tracks. Gini uses CREsted's `1e-7` offset;
     unlike CREsted's reversed sort, equal peaks prefer earlier source rows.
 
     Two source passes retain one Gini score per valid row plus top candidates, not

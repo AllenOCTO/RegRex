@@ -28,9 +28,9 @@ that centralise this logic:
 
 | Class | Source of sequences | Typical use |
 | --- | --- | --- |
-| [`BaseSequenceData`](../api/data.md#regrex.data.inputs.base) | abstract | Type-hint for functions that accept either concrete container |
-| [`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
-| [`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
+| [`BaseSequenceData`](../api/reference/regrex.data.inputs.base.BaseSequenceData.md) | abstract | Type-hint for functions that accept either concrete container |
+| [`SequenceData`](../api/reference/regrex.data.inputs.sequence_data.SequenceData.md) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
+| [`GenomicData`](../api/reference/regrex.data.inputs.genomic_data.GenomicData.md) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
 
 All containers share a common, read-only interface — see
 [Common interface](#common-interface) below.
@@ -176,7 +176,7 @@ drops can remove that check.
 ## Common interface
 
 Both `SequenceData` and `GenomicData` expose the same read-only API
-inherited from [`BaseSequenceData`](../api/data.md#regrex.data.inputs.base).
+inherited from [`BaseSequenceData`](../api/reference/regrex.data.inputs.base.BaseSequenceData.md).
 Type-hint against the base class so functions accept either container.
 
 ### Encoded views
@@ -285,18 +285,18 @@ scores over the input region instead of the full padded window.
 Complete worked examples live in the
 [tutorials](https://github.com/AllenOCTO/RegRex/tree/main/tutorials):
 
-- `tutorials/dilated_cnn_inference.py` — `GenomicData.from_model` driving
-  batched inference of a brain-cell-type DilatedCNN over ~1k regions, with
+- `tutorials/dilated_cnn/dilated_cnn_inference.py` — `SequenceData.from_model` driving
+  batched inference of a brain-cell-type DilatedCNN over 1,000 held-out regions, with
   per-cell-type correlation analysis.
-- `tutorials/model_interpretation.py` — `SequenceData.from_model` over
+- `tutorials/interpretation/model_interpretation.py` — `SequenceData.from_model` over
   synthetic motif sequences, then layer-embedding extraction on Enformer.
 
 To run them as notebooks:
 
 ```bash
-uv sync --group notebooks
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/04_dilated_cnn_inference.ipynb
 ```
 
 ## See also

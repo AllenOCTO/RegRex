@@ -52,6 +52,7 @@ dependencies = [
 [project.optional-dependencies]
 notebooks = [
     "ipykernel>=6.30.1",
+    "ipywidgets>=8.1.7",  # live training progress bars in Jupyter
     "jupyterlab>=4.4",
     "jupytext>=1.19.1",
     "nbformat>=5.10.4",
@@ -121,18 +122,16 @@ dev = [
     "nvitop>=1.6.2",
     "pytest-xdist>=3.8.0",
 ]
-notebooks = [
-    { include-group = "tutorials" },
-    "ipynbname>=2025.8.0.0",
-    "ipywidgets>=8.1.7",
-    "jupyter>=1.1.1",
-    "notebook>=7.4.7",
-]
 docs = [
     { include-group = "tutorials" },
     "mkdocs>=1.5.3",
     "mkdocs-material>=9.5.0",
     "mkdocstrings[python]>=0.24.0",
+    # Generates the per-symbol API reference pages; see
+    # scripts/gen_api_pages.py.
+    "mkdocs-gen-files>=0.5",
+    # Used by mkdocstrings to format long signatures across lines.
+    "ruff>=0.6",
     "mkdocs-jupyter>=0.24.6",
     "pymdown-extensions>=10.7",
     "mkdocs-awesome-pages-plugin>=2.9.2",

@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from regrex.data.inputs.sequence_data import SequenceData
-from regrex.interpretation import extract_layer_embeddings
+from regrex.interpretation import extract_layer_embeddings, extract_pooled_embeddings
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_seq
 from tests.interpretation.conftest import ConvScalarModel, ReusedModuleModel, TupleLayerModel
 
@@ -117,3 +117,64 @@ class TestExtractLayerEmbeddings:
         # Should not raise; should use last captured activation
         emb = extract_layer_embeddings(model, sequences, layer_name="shared_linear")
         assert emb.shape == (BATCH, N_FILTERS)
+
+
+class TestExtractPooledEmbeddings:
+    """Content-pooled embeddings of short sequences padded to the model input."""
+
+    CONTENT = 40  # bp of content, centre-padded to SEQ_LEN
+
+    @pytest.fixture()
+    def short_sequences(self, conv_model):
+        generator = torch.Generator().manual_seed(0)
+        raw = torch.randint(0, NUM_BASES, (BATCH, self.CONTENT), generator=generator)
+        return SequenceData.from_model([indices_to_seq(row.numpy()) for row in raw], model=conv_model)
+
+    def test_channels_first_matches_mean_over_content(self, conv_model, short_sequences):
+        pooled = extract_pooled_embeddings(conv_model, short_sequences, {"conv": "channels_first"})
+        full = extract_layer_embeddings(conv_model, short_sequences, layer_name="conv")  # (B, n_filters, L)
+        mask = short_sequences.content_mask  # (B, L)
+        expected = (full * mask[:, None, :]).sum(-1) / mask.sum(-1, keepdim=True)
+        assert set(pooled) == {"conv"}
+        torch.testing.assert_close(pooled["conv"], expected)
+
+    def test_channels_last_pools_bins_overlapping_content(self, conv_model, short_sequences):
+        # Read the (B, n_filters=8, L=64) conv output as channels-last: 8 bins of 8 bp, 64 channels.
+        pooled = extract_pooled_embeddings(conv_model, short_sequences, {"conv": "channels_last"})
+        full = extract_layer_embeddings(conv_model, short_sequences, layer_name="conv")
+        bins = short_sequences.content_mask.reshape(BATCH, N_FILTERS, SEQ_LEN // N_FILTERS).any(-1)  # (B, 8)
+        expected = (full * bins[:, :, None]).sum(1) / bins.sum(1, keepdim=True)
+        assert pooled["conv"].shape == (BATCH, SEQ_LEN)
+        torch.testing.assert_close(pooled["conv"], expected)
+
+    def test_several_layers_and_batch_sizes_agree(self, conv_model, short_sequences):
+        layers = {"conv": "channels_first", "activation": "channels_first"}
+        together = extract_pooled_embeddings(conv_model, short_sequences, layers, batch_size=BATCH)
+        one_by_one = extract_pooled_embeddings(conv_model, short_sequences, layers, batch_size=1)
+        for name in layers:
+            torch.testing.assert_close(together[name], one_by_one[name])
+        assert not torch.equal(together["conv"], together["activation"])
+
+    def test_unknown_layer_and_layout_raise(self, conv_model, short_sequences):
+        with pytest.raises(ValueError, match="not found"):
+            extract_pooled_embeddings(conv_model, short_sequences, {"missing": "channels_first"})
+        with pytest.raises(ValueError, match="Unknown layouts"):
+            extract_pooled_embeddings(conv_model, short_sequences, {"conv": "bins_first"})
+
+    def test_non_3d_output_raises(self, conv_model, short_sequences):
+        with pytest.raises(TypeError, match="3-D tensor"):
+            extract_pooled_embeddings(conv_model, short_sequences, {"head": "channels_first"})
+
+    def test_content_shorter_than_a_bin_keeps_its_bin(self, short_sequences):
+        # Read channels-last, a 2-filter conv output has two 32 bp bins; 40 bp of centred content
+        # fills neither but overlaps both, so the mean covers both bins.
+        model = ConvScalarModel(seq_len=SEQ_LEN, n_filters=2).eval()
+        pooled = extract_pooled_embeddings(model, short_sequences, {"conv": "channels_last"})
+        full = extract_layer_embeddings(model, short_sequences, layer_name="conv")  # (B, 2, L)
+        torch.testing.assert_close(pooled["conv"], full.mean(1))
+
+    def test_bins_that_do_not_tile_the_input_raise(self):
+        model = ConvScalarModel(seq_len=60, n_filters=7).eval()
+        sequences = SequenceData.from_model(["ACGT" * 15], model=model)
+        with pytest.raises(ValueError, match="do not tile"):
+            extract_pooled_embeddings(model, sequences, {"conv": "channels_last"})

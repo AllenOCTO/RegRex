@@ -1,7 +1,7 @@
 """Global config-directory defaults and immutable per-call capture for the Python API.
 
-Low-level config helpers in :mod:`regrex._config` never read these defaults;
-API callers capture a :class:`~regrex._config._ConfigContext` and pass it explicitly.
+Low-level config helpers in `regrex._config` never read these defaults;
+API callers capture a `_ConfigContext` and pass it explicitly.
 """
 
 from __future__ import annotations
@@ -21,15 +21,15 @@ def set_config_dirs(config_dirs: Sequence[str | Path]) -> None:
 
     Each entry must be an existing local directory; relative paths resolve against
     the current working directory now. Directories are searched in order after the
-    packaged configs, as Hydra searches ``hydra.searchpath``, so packaged configs win
-    same-named collisions. Omitting a per-call ``config_dirs`` snapshots these
-    defaults; an explicit sequence replaces them, with ``[]`` selecting packaged
+    packaged configs, as Hydra searches `hydra.searchpath`, so packaged configs win
+    same-named collisions. Omitting a per-call `config_dirs` snapshots these
+    defaults; an explicit sequence replaces them, with `[]` selecting packaged
     configs only. Changing defaults does not alter existing captures.
 
     Raises
     ------
     TypeError
-        If *config_dirs* is ``None``, a single path rather than a sequence, or
+        If *config_dirs* is `None`, a single path rather than a sequence, or
         contains a non-path entry.
     ValueError, NotADirectoryError
         If an entry is empty, a URI, or not an existing directory.

@@ -14,7 +14,7 @@
 <div markdown="1">
 
 [Install RegRex](installation.md), then try the Python example below or choose a
-[real-data tutorial](../index.md#try-it-yourself). Prediction needs no training run
+[real-data tutorial](../index.md#try-regrex). Prediction needs no training run
 or W&B login; [set up W&B](installation.md#experiment-tracking-with-wb) when you train.
 
 </div>
@@ -33,7 +33,7 @@ or W&B login; [set up W&B](installation.md#experiment-tracking-with-wb) when you
 ### List available pretrained models
 
 ```python
---8<-- "tutorials/api_quick_start.py:discovery"
+--8<-- "tutorials/start_here/api_quick_start.py:discovery"
 ```
 
 This returns a dictionary of **checkpoint names and descriptions**, without downloading
@@ -50,7 +50,7 @@ The [input bundle](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/
 records sources and licences. No training or W&B setup is required.
 
 ```python
---8<-- "tutorials/api_quick_start.py:inputs"
+--8<-- "tutorials/start_here/api_quick_start.py:inputs"
 ```
 
 ### Predict and plot
@@ -58,7 +58,7 @@ records sources and licences. No training or W&B setup is required.
 With the imports and input above, this is the path from checkpoint to figure:
 
 ```python
---8<-- "tutorials/api_quick_start.py:prediction"
+--8<-- "tutorials/start_here/api_quick_start.py:prediction"
 ```
 
 `load_model` returns an evaluation-mode model. `SequenceData` handles DNA encoding

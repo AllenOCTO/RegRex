@@ -1,10 +1,10 @@
 """Public operations that add or update annotations of a RegRex dataset.
 
-Each operation validates its input against the schema (:mod:`regrex.data.storage.annotations`) and ends in
-the publication path, :func:`regrex.data.storage.annotation_storage.publish` (or
-:func:`~regrex.data.storage.annotation_storage.publish_many` for several annotations at once), which writes a new
+Each operation validates its input against the schema (`regrex.data.storage.annotations`) and ends in
+the publication path, [`regrex.data.storage.annotation_storage.publish()`][regrex.data.storage.annotation_storage.publish] (or
+[`publish_many()`][regrex.data.storage.annotation_storage.publish_many] for several annotations at once), which writes a new
 generation, verifies it and switches the inventory to it. Read annotations with
-:func:`regrex.data.storage.annotation_storage.resolve`.
+[`regrex.data.storage.annotation_storage.resolve()`][regrex.data.storage.annotation_storage.resolve].
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def publish_frame(
     relabel_tracks: bool = False,
     duplicate_sequence_policy: DuplicateSequencePolicy | None = None,
 ) -> AnnotationEntry:
-    """:func:`publish` a DataFrame holding the axis ID column (``id`` or ``track_id``).
+    """`publish()` a DataFrame holding the axis ID column (`id` or `track_id`).
 
     Args:
         store_path: Dataset store.
@@ -63,15 +63,15 @@ def publish_frame(
         axis: Annotation axis.
         frame: One row per axis entry.
         description: One line describing the annotation.
-        variables: Per column, its description or a :class:`VariableInfo` (for a role or attrs).
+        variables: Per column, its description or a `VariableInfo` (for a role or attrs).
             Coordinates may be omitted; they get canonical descriptions.
         produced_by: Component writing it.
         provenance: JSON mapping describing how it was produced.
-        relabel_tracks: Allow replacing registered tracks with a different ``track_id`` order;
-            only for a ``target`` rewritten to that order (see
-            :func:`~regrex.data.storage.annotation_storage.publish_many`).
-        duplicate_sequence_policy: For sequences, persist ``auto`` (the default), ``allow``, or
-            ``reject`` duplicate handling. ``auto`` allows identical short sequences at genomic
+        relabel_tracks: Allow replacing registered tracks with a different `track_id` order;
+            only for a `target` rewritten to that order (see
+            [`publish_many()`][regrex.data.storage.annotation_storage.publish_many]).
+        duplicate_sequence_policy: For sequences, persist `auto` (the default), `allow`, or
+            `reject` duplicate handling. `auto` allows identical short sequences at genomic
             loci with distinct coordinate tuples and rejects coordinate-free duplicates.
 
     Example:
@@ -111,18 +111,18 @@ def set_annotation_variables(
     overwrite: bool = False,
     annotation_description: str | None = None,
 ) -> AnnotationEntry:
-    """Add (or, with ``overwrite``, replace) variables of an annotation in one publication.
+    """Add (or, with `overwrite`, replace) variables of an annotation in one publication.
 
     All other variables, their attrs and the annotation's provenance are kept. A replaced
     variable's attrs are replaced too, so metadata describing the old values does not survive.
-    ``produced_by`` is recorded on every written variable. A species without a sequence annotation
-    gets one, indexed by ``<species>/id`` and described by ``annotation_description``.
+    `produced_by` is recorded on every written variable. A species without a sequence annotation
+    gets one, indexed by `<species>/id` and described by `annotation_description`.
 
     Raises:
-        InvalidAnnotationError: A variable already exists and ``overwrite`` is False, or values
+        InvalidAnnotationError: A variable already exists and `overwrite` is False, or values
             or metadata violate the schema.
         MissingAnnotationError: The annotation does not exist and cannot be created (tracks, or
-            no ``annotation_description``).
+            no `annotation_description`).
     """
     updated = _with_variables(
         store_path,
@@ -144,15 +144,15 @@ def set_annotation_variables_many(
     overwrite: bool = False,
     annotation_description: str | None = None,
 ) -> dict[tuple[str, AxisName], AnnotationEntry]:
-    """Apply :func:`set_annotation_variables` to several annotations in one publication.
+    """Apply `set_annotation_variables()` to several annotations in one publication.
 
     Every update is prepared and validated before anything is written, and the inventory is
-    switched once (:func:`~regrex.data.storage.annotation_storage.publish_many`): either every annotation gets
+    switched once ([`publish_many()`][regrex.data.storage.annotation_storage.publish_many]): either every annotation gets
     its new variables or none does.
 
     Raises:
-        InvalidAnnotationError: As :func:`set_annotation_variables`, for any update.
-        MissingAnnotationError: As :func:`set_annotation_variables`, for any update.
+        InvalidAnnotationError: As `set_annotation_variables()`, for any update.
+        MissingAnnotationError: As `set_annotation_variables()`, for any update.
     """
     candidates = {
         (species, axis): _with_variables(
@@ -179,7 +179,7 @@ def _with_variables(
     overwrite: bool,
     annotation_description: str | None,
 ) -> xr.Dataset:
-    """The annotation with ``variables`` added or replaced, not yet published."""
+    """The annotation with `variables` added or replaced, not yet published."""
     schema = ann.get_axis(axis)
     label = annotation_label(species, axis)
     ds = _existing_or_new(store_path, species, schema, annotation_description, label=label)
@@ -213,7 +213,7 @@ def _with_variables(
 def _align_series(values: Any, ds: xr.Dataset, schema: AnnotationAxis, *, label: str) -> Any:
     """Align an explicitly indexed Series to the annotation IDs.
 
-    A default ``RangeIndex`` retains the documented positional behavior. Any other index is
+    A default `RangeIndex` retains the documented positional behavior. Any other index is
     treated as an ID-bearing contract so reordered values cannot silently attach to wrong rows.
     """
     if not isinstance(values, pd.Series):
@@ -241,7 +241,7 @@ def _align_series(values: Any, ds: xr.Dataset, schema: AnnotationAxis, *, label:
 def _existing_or_new(
     store_path: str | Path, species: str, schema: AnnotationAxis, description: str | None, *, label: str
 ) -> xr.Dataset:
-    """The registered annotation, or a new, empty sequence annotation indexed by ``<species>/id``."""
+    """The registered annotation, or a new, empty sequence annotation indexed by `<species>/id`."""
     root = open_store(store_path)
     entry = read_inventory(root).entry_for(species, schema.name)
     if entry is not None:
@@ -275,7 +275,7 @@ def add_annotation_variable(
     annotation_description: str | None = None,
     **attrs: Any,
 ) -> AnnotationEntry:
-    """Add one variable to an annotation (see :func:`set_annotation_variables`).
+    """Add one variable to an annotation (see `set_annotation_variables()`).
 
     Extra keyword arguments are stored as the variable's attrs.
 
@@ -306,10 +306,10 @@ def add_split(
     annotation_description: str | None = None,
     **attrs: Any,
 ) -> AnnotationEntry:
-    """Add a split scheme (role ``split``) to a species' sequence annotation.
+    """Add a split scheme (role `split`) to a species' sequence annotation.
 
-    Values must be ``train``, ``val``, ``test`` or ``unassigned``. Select the scheme for training
-    with ``split_config: {method: annotation, column: <name>}``.
+    Values must be `train`, `val`, `test` or `unassigned`. Select the scheme for training
+    with `split_config: {method: annotation, column: <name>}`.
 
     Example:
         >>> add_split(store, "human", "fold_0", folds, description="Orthology split, seed 0")  # doctest: +SKIP

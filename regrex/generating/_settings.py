@@ -2,7 +2,7 @@
 
 A run can be composed by Hydra on the command line or by the Python API, and the
 two documents name nothing alike: the CLI states its targets as the keys of
-``track_targets`` where the API states ``target_names``, and each spells the
+`track_targets` where the API states `target_names`, and each spells the
 oracle and the fill its own way. A reader cannot rely on either spelling, so both
 paths write this block beside their own document and a record describes its run
 whichever way it was started.
@@ -178,7 +178,7 @@ def composed_settings(
 ) -> dict[str, Any]:
     """Describe a generation run the one way both paths record it.
 
-    A CLI run is composed by Hydra and a Python run by :class:`Generation`, and
+    A CLI run is composed by Hydra and a Python run by `Generation`, and
     the two documents name nothing alike. This is the block they both write, so a
     record describes its run whichever way it was started: what the design was
     for, what competed with it, which oracles answered and how each was queried.
@@ -189,8 +189,8 @@ def composed_settings(
     answer differently, since a Sigmoid where the other has a Softplus has no
     parameters to tell them apart.
 
-    ``sequences`` is the reference the design is measured against and
-    ``initialization`` is what the optimizer actually started from. They differ in a
+    `sequences` is the reference the design is measured against and
+    `initialization` is what the optimizer actually started from. They differ in a
     staged run, and the candidates differ with them, so both are identified by content.
     """
     configs = [dict(config) for config in target_configs] + [{}] * (len(models) - len(target_configs))

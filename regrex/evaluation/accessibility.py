@@ -27,9 +27,9 @@ _MAX_REPORT_LABEL_LENGTH = 80
 class AccessibilityConfig:
     """Options for correlations across peaks, not across bins within a peak.
 
-    ``tracks`` selects an ordered subset for every report artifact; otherwise all
+    `tracks` selects an ordered subset for every report artifact; otherwise all
     model tracks are used. Plot sampling never changes the reported statistics.
-    ``max_scatter_points=None`` plots all paired values without sampling.
+    `max_scatter_points=None` plots all paired values without sampling.
     """
 
     correlation_method: str = "pearson"
@@ -108,7 +108,7 @@ class AccessibilityCorrelations:
     """Paired peak matrices (N, C) and cell-type correlations (C, C).
 
     N is the number of retained peaks; C is the number of selected cell types.
-    Matrix columns and correlation axes follow the ordered ``per_track.track``.
+    Matrix columns and correlation axes follow the ordered `per_track.track`.
     """
 
     measured: np.ndarray
@@ -144,14 +144,14 @@ def compute_accessibility_correlations(bundle: PredBundle, config: Accessibility
 
     Bin averages use only valid bins. Rows lacking any selected track, or holding
     non-finite values in a valid bin, are removed from *both* matrices (complete
-    cases). ``log1p`` is applied after bin averaging, without clipping negatives.
+    cases). `log1p` is applied after bin averaging, without clipping negatives.
     The strict upper triangle is measured, the lower predicted, and the diagonal
     is measured-versus-predicted correlation for the corresponding cell type.
 
     Args:
         bundle: Paired predictions/targets/masks of shape (N, output_bins, C),
             where N is the number of input peaks and C is the model track count.
-        config: Validated report options; ``tracks`` may select/reorder C.
+        config: Validated report options; `tracks` may select/reorder C.
 
     Returns:
         Complete-case matrices and labelled statistics in selected track order.
@@ -233,8 +233,8 @@ def write_accessibility_report(
 
     Args:
         inverse_transform: Serialized identity of the transform applied before
-            reporting (a :class:`~regrex.data.targets.target_processing.TargetStageRecord`
-            as a dict), or ``None`` when reporting in model space.
+            reporting (a `TargetStageRecord`
+            as a dict), or `None` when reporting in model space.
     """
     from regrex.evaluation.plots import plot_accessibility_heatmap, plot_accessibility_scatter
     from regrex.evaluation.validated_enhancers import model_output_subdir

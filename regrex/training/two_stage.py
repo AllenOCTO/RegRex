@@ -3,12 +3,12 @@
 Mirrors the lentiMPRA reference recipe:
 
 * **Stage 1** trains only the new head with the backbone frozen (via the finetuning
-  ``freezing`` config) and checkpoints the best epoch.
+  `freezing` config) and checkpoints the best epoch.
 * **Stage 2** reloads that *best* Stage-1 checkpoint, unfreezes the named backbone
   group(s), and fits again for its own epoch budget with a **fresh optimizer over the
-  whole model** at ``second_stage_lr`` (encoder and head at the same LR).
+  whole model** at `second_stage_lr` (encoder and head at the same LR).
 
-This is deliberately two independent ``trainer.fit`` calls (separate epoch budgets and
+This is deliberately two independent `trainer.fit` calls (separate epoch budgets and
 fresh early-stopping / checkpointing per stage), not a single run with a mid-training
 unfreeze — matching the reference so results are comparable.
 """
@@ -39,17 +39,17 @@ def run_second_stage[ModuleT: L.LightningModule](
 
     Args:
         stage1_best_ckpt: Path to the best Stage-1 checkpoint (from its ModelCheckpoint).
-        module_class: LightningModule class to reload via ``load_from_checkpoint``.
+        module_class: LightningModule class to reload via `load_from_checkpoint`.
         second_stage_lr: Learning rate for Stage 2, applied to the whole model. Passed as
-            a ``learning_rate`` override so the reloaded module rebuilds its optimizer at
+            a `learning_rate` override so the reloaded module rebuilds its optimizer at
             this LR.
         second_stage_epochs: Max epochs for the Stage-2 fit.
-        unfreeze_groups: Named ``freezing_structure`` groups to unfreeze (e.g. ``["encoder"]``).
+        unfreeze_groups: Named `freezing_structure` groups to unfreeze (e.g. `["encoder"]`).
         datamodule: The (already set up) datamodule; reused for Stage 2.
-        make_trainer: Builds a *fresh* trainer (fresh callbacks/logger) given ``max_epochs``.
+        make_trainer: Builds a *fresh* trainer (fresh callbacks/logger) given `max_epochs`.
 
     Returns:
-        The Stage-2 ``(model, trainer)`` — use them for the subsequent test pass.
+        The Stage-2 `(model, trainer)` — use them for the subsequent test pass.
     """
     import os
 

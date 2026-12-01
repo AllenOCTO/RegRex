@@ -1,6 +1,6 @@
 """Fail-fast checks that an allocation fits in the memory this process can actually use.
 
-Inside containers (Beaker, Kubernetes, Docker) ``psutil.virtual_memory()`` reports the host's
+Inside containers (Beaker, Kubernetes, Docker) `psutil.virtual_memory()` reports the host's
 free memory, not the container's limit, so the cgroup limit is read as well. The usable amount
 is the smallest of the host's available memory and each detected enclosing cgroup's headroom.
 """
@@ -28,7 +28,7 @@ def _fail(message: str) -> NoReturn:
 
 
 def _read_int(path: Path) -> int | None:
-    """Integer file content, or ``None`` when absent, unreadable or unlimited (``max``)."""
+    """Integer file content, or `None` when absent, unreadable or unlimited (`max`)."""
     try:
         text = path.read_text().strip()
     except OSError:
@@ -37,7 +37,7 @@ def _read_int(path: Path) -> int | None:
 
 
 def _reclaimable_bytes(stat_path: Path, key: str) -> int:
-    """Page cache the kernel reclaims before enforcing the limit (``inactive_file``)."""
+    """Page cache the kernel reclaims before enforcing the limit (`inactive_file`)."""
     try:
         lines = stat_path.read_text().splitlines()
     except OSError:
@@ -109,10 +109,10 @@ def _mounted_cgroup_dirs(membership: Path, mounts: list[str], filesystem_type: s
 
 
 def cgroup_headroom_bytes(cgroup_root: Path = CGROUP_ROOT, proc_cgroup: Path = PROC_SELF_CGROUP) -> int | None:
-    """Bytes left before the tightest enclosing cgroup memory limit, or ``None`` when unlimited.
+    """Bytes left before the tightest enclosing cgroup memory limit, or `None` when unlimited.
 
     Usage excludes inactive page cache, which the kernel reclaims before enforcing the limit.
-    Supports cgroup v2 (``memory.max``) and v1 (``memory.limit_in_bytes``).
+    Supports cgroup v2 (`memory.max`) and v1 (`memory.limit_in_bytes`).
     Process membership and mountinfo locate the visible memory hierarchy in both versions.
     """
     headrooms: list[int] = []
@@ -146,15 +146,15 @@ def _format_bytes(n_bytes: int) -> str:
 
 
 def require_memory(n_bytes: int, *, what: str, remedy: str) -> None:
-    """Raise ``MemoryError`` before allocating ``n_bytes`` that would not fit.
+    """Raise `MemoryError` before allocating `n_bytes` that would not fit.
 
     This is a best-effort snapshot, not a guarantee against running out of memory;
     other processes and unbudgeted library allocations can consume additional memory.
 
     Args:
         n_bytes: Estimated peak allocation of the operation.
-        what: The operation and result shape, for example ``"[human] Data.seq() for 50,000 x 2114 int64"``.
-        remedy: What the caller can do instead, for example ``"select fewer sequences"``.
+        what: The operation and result shape, for example `"[human] Data.seq() for 50,000 x 2114 int64"`.
+        remedy: What the caller can do instead, for example `"select fewer sequences"`.
     """
     available = available_memory_bytes()
     if n_bytes > available:

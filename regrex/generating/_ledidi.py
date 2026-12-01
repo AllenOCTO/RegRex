@@ -1,8 +1,8 @@
 """Ledidi as a generation method: the extended designer and its adapter.
 
-:class:`LedidiWithCallback` adds per-iteration callbacks, relative-improvement
+`LedidiWithCallback` adds per-iteration callbacks, relative-improvement
 early stopping, optional trajectory capture and normalized loss composition to
-upstream Ledidi. :class:`LedidiAdapter` is what the generator selects: it composes
+upstream Ledidi. `LedidiAdapter` is what the generator selects: it composes
 Ledidi's parameters from the common design arguments, checks the configurations
 Ledidi refuses, runs the designer and reads recorded parameters back for replay.
 """
@@ -100,13 +100,13 @@ class LedidiWithCallback(Ledidi):
             min_improvement: Minimum relative total-loss improvement required
                 to reset early stopping.
             trajectory_interval: Capture sampled pre-update state at iteration
-                1 and every N iterations. ``None`` disables capture.
+                1 and every N iterations. `None` disables capture.
             loss_balance: Optional normalized output/edit-loss composition.
-                Omission preserves Ledidi's canonical ``output_loss + l * input_loss``.
+                Omission preserves Ledidi's canonical `output_loss + l * input_loss`.
             edit_allowance: Counted edits every sampled sequence may make against
-                the persistent reference, or ``None`` for an unbounded search.
-                The public arguments ``max_edits`` and ``max_edit_fraction`` own
-                this value; :meth:`fit_transform` binds it to the reference.
+                the persistent reference, or `None` for an unbounded search.
+                The public arguments `max_edits` and `max_edit_fraction` own
+                this value; `fit_transform()` binds it to the reference.
         """
         if edit_allowance is not None and (
             isinstance(edit_allowance, bool) or not isinstance(edit_allowance, Integral) or edit_allowance < 0
@@ -178,7 +178,7 @@ class LedidiWithCallback(Ledidi):
         return self._edit_budget.project(sampled, probabilities)
 
     def _sampling_probabilities(self, X: torch.Tensor) -> torch.Tensor:
-        """Return the per-base sampling distribution of shape ``(1, 4, L)``."""
+        """Return the per-base sampling distribution of shape `(1, 4, L)`."""
         # Positive tau changes the Gumbel-softmax relaxation, not the hard draw.
         return torch.softmax(torch.log(X + self.eps) + self.weights, dim=1)
 
@@ -260,7 +260,7 @@ class LedidiWithCallback(Ledidi):
         references: torch.Tensor,
         inpainting_mask: torch.Tensor,
     ) -> torch.Tensor:
-        """Return differentiable edit-count proxies shaped ``(B,)``."""
+        """Return differentiable edit-count proxies shaped `(B,)`."""
         differences = torch.abs(sampled_sequences[:, :, inpainting_mask] - references[:, :, inpainting_mask])
         per_position_differences = differences.sum(dim=1)
         reference_indices = EditAccounting.discrete_indices(references)[:, inpainting_mask]
@@ -405,16 +405,16 @@ class LedidiWithCallback(Ledidi):
         """Apply Ledidi with optional scalar history and sampled trajectories.
 
         Args:
-            X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
-            y_bar: Target predictions of shape ``(1, C)``.
-            edit_reference: Optional persistent original sequence ``A`` of shape
-                ``(1, 4, L)`` used for all edit penalties. Defaults to ``X`` for
+            X: One-hot stage initialization `B` of shape `(1, 4, L)`.
+            y_bar: Target predictions of shape `(1, C)`.
+            edit_reference: Optional persistent original sequence `A` of shape
+                `(1, 4, L)` used for all edit penalties. Defaults to `X` for
                 canonical single-stage Ledidi use.
-            content_mask: Authoritative biological positions, shape ``(1, L)``.
-                This controls edit accounting; ``input_mask`` controls freezing.
+            content_mask: Authoritative biological positions, shape `(1, L)`.
+                This controls edit accounting; `input_mask` controls freezing.
 
         Returns:
-            Best designed sequence, or ``(sequence, history)`` when scalar
+            Best designed sequence, or `(sequence, history)` when scalar
             history or trajectory capture is enabled.
         """
         has_distinct_edit_reference = edit_reference is not None
@@ -658,40 +658,40 @@ def ledidi_with_callback(
     """
     Wrapper around ledidi that uses LedidiWithCallback for real-time logging.
 
-    Two different things can come back, and ``n_samples`` chooses between them:
+    Two different things can come back, and `n_samples` chooses between them:
 
-    - Without ``n_samples`` the result is the whole optimization batch that
-      ``fit_transform`` retained: all ``batch_size`` sequences from the iteration
+    - Without `n_samples` the result is the whole optimization batch that
+      `fit_transform` retained: all `batch_size` sequences from the iteration
       with the lowest *mean* total loss. The batch is kept or discarded together,
       so no candidate in it is individually selected or marked best. If no
       iteration improved on the starting point, the single input sequence comes
       back instead.
-    - With ``n_samples`` the result is ``n_samples`` fresh draws from the fitted
+    - With `n_samples` the result is `n_samples` fresh draws from the fitted
       distribution, taken *after* the best weights are restored. They are samples
       around the optimum, not ranked candidates: only a generation objective can
-      order them (see :data:`CANDIDATE_ORDER_RANK`). Drawing consumes
-      ``ceil(n_samples / batch_size)`` batches from the global torch RNG, so a run
+      order them (see `CANDIDATE_ORDER_RANK`). Drawing consumes
+      `ceil(n_samples / batch_size)` batches from the global torch RNG, so a run
       reproduces only under the same seed.
 
     Args:
         model: Oracle model.
-        X: One-hot stage initialization ``B`` of shape ``(1, 4, L)``.
+        X: One-hot stage initialization `B` of shape `(1, 4, L)`.
         y_bar: Target prediction(s).
         callback: Optional per-iteration logging callable.
-        edit_reference: Optional persistent original sequence ``A`` used for
-            cumulative edit penalties; defaults to ``X`` for single-stage use.
-        content_mask: Authoritative biological positions of shape ``(1, L)``
+        edit_reference: Optional persistent original sequence `A` used for
+            cumulative edit penalties; defaults to `X` for single-stage use.
+        content_mask: Authoritative biological positions of shape `(1, L)`
             used for edit penalties and diagnostics against the persistent reference.
         edit_allowance: Counted edits every sampled sequence may make against the
-            persistent reference, or ``None`` for an unbounded search. Each draw,
+            persistent reference, or `None` for an unbounded search. Each draw,
             during and after fitting, is projected onto this cap.
-        **kwargs: Passed to ``LedidiWithCallback``.
+        **kwargs: Passed to `LedidiWithCallback`.
 
     Returns:
         Designed sequence(s), optionally with designers and/or histories.
 
     Raises:
-        ValueError: If ``n_repeats`` or ``n_samples`` is not a positive integer.
+        ValueError: If `n_repeats` or `n_samples` is not a positive integer.
     """
     return_designer = kwargs.pop("return_designer", False)
     return_history = kwargs.pop("return_history", False)
@@ -806,9 +806,9 @@ class LedidiAdapter:
     ) -> dict[str, Any]:
         """Build Ledidi's parameters from the common design arguments.
 
-        Ledidi's own ``l`` defaults to a nonzero edit penalty, and RegRex does not
-        use it: the generation configs ship ``l: 0`` and bound edits with
-        ``hard_edit_budget_fraction`` and ``loss_balance`` instead. Inheriting
+        Ledidi's own `l` defaults to a nonzero edit penalty, and RegRex does not
+        use it: the generation configs ship `l: 0` and bound edits with
+        `hard_edit_budget_fraction` and `loss_balance` instead. Inheriting
         Ledidi's default here would make the same settings design differently from
         Python than from the command line (in practice, make no edits at all), so
         the shipped value is the default and a caller may still set it.
@@ -832,7 +832,7 @@ class LedidiAdapter:
         generation_objective: Any,
         loss_balance: NormalizedLossComposition | None,
     ) -> None:
-        """Normalized composition replaces Ledidi's ``l`` weighting, so ``l`` must be zero."""
+        """Normalized composition replaces Ledidi's `l` weighting, so `l` must be zero."""
         if isinstance(loss_balance, NormalizedLossComposition) and generation_objective is not None:
             _validate_zero_legacy_weight(method_params.get("l", 0.0), "method_params.l")
 
@@ -845,7 +845,7 @@ class LedidiAdapter:
         A hard cap is resolved here and enforced while the designer samples, so
         the run searches inside the budget instead of filtering candidates once
         the optimization has already been paid for. The allowance is derived from
-        the run's own ``max_edits``/``max_edit_fraction`` and is therefore not a
+        the run's own `max_edits`/`max_edit_fraction` and is therefore not a
         method parameter; the record keeps it with the rest of the budget.
         """
         parameters = dict(setup.parameters)
@@ -899,7 +899,7 @@ class LedidiAdapter:
         the losses became live modules the record stores as descriptors, so an
         executed record supplies them as recipes, an unrun job as the preset names
         it chose. A run that optimized a prepared generation objective recorded that
-        derived loss as ``output_loss``; the replay prepares its own against the
+        derived loss as `output_loss`; the replay prepares its own against the
         replay's baseline, and a record carrying only weight digests says so.
         """
         method_params = {key: value for key, value in recorded.items() if key not in OWNED_METHOD_KEYS}

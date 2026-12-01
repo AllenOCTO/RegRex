@@ -1,6 +1,6 @@
 """Recipe requirement grammars and a pure compatibility evaluator over plain metadata facts.
 
-Training tasks declare ``task.requires`` with three required sections::
+Training tasks declare `task.requires` with three required sections:
 
     requires:
       data:                               # on targets[task.target_array], per selected species
@@ -13,16 +13,16 @@ Training tasks declare ``task.requires`` with three required sections::
       augment:
         reverse_complement: false | {stranded: <bool> | [<bool>, ...]}
 
-Inference recipes declare ``recipe.requires`` with ``data`` (no keys yet: measured targets
-are never required) and ``model`` (optional ``target``: accepted architecture class or
+Inference recipes declare `recipe.requires` with `data` (no keys yet: measured targets
+are never required) and `model` (optional `target`: accepted architecture class or
 factory paths). A key omitted inside a present section is unconstrained; unknown sections,
 keys or values are declaration errors.
 
-Evaluation takes the plain facts of :mod:`regrex._config.facts` and returns one
-:class:`RuleResult` per in-scope rule. ``UNKNOWN`` carries a structured ``cause`` that
-separates a missing declaration (``"undeclared"``) from a fact known only after loading a
-checkpoint (``"deferred"``). ``UNKNOWN`` never means compatible. Checks that need values or
-weights are execution obligations (:mod:`regrex._config.obligations`), never ``PASS``.
+Evaluation takes the plain facts of `regrex._config.facts` and returns one
+`RuleResult` per in-scope rule. `UNKNOWN` carries a structured `cause` that
+separates a missing declaration (`"undeclared"`) from a fact known only after loading a
+checkpoint (`"deferred"`). `UNKNOWN` never means compatible. Checks that need values or
+weights are execution obligations (`regrex._config.obligations`), never `PASS`.
 """
 
 from __future__ import annotations
@@ -51,8 +51,8 @@ _INFERENCE_SECTIONS: dict[str, tuple[str, ...]] = {"data": (), "model": ("target
 class RuleResult:
     """One evaluated rule: its path, outcome, reason and, unless it passed, the fix.
 
-    ``species`` names the species for a per-species data rule. ``cause`` is set only
-    for ``UNKNOWN``.
+    `species` names the species for a per-species data rule. `cause` is set only
+    for `UNKNOWN`.
     """
 
     rule: str
@@ -64,7 +64,7 @@ class RuleResult:
 
 
 def overall(results: Sequence[RuleResult]) -> Outcome:
-    """Combine *results*: any ``FAIL`` wins, then any ``UNKNOWN``; otherwise ``PASS``."""
+    """Combine *results*: any `FAIL` wins, then any `UNKNOWN`; otherwise `PASS`."""
     outcomes = {result.outcome for result in results}
     return "FAIL" if "FAIL" in outcomes else "UNKNOWN" if "UNKNOWN" in outcomes else "PASS"
 
@@ -354,7 +354,7 @@ def evaluate_training(
     model: ModelFacts | None = None,
     augment: AugmentFacts | None = None,
 ) -> tuple[RuleResult, ...]:
-    """Evaluate a validated training ``requires`` against the supplied fact sides only.
+    """Evaluate a validated training `requires` against the supplied fact sides only.
 
     Data rules run per species, model rules once and augmentation rules (which need
     data facts) per species. Cross-object Model↔Data binding is not a task rule.
@@ -391,7 +391,7 @@ def evaluate_inference(
     data: DataFacts | None = None,
     model: ModelFacts | None = None,
 ) -> tuple[RuleResult, ...]:
-    """Evaluate a validated inference ``recipe.requires``; measured targets are never needed."""
+    """Evaluate a validated inference `recipe.requires`; measured targets are never needed."""
     if requires is None:
         return (_undeclared_requirements("inference recipe"),)
     results: list[RuleResult] = []
@@ -439,10 +439,10 @@ _RECIPE_KEYS = {
 
 
 def validate_inference_recipe(recipe: object, options: Mapping[str, Any], source: str) -> None:
-    """Raise unless the ``recipe`` capability metadata and the recipe *options* form a supported contract.
+    """Raise unless the `recipe` capability metadata and the recipe *options* form a supported contract.
 
-    ``predictions`` declares no representation or pooling. ``embeddings`` declares the
-    ``pre_head`` representation, its supported ``pooling`` values, and *options* select one.
+    `predictions` declares no representation or pooling. `embeddings` declares the
+    `pre_head` representation, its supported `pooling` values, and *options* select one.
     """
     if not isinstance(recipe, Mapping) or recipe.get("family") != INFERENCE_FAMILY:
         raise _invalid(source, f"recipe must declare family: {INFERENCE_FAMILY}, got {recipe!r}.", TypeError)

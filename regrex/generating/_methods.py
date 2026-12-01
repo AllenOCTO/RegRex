@@ -3,25 +3,25 @@
 A method adapter owns what differs between optimizers: how the common design
 arguments become its parameters, which configurations and oracles it refuses,
 how it runs, and how its recorded parameters replay. Everything the methods
-share keeps its existing owner: :class:`~regrex.generating.edit_policy.EditAccounting`
-for budgets, :mod:`regrex.generating.evaluation` for scores and ordering,
-:mod:`regrex.generating._record` for identity and readback, and
-:class:`~regrex.generating.generator.SequenceGenerator` for run and oracle
+share keeps its existing owner: `EditAccounting`
+for budgets, `regrex.generating.evaluation` for scores and ordering,
+`regrex.generating._record` for identity and readback, and
+[`SequenceGenerator`][regrex.generating.generator.SequenceGenerator] for run and oracle
 preparation.
 
-Adding a method means writing one adapter and naming it in :data:`METHODS`;
+Adding a method means writing one adapter and naming it in `METHODS`;
 nothing in the shared composition, execution or replay code branches on a name.
 
-Names come in three layers. The lowercase identifier (``ledidi``, ``gradabeam``)
+Names come in three layers. The lowercase identifier (`ledidi`, `gradabeam`)
 is the configuration value, this package's module and the upstream distribution.
-The display name is how the method's authors spell it (``Ledidi``, ``GrAdaBeam``)
+The display name is how the method's authors spell it (`Ledidi`, `GrAdaBeam`)
 and is the only spelling that reaches a person, through
-:attr:`GenerationMethod.display_name`. Every type that names a method is then
-``<DisplayName><Role>``: ``LedidiAdapter``, ``GrAdaBeamOracle``,
-``GrAdaBeamWithBudget``. A private helper inside a method's module is named for
+`GenerationMethod.display_name`. Every type that names a method is then
+`<DisplayName><Role>`: `LedidiAdapter`, `GrAdaBeamOracle`,
+`GrAdaBeamWithBudget`. A private helper inside a method's module is named for
 what it does, not for the method the module already names. Upstream classes keep
-whatever spelling their authors chose, which is why ``GradaBeam`` appears inside
-``_gradabeam.py``.
+whatever spelling their authors chose, which is why `GradaBeam` appears inside
+`_gradabeam.py`.
 """
 
 from __future__ import annotations
@@ -52,12 +52,12 @@ OWNED_METHOD_KEYS: dict[str, str | None] = {
 class GeneratorSetup:
     """Everything one optimization run receives.
 
-    Sequences use ``(1, 4, L)``; ``targets`` is ``(1, C)``; ``content_mask`` is
-    ``(1, L)``. ``oracle`` is the scoring and gradient oracle; ``logged_oracle`` is
+    Sequences use `(1, 4, L)`; `targets` is `(1, C)`; `content_mask` is
+    `(1, L)`. `oracle` is the scoring and gradient oracle; `logged_oracle` is
     the same module, wrapped for real-time logging when a W&B run is active, for
-    methods that call the oracle through their own optimizer. ``objective`` is the
-    prepared generation objective in Ledidi's two-input loss form, or ``None``
-    when the run has no objective. ``staged`` says the initialization differs from
+    methods that call the oracle through their own optimizer. `objective` is the
+    prepared generation objective in Ledidi's two-input loss form, or `None`
+    when the run has no objective. `staged` says the initialization differs from
     the persistent reference, so cumulative edits are counted against the reference.
     """
 
@@ -81,11 +81,11 @@ class GeneratorSetup:
 
 @dataclass(frozen=True)
 class GeneratorResult:
-    """What a method hands back: candidates ``(B, 4, L)``, its history and what it ran with.
+    """What a method hands back: candidates `(B, 4, L)`, its history and what it ran with.
 
-    ``history`` is the method's scalar loss history (a dict, a list of dicts for
-    repeated Ledidi restarts, or ``None``). ``effective_parameters`` is recorded as
-    the run's ``method_params``: the parameters the method actually used, including
+    `history` is the method's scalar loss history (a dict, a list of dicts for
+    repeated Ledidi restarts, or `None`). `effective_parameters` is recorded as
+    the run's `method_params`: the parameters the method actually used, including
     live objects the record later describes.
     """
 
@@ -146,13 +146,13 @@ class GenerationMethod(Protocol):
         prepared_objective: bool,
         path: Any,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Read this method's recorded parameters back for :class:`Generation`.
+        """Read this method's recorded parameters back for `Generation`.
 
-        ``recorded`` is the ``method_params`` of a record or job, ``stated`` what the
-        caller said, ``chosen`` the presets a CLI job's defaults select, ``executed``
-        whether the document is a completed record, and ``prepared_objective`` whether
-        that record optimized a prepared generation objective, so its ``output_loss``
-        is derived rather than configured. Returns the ``method_params`` to compose
+        `recorded` is the `method_params` of a record or job, `stated` what the
+        caller said, `chosen` the presets a CLI job's defaults select, `executed`
+        whether the document is a completed record, and `prepared_objective` whether
+        that record optimized a prepared generation objective, so its `output_loss`
+        is derived rather than configured. Returns the `method_params` to compose
         with and the recipes (Hydra descriptors) of components instantiated from the
         record, so an export can write them again.
         """

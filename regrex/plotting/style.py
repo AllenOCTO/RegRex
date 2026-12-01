@@ -1,8 +1,8 @@
 """Publication style: rc settings, figure widths, axis styling, axes ownership and export.
 
 Nothing here changes global Matplotlib state. Helpers that create their own figure draw inside
-:func:`publication_style`; callers who want every figure styled opt in once with
-``plt.style.use(PUBLICATION_RC)``.
+`publication_style()`; callers who want every figure styled opt in once with
+`plt.style.use(PUBLICATION_RC)`.
 """
 
 from __future__ import annotations
@@ -78,9 +78,9 @@ class PlotBudgetWarning(UserWarning):
 
 @contextmanager
 def publication_style(**overrides: Any) -> Iterator[None]:
-    """Apply :data:`PUBLICATION_RC` (with *overrides*) to figures drawn inside the block.
+    """Apply `PUBLICATION_RC` (with *overrides*) to figures drawn inside the block.
 
-    Helpers decorated with :func:`styled` do not reapply the base style inside an active block, so
+    Helpers decorated with `styled()` do not reapply the base style inside an active block, so
     the *overrides* stay in force for everything they draw.
     """
     with _style_context({**PUBLICATION_RC, **overrides}):
@@ -103,11 +103,11 @@ def _installed_family(preferences: tuple[str, ...]) -> str:
 
 
 def _pin_font_family(rc: dict[str, Any]) -> dict[str, Any]:
-    """Replace a generic ``font.family`` alias in *rc* with the installed family it resolves to.
+    """Replace a generic `font.family` alias in *rc* with the installed family it resolves to.
 
     Text created under the style then carries that concrete family, so a figure laid out inside a
     style block renders with the same font when a writer saves it after the block has ended. With
-    the alias, matplotlib would re-resolve it against the ambient ``font.<alias>`` list at save
+    the alias, matplotlib would re-resolve it against the ambient `font.<alias>` list at save
     time and a wider font could push wrapped legend labels past the canvas.
     """
     alias = rc.get("font.family")
@@ -129,16 +129,16 @@ def _style_context(rc: dict[str, Any]) -> Iterator[None]:
 
 
 def style_active() -> bool:
-    """Return whether a :func:`publication_style` block (or another regrex style block) is active."""
+    """Return whether a `publication_style()` block (or another regrex style block) is active."""
     return _active_styles > 0
 
 
 def styled[**P, R](func: Callable[P, R]) -> Callable[P, R]:
-    """Draw a helper under :func:`publication_style` when it creates its own figure.
+    """Draw a helper under `publication_style()` when it creates its own figure.
 
     The style stays active for the whole call, so annotations, colour bars and legends drawn after
     the axes are created use the same fonts. A caller's own style block (including its overrides)
-    is honoured and never reset, and caller-supplied ``ax``/``axes`` are drawn with the caller's
+    is honoured and never reset, and caller-supplied `ax`/`axes` are drawn with the caller's
     rc settings.
     """
     signature = inspect.signature(func)
@@ -178,10 +178,10 @@ def font_scale_rc(width: float, base_width: float = DOUBLE_COLUMN_WIDTH) -> dict
 
 
 def resolve_axes(ax: plt.Axes | None, figsize: tuple[float, float]) -> tuple[plt.Figure, plt.Axes, bool]:
-    """Return ``(figure, axes, owns_figure)``, creating a figure when *ax* is ``None``.
+    """Return `(figure, axes, owns_figure)`, creating a figure when *ax* is `None`.
 
-    The figure takes the active rc settings; public helpers are wrapped in :func:`styled`, which
-    keeps :func:`publication_style` active while they draw.
+    The figure takes the active rc settings; public helpers are wrapped in `styled()`, which
+    keeps `publication_style()` active while they draw.
     """
     if ax is not None:
         return cast(plt.Figure, ax.figure), ax, False
@@ -227,11 +227,11 @@ def legend_below(
         title: Legend title.
         max_columns: Entries per row before wrapping.
         gap: Space between the axis decorations and the legend, in points.
-        **legend_options: Further :meth:`matplotlib.axes.Axes.legend` options (``ncol`` overrides
+        **legend_options: Further `matplotlib.axes.Axes.legend()` options (`ncol` overrides
             the column count).
 
     Returns:
-        The legend, or ``None`` when there is nothing to show.
+        The legend, or `None` when there is nothing to show.
     """
     if handles is None:
         handles, labels = ax.get_legend_handles_labels()
@@ -281,7 +281,7 @@ def _wrap_legend_labels(legend: Legend, labels: Sequence[str], renderer: Any, av
     """Break the labels of a one-column *legend* over several lines until it fits *available* pixels.
 
     Only line breaks are inserted, so every label keeps its full text (a long checkpoint path stays
-    distinguishable). Wrapping stops at ``MIN_LABEL_WRAP_CHARACTERS`` per line.
+    distinguishable). Wrapping stops at `MIN_LABEL_WRAP_CHARACTERS` per line.
     """
     texts = legend.get_texts()
     width_characters = max(len(label) for label in labels)
@@ -297,7 +297,7 @@ def _wrap_legend_labels(legend: Legend, labels: Sequence[str], renderer: Any, av
 
 
 def _warn_if_content_overflows(fig: plt.Figure, tolerance_points: float = 2.0) -> None:
-    """Log a warning when an artist of *fig* extends beyond the canvas that :func:`export_figure` saves."""
+    """Log a warning when an artist of *fig* extends beyond the canvas that `export_figure()` saves."""
     renderer = _renderer(fig)
     if renderer is None:
         return
@@ -358,7 +358,7 @@ def _x_decoration_height_points(ax: plt.Axes) -> float:
 
 
 def check_point_budget(count: int, limit: int, what: str) -> bool:
-    """Warn with :class:`PlotBudgetWarning` when *count* exceeds *limit*; return ``True`` if it does."""
+    """Warn with `PlotBudgetWarning` when *count* exceeds *limit*; return `True` if it does."""
     if count <= limit:
         return False
     message = (
@@ -379,12 +379,12 @@ def export_figure(
     width: float | None = None,
     height: float | None = None,
 ) -> list[Path]:
-    """Save *fig* once per format as ``<stem>.<format>`` and return the written paths.
+    """Save *fig* once per format as `<stem>.<format>` and return the written paths.
 
     *width*/*height* (inches) resize the figure first, so a tutorial can draw at screen size and
     export at manuscript size; subplot layouts are re-fitted to the new canvas. The file has exactly
-    the figure's size (``width * dpi`` pixels for PNG, ``width`` inches for PDF/SVG pages) whatever
-    ``savefig.bbox`` the active style sets: nothing is cropped, so a column-width request yields a
+    the figure's size (`width * dpi` pixels for PNG, `width` inches for PDF/SVG pages) whatever
+    `savefig.bbox` the active style sets: nothing is cropped, so a column-width request yields a
     column-width figure. Content that still lies outside the canvas is reported with a warning
     rather than cut away silently. Vector formats ignore *dpi* except for rasterised artists.
     """

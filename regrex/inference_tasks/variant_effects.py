@@ -23,9 +23,9 @@ def run_variant_effects(
 ) -> None:
     """Compute predicted effect of SNPs on model output.
 
-    Accepts VCF/BCF/GVCF (set ``variant_effects.vcf_file``) or GWAS
-    Catalog TSV (set ``variant_effects.gwas_file``).  For each variant a
-    reference-genome window of ``model.input_length`` bp is centred on the
+    Accepts VCF/BCF/GVCF (set `variant_effects.vcf_file`) or GWAS
+    Catalog TSV (set `variant_effects.gwas_file`).  For each variant a
+    reference-genome window of `model.input_length` bp is centred on the
     variant position.  WT and ALT sequences are run through the model and
     the per-bin delta (ALT - WT) is summed and reported per requested
     target track.

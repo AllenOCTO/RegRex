@@ -1,7 +1,7 @@
 """Shared utilities for the interpretation module.
 
 Per-sequence batching and one-hot/device handling live on
-:class:`~regrex.data.inputs.base.BaseSequenceData`.  This module
+[`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData].  This module
 keeps only helpers that operate on pre-built tensors (model output
 reductions and integrated-gradients baselines).
 """
@@ -25,9 +25,9 @@ logger = setup_logger(__name__)
 
 @contextmanager
 def eval_mode(model: torch.nn.Module):
-    """Temporarily switch *model* to ``eval`` mode and restore on exit.
+    """Temporarily switch *model* to `eval` mode and restore on exit.
 
-    All interpretation methods need ``training=False`` (BatchNorm / Dropout
+    All interpretation methods need `training=False` (BatchNorm / Dropout
     behaviour) but should not silently mutate caller state.
     """
     was_training = model.training
@@ -49,15 +49,15 @@ def reduce_output(
     Parameters
     ----------
     output
-        Model output ``(B, output_bins, num_tracks)``.
+        Model output `(B, output_bins, num_tracks)`.
     target_idx
-        Track index to select. ``None`` sums across all tracks.
+        Track index to select. `None` sums across all tracks.
     reduce_bins
-        How to reduce across output bins: ``"sum"`` or ``"mean"``.
+        How to reduce across output bins: `"sum"` or `"mean"`.
 
     Returns
     -------
-    Scalar tensor per sample ``(B,)``.
+    Scalar tensor per sample `(B,)`.
     """
     # Select target track(s)
     if target_idx is not None:
@@ -87,9 +87,9 @@ BASELINE_UNCHANGED_WARNING_FRACTION = 0.5
 
 
 def concrete_base_mask(integer_encoded: torch.Tensor) -> torch.Tensor:
-    """Return ``True`` where the canonical integer encoding holds A, C, G or T.
+    """Return `True` where the canonical integer encoding holds A, C, G or T.
 
-    N and padding are ``False``: attribution methods hold them fixed and score them zero.
+    N and padding are `False`: attribution methods hold them fixed and score them zero.
     """
     return (integer_encoded >= 0) & (integer_encoded < NUM_BASES)
 
@@ -97,7 +97,7 @@ def concrete_base_mask(integer_encoded: torch.Tensor) -> torch.Tensor:
 def scored_positions(integer_encoded: torch.Tensor, content_mask: torch.Tensor) -> torch.Tensor:
     """Positions attribution scores and perturbs: A/C/G/T bases that are content.
 
-    N bases and fill (``content_mask == False``, whatever value it holds) are held fixed.
+    N bases and fill (`content_mask == False`, whatever value it holds) are held fixed.
     """
     return concrete_base_mask(integer_encoded) & content_mask.to(integer_encoded.device)
 
@@ -116,34 +116,34 @@ def make_baselines(
     Parameters
     ----------
     integer_encoded
-        One integer-encoded sequence ``(L,)``.
+        One integer-encoded sequence `(L,)`.
     baseline_type
-        ``"zeros"`` sets every scored position to the all-zero row (one baseline);
-        ``"shuffle"`` permutes the scored bases (:func:`~regrex.utils.sequence_shuffle.mononucleotide_shuffle`);
-        ``"dinucleotide_shuffle"`` shuffles them keeping adjacent-pair counts
-        (:func:`~regrex.utils.sequence_shuffle.dinucleotide_shuffle`).
+        `"zeros"` sets every scored position to the all-zero row (one baseline);
+        `"shuffle"` permutes the scored bases (`mononucleotide_shuffle()`);
+        `"dinucleotide_shuffle"` shuffles them keeping adjacent-pair counts
+        (`dinucleotide_shuffle()`).
     num_baselines
-        Number of shuffled baselines; ``"zeros"`` always returns one.
+        Number of shuffled baselines; `"zeros"` always returns one.
     seed
         Non-negative seed for the shuffles; together with the sequence and *scored*, it
         fixes the baselines.
     scored
-        Boolean ``(L,)`` positions to perturb, from :func:`scored_positions`; defaults to
+        Boolean `(L,)` positions to perturb, from `scored_positions()`; defaults to
         the A/C/G/T positions. Every other position keeps the input's one-hot row.
     gap_handling
-        How unscored positions split a shuffle. ``"segment"`` (default) shuffles each
+        How unscored positions split a shuffle. `"segment"` (default) shuffles each
         contiguous scored run on its own, so a dinucleotide shuffle keeps every run's end
         bases and every adjacent pair of the sequence; runs of up to three bases cannot
-        change. ``"join"`` shuffles the scored bases read in order as one sequence and
+        change. `"join"` shuffles the scored bases read in order as one sequence and
         writes them back, so pairs across unscored positions may change. Ignored for
-        ``"zeros"``.
+        `"zeros"`.
 
     Returns
     -------
-    One-hot baselines ``(R, L, 4)``, ``float32``, on the input's device. Unscored positions
+    One-hot baselines `(R, L, 4)`, `float32`, on the input's device. Unscored positions
     equal the input's one-hot rows exactly, so they never move along the path. Baselines
     may repeat or equal the input. When more than
-    :data:`BASELINE_UNCHANGED_WARNING_FRACTION` of scored positions equal the input in every
+    `BASELINE_UNCHANGED_WARNING_FRACTION` of scored positions equal the input in every
     shuffled baseline, a warning reports the observed fraction.
     """
     if integer_encoded.ndim != 1:

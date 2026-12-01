@@ -29,7 +29,7 @@ class PredBundle:
         targets_collapsed: Bin-averaged targets (N, C) for scalar metrics.
         split: Split these predictions were produced on.
         target_names: Ordered track vocabulary, one name per track (length C).
-        species: Species/head identity, ``None`` for single-head evaluation.
+        species: Species/head identity, `None` for single-head evaluation.
     """
 
     preds: np.ndarray

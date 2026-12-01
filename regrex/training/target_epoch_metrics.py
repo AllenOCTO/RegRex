@@ -1,15 +1,15 @@
 """Epoch-level per-target training metrics without one log call per target per step.
 
-Logging each target's training metric with ``self.log(..., on_step=True, sync_dist=True)``
+Logging each target's training metric with `self.log(..., on_step=True, sync_dist=True)`
 costs one Lightning log call, and under DDP one all-reduce, per target per step. At
-thousands of Borzoi tracks that dominates the step time. :class:`TargetEpochSums` keeps
+thousands of Borzoi tracks that dominates the step time. `TargetEpochSums` keeps
 the same epoch statistic as sufficient state instead: for every per-target metric, the
 supervised-row-weighted sum of its per-batch values, the summed supervised rows and the
 number of batches that reached it. One all-reduce of the concatenated state at epoch end
 replaces the per-step collectives.
 
-The epoch value is the supervised-row-weighted mean ``sum(value * rows) / sum(rows)`` over
-every batch on every rank. It is ``NaN`` when batches reached a metric but none had a
+The epoch value is the supervised-row-weighted mean `sum(value * rows) / sum(rows)` over
+every batch on every rank. It is `NaN` when batches reached a metric but none had a
 supervised row, and absent when no batch reached it.
 """
 
@@ -30,7 +30,7 @@ def state_dtype(device: torch.device) -> torch.dtype:
 
 @dataclass(frozen=True)
 class _Slot:
-    """One per-target metric's place in the flat state: ``C`` sums, then rows, then batches."""
+    """One per-target metric's place in the flat state: `C` sums, then rows, then batches."""
 
     key: str
     names: tuple[str, ...]
@@ -49,9 +49,9 @@ class TargetEpochSums:
     whichever species or batches a rank actually saw.
 
     Args:
-        slots: ``(key, target_names)`` pairs in a rank-independent order. ``key`` is the
-            per-target log prefix (``train__corr`` or ``train__corr__human``); each target is
-            logged as ``<key>__<name>_epoch``.
+        slots: `(key, target_names)` pairs in a rank-independent order. `key` is the
+            per-target log prefix (`train__corr` or `train__corr__human`); each target is
+            logged as `<key>__<name>_epoch`.
 
     Raises:
         ValueError: If a key repeats.
@@ -81,13 +81,13 @@ class TargetEpochSums:
 
         Args:
             key: A registered slot key.
-            value: ``(C,)`` per-batch metric values, one per registered target name.
-            rows: Supervised rows behind ``value``; a batch with ``0`` counts as reached
-                but adds no weight, so its ``value`` must already be finite.
+            value: `(C,)` per-batch metric values, one per registered target name.
+            rows: Supervised rows behind `value`; a batch with `0` counts as reached
+                but adds no weight, so its `value` must already be finite.
 
         Raises:
-            KeyError: If ``key`` was not registered.
-            ValueError: If ``value`` does not have one entry per target.
+            KeyError: If `key` was not registered.
+            ValueError: If `value` does not have one entry per target.
         """
         slot = self._slots[key]
         value = value.detach().reshape(-1)
@@ -114,13 +114,13 @@ class TargetEpochSums:
 
         Args:
             reduce_sum: Sums a tensor over ranks, such as
-                ``lambda t: strategy.reduce(t, reduce_op="sum")``. Every rank must call
-                :meth:`compute` with the same registered slots.
+                `lambda t: strategy.reduce(t, reduce_op="sum")`. Every rank must call
+                `compute()` with the same registered slots.
             device: Where to hold the state for the reduction (the collective backend's
-                device); the accumulation dtype follows it, see :func:`state_dtype`.
+                device); the accumulation dtype follows it, see `state_dtype()`.
 
         Returns:
-            ``{"<key>__<name>_epoch": value}`` in registration and target order, as float32
+            `{"<key>__<name>_epoch": value}` in registration and target order, as float32
             scalars. Slots no batch reached on any rank are left out.
         """
         if device is not None:

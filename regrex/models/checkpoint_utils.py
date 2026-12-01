@@ -1,18 +1,18 @@
 """Load models from checkpoints and pretrained weights.
 
 This module is the one place that turns a stored model artifact into a
-:class:`~regrex.models.base.BaseModel`:
+[`BaseModel`][regrex.models.base.BaseModel]:
 
-- :func:`load_lightning_checkpoint` — a local Lightning ``.ckpt``, with the
+- `load_lightning_checkpoint()` — a local Lightning `.ckpt`, with the
   architecture auto-detected from its hyperparameters;
-- :func:`load_hf_checkpoint` — a Lightning ``.ckpt`` in a HuggingFace repo;
-- :func:`load_pretrained_weights` — native Enformer/Borzoi weights;
-- :func:`download_from_s3` — fetch a checkpoint from S3 into a local cache.
+- `load_hf_checkpoint()` — a Lightning `.ckpt` in a HuggingFace repo;
+- `load_pretrained_weights()` — native Enformer/Borzoi weights;
+- `download_from_s3()` — fetch a checkpoint from S3 into a local cache.
 
-:func:`load_model_from_pretrained` exposes these loaders to the finetuning
-construction path (a Hydra ``_target_`` in the ``conf/`` finetune configs).
+`load_model_from_pretrained()` exposes these loaders to the finetuning
+construction path (a Hydra `_target_` in the `conf/` finetune configs).
 
-To *load a trained model for inference*, use :func:`regrex.models.load_model`
+To *load a trained model for inference*, use `regrex.models.load_model()`
 instead — it resolves zoo names, local checkpoints, S3 URIs, and HuggingFace
 repos, then loads them with the functions here.
 """
@@ -45,27 +45,27 @@ def load_model_from_pretrained(
 
     Currently supports:
 
-    - ``"huggingface"`` — HuggingFace model hub (Enformer, Borzoi).
-      Requires ``model_type`` to be one of ``"enformer"`` or ``"borzoi"``.
-    - ``"huggingface_checkpoint"`` — Lightning ``.ckpt`` hosted on HuggingFace Hub,
-      loaded with :func:`load_hf_checkpoint`. The architecture is auto-detected
+    - `"huggingface"` — HuggingFace model hub (Enformer, Borzoi).
+      Requires `model_type` to be one of `"enformer"` or `"borzoi"`.
+    - `"huggingface_checkpoint"` — Lightning `.ckpt` hosted on HuggingFace Hub,
+      loaded with `load_hf_checkpoint()`. The architecture is auto-detected
       from the checkpoint.
-    - ``"alphagenome"`` — AlphaGenome weights hosted on HuggingFace Hub or local file.
+    - `"alphagenome"` — AlphaGenome weights hosted on HuggingFace Hub or local file.
 
     Args:
         model_name: Model or repository identifier
-            (e.g. ``"EleutherAI/enformer-official-rough"``,
-            ``"johahi/borzoi-replicate-0"``, ``"your-org/dilated-cnn-human"``).
-        source: Source type — ``"huggingface"``, ``"huggingface_checkpoint"``,
-            or ``"alphagenome"``.
-        model_type: Required for ``source="huggingface"``. Explicitly specifies the model
-            architecture: ``"enformer"`` or ``"borzoi"``.
+            (e.g. `"EleutherAI/enformer-official-rough"`,
+            `"johahi/borzoi-replicate-0"`, `"your-org/dilated-cnn-human"`).
+        source: Source type — `"huggingface"`, `"huggingface_checkpoint"`,
+            or `"alphagenome"`.
+        model_type: Required for `source="huggingface"`. Explicitly specifies the model
+            architecture: `"enformer"` or `"borzoi"`.
         **model_kwargs: Additional kwargs passed to the underlying loader
-            (for ``"huggingface"`` Borzoi, ``revision`` selects the Hub commit).
-            For ``"huggingface_checkpoint"``: ``filename`` (optional; by default the
-            repo's ``.ckpt`` file is found by listing it), ``architecture`` (optional;
-            must match the architecture the checkpoint declares), ``map_location``
-            and ``token``.
+            (for `"huggingface"` Borzoi, `revision` selects the Hub commit).
+            For `"huggingface_checkpoint"`: `filename` (optional; by default the
+            repo's `.ckpt` file is found by listing it), `architecture` (optional;
+            must match the architecture the checkpoint declares), `map_location`
+            and `token`.
 
     Returns:
         Model instance implementing BaseModel interface
@@ -130,15 +130,15 @@ def load_model_from_pretrained(
 
 
 def _alphagenome_weights_are_local(model_name: str) -> bool:
-    """Return whether an ``alphagenome`` source names a local weights file rather than a Hub repo."""
+    """Return whether an `alphagenome` source names a local weights file rather than a Hub repo."""
     return Path(model_name).exists() or model_name.endswith((".safetensors", ".pt", ".pth"))
 
 
 def _check_from_pretrained_kwargs(wrapper: Any, kwargs: dict[str, Any]) -> None:
-    """Raise unless ``wrapper.from_pretrained`` accepts every key of *kwargs* (named, or via ``**kwargs``).
+    """Raise unless `wrapper.from_pretrained` accepts every key of *kwargs* (named, or via `**kwargs`).
 
-    A registry entry's options (e.g. ``revision``) reach the wrapper as keyword arguments; an
-    option the wrapper does not define would otherwise fail as a bare ``TypeError``.
+    A registry entry's options (e.g. `revision`) reach the wrapper as keyword arguments; an
+    option the wrapper does not define would otherwise fail as a bare `TypeError`.
     """
     import inspect
 
@@ -171,14 +171,14 @@ def load_pretrained_weights(
     Parameters
     ----------
     architecture
-        ``"enformer"`` or ``"borzoi"``.
+        `"enformer"` or `"borzoi"`.
     repo_id
         HuggingFace repository ID.
     token
         Token for private model access, resolved via
-        :func:`~regrex.hub.auth.get_hf_token`.
+        `get_hf_token()`.
     **from_pretrained_kwargs
-        Forwarded to the wrapper's ``from_pretrained``.
+        Forwarded to the wrapper's `from_pretrained`.
     """
     from regrex.hub.auth import get_hf_token
 
@@ -214,29 +214,29 @@ def load_hf_checkpoint(
     cache_dir: Path = DEFAULT_CACHE_DIR,
     device: str | None = None,
 ) -> BaseModel:
-    """Download a Lightning ``.ckpt`` from a HuggingFace repo and load it.
+    """Download a Lightning `.ckpt` from a HuggingFace repo and load it.
 
     Parameters
     ----------
     repo_id
         HuggingFace repository ID.
     filename
-        Checkpoint file in the repo. When ``None``, the repo's ``.ckpt`` file is
+        Checkpoint file in the repo. When `None`, the repo's `.ckpt` file is
         found by listing it (the first one, with a warning, if there are several).
     architecture
-        Optional expected architecture; see :func:`load_lightning_checkpoint`.
+        Optional expected architecture; see `load_lightning_checkpoint()`.
     token
-        Token for private repos, resolved via :func:`~regrex.hub.auth.get_hf_token`.
+        Token for private repos, resolved via `get_hf_token()`.
     cache_dir
-        Downloads are cached under ``cache_dir / "huggingface"``.
+        Downloads are cached under `cache_dir / "huggingface"`.
     device
-        Passed to :func:`load_lightning_checkpoint`.
+        Passed to `load_lightning_checkpoint()`.
 
     Raises
     ------
     ValueError
         If *architecture* has no dedicated loader, listing the repo fails, or it
-        contains no ``.ckpt`` file.
+        contains no `.ckpt` file.
     """
     from huggingface_hub import hf_hub_download, list_repo_files
 
@@ -286,24 +286,24 @@ def load_lightning_checkpoint(
     device: str | None = None,
     architecture: str | None = None,
 ) -> BaseModel:
-    """Load a local Lightning ``.ckpt``, auto-detecting its architecture.
+    """Load a local Lightning `.ckpt`, auto-detecting its architecture.
 
     This is the single place that maps a checkpoint file to a model. It reads
-    the architecture from ``hyper_parameters.model_config._target_`` and
-    dispatches to the matching loader via :func:`_build_from_architecture`.
-    Finetuning-format checkpoints store a ``finetuning_config`` and an empty
-    ``model_config`` (no ``_target_``), so the architecture is undetectable; for
+    the architecture from `hyper_parameters.model_config._target_` and
+    dispatches to the matching loader via `_build_from_architecture()`.
+    Finetuning-format checkpoints store a `finetuning_config` and an empty
+    `model_config` (no `_target_`), so the architecture is undetectable; for
     those, the model is rebuilt generically from the LightningModule.
 
     Parameters
     ----------
     checkpoint_path
-        Local ``.ckpt`` file.
+        Local `.ckpt` file.
     device
         Map checkpoint weights to this device.
     architecture
         Optional expected architecture, one of the dedicated loaders
-        (``"dilated_cnn"``, ``"enformer"``, ``"borzoi"``). It must match the
+        (`"dilated_cnn"`, `"enformer"`, `"borzoi"`). It must match the
         architecture the checkpoint declares. A checkpoint that declares none
         (for example a finetuning checkpoint) cannot be checked, so it is
         rejected; omit *architecture* to rebuild such a checkpoint generically.
@@ -315,7 +315,7 @@ def load_lightning_checkpoint(
     ValueError
         If *architecture* has no dedicated loader, contradicts the checkpoint, or
         cannot be checked because the checkpoint declares none, or the model can be neither identified by architecture nor
-        reconstructed from the checkpoint (see :func:`_load_via_lightning_module`).
+        reconstructed from the checkpoint (see `_load_via_lightning_module()`).
     """
     import torch
 
@@ -361,11 +361,11 @@ def load_lightning_checkpoint(
 
 
 def clear_pretrained_load(model: Any) -> None:
-    """Drop ``pretrained_load`` from every :class:`BaseModel` in a module reloaded from a checkpoint.
+    """Drop `pretrained_load` from every `BaseModel` in a module reloaded from a checkpoint.
 
     Rebuilding a fine-tuned checkpoint loads its pretrained artifact as a scaffold and then
     overwrites the weights with the checkpoint's, so that load record no longer describes
-    them. What the run started from stays in ``run_metadata["provenance"]["pretrained"]``.
+    them. What the run started from stays in `run_metadata["provenance"]["pretrained"]`.
     """
     for module in model.modules():
         if isinstance(module, BaseModel):
@@ -380,12 +380,12 @@ def _load_checkpoint_source(
     s3_kwargs: dict | None = None,
     hf_token: str | None = None,
 ) -> BaseModel:
-    """Load a registered Lightning ``.ckpt`` from its fixed remote source.
+    """Load a registered Lightning `.ckpt` from its fixed remote source.
 
-    An ``s3://`` URI is downloaded from S3; anything else is a HuggingFace repo
-    ID. Unlike :func:`~regrex.models.model_zoo.load_model`, *path* is never looked up as a registered
+    An `s3://` URI is downloaded from S3; anything else is a HuggingFace repo
+    ID. Unlike [`load_model()`][regrex.models.model_zoo.load_model], *path* is never looked up as a registered
     name or a local file, so a registered source cannot be replaced by a file
-    in the working directory. Checkpoint descriptors in ``conf/checkpoint/``
+    in the working directory. Checkpoint descriptors in `conf/checkpoint/`
     target this loader; the architecture is auto-detected from the checkpoint.
     """
     cache = Path(cache_dir) if cache_dir else DEFAULT_CACHE_DIR
@@ -437,16 +437,16 @@ def _build_from_architecture(
 def _load_via_lightning_module(checkpoint_path: Path) -> BaseModel:
     """Generic fallback: rebuild a model from a Lightning checkpoint.
 
-    Handles architectures without a dedicated ``load_<arch>_from_lightning_checkpoint``
+    Handles architectures without a dedicated `load_<arch>_from_lightning_checkpoint`
     loader by reconstructing
-    :class:`~regrex.models.lightning_module.BaseLightningModule` from the
-    saved ``hyper_parameters`` and extracting its ``model``.
+    [`BaseLightningModule`][regrex.models.lightning_module.BaseLightningModule] from the
+    saved `hyper_parameters` and extracting its `model`.
 
     Raises
     ------
     ValueError
-        If the checkpoint has neither ``model_config._target_`` nor a
-        ``finetuning_config`` to reconstruct the model from.
+        If the checkpoint has neither `model_config._target_` nor a
+        `finetuning_config` to reconstruct the model from.
     """
     import torch
 
@@ -477,23 +477,23 @@ def download_from_s3(
 ) -> Path:
     """Download a checkpoint from S3 if not already cached.
 
-    Uses ``boto3`` for S3 access.  The file is cached under *cache_dir* using
+    Uses `boto3` for S3 access.  The file is cached under *cache_dir* using
     the S3 key as the relative path so that repeated calls are instant.
 
     Parameters
     ----------
     s3_kwargs
-        Extra keyword arguments forwarded to ``boto3.client("s3", ...)``.
+        Extra keyword arguments forwarded to `boto3.client("s3", ...)`.
         Credentials are normally resolved from the standard AWS chain
-        (environment variables, ``~/.aws/credentials``, ``AWS_PROFILE``, or an
+        (environment variables, `~/.aws/credentials`, `AWS_PROFILE`, or an
         IAM role); prefer that over passing keys here.
 
-    Returns the local ``Path`` to the cached file.
+    Returns the local `Path` to the cached file.
 
     Raises
     ------
     ValueError
-        If *s3_path* is not a valid ``s3://bucket/key`` URI or the derived
+        If *s3_path* is not a valid `s3://bucket/key` URI or the derived
         key would escape *cache_dir*.
     """
     try:

@@ -96,7 +96,7 @@ model = rr.Model("dilated_cnn", data=data)
 #    notebook cells and configuration files. Start Jupyter from the repository root:
 #
 #    ```bash
-#    uv run --env-file .env --group notebooks jupyter lab
+#    uv run --env-file .env --extra notebooks jupyter lab
 #    ```
 #
 #    See [W&B setup](../../../getting-started/installation/#experiment-tracking-with-wb)

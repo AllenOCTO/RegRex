@@ -64,16 +64,26 @@ uv run jupyter lab tutorials/notebooks
 into editable `.ipynb` files. It works outside a source checkout and requires no
 network access or GPU to export. Installation itself does not create notebooks.
 
+Notebooks are numbered in the order of the [Tutorials](../tutorials/index.md)
+navigation, one folder per section:
+
+```console
+tutorials/notebooks/
+├── 01_start_here/01_api_quick_start.ipynb
+├── 02_datasets/01_build_zarr_peak_regression.ipynb
+├── 02_datasets/02_supervised_table_export.ipynb
+├── 03_dilated_cnn/01_train_dilated_cnn_peak_regression.ipynb
+└── ...
+```
+
 The default destination is `tutorials/notebooks/`, relative to your current
 directory. Set `--output-dir` to any writable directory. Existing tutorial files
 are refused before export starts; choose a different directory to keep your edits,
 or pass `--overwrite` to explicitly discard them. Unrelated files are never deleted.
 
 Export does **not** execute code, download models or data, start training, or upload
-anything. Notebooks retain their CPU/GPU requirements and warnings about unavailable
-data or manual external actions. Read each tutorial's prerequisites before running.
-The AlphaGenome lentiMPRA tutorial also requires a writable RegRex checkout for its
-data-preparation script; export and run that notebook inside the checkout.
+anything. Each tutorial lists its data, GPU and login requirements at the top; the
+[tutorial overview](../tutorials/index.md) summarises them. Read them before running.
 Generated notebooks are ignored by Git in the RegRex checkout; add `*.ipynb` to
 your own project's `.gitignore` if you want the same behavior there.
 
@@ -108,7 +118,7 @@ those variables available to notebooks as well, start Jupyter from the repositor
 root with:
 
 ```bash
-uv run --env-file .env --group notebooks jupyter lab
+uv run --env-file .env --extra notebooks jupyter lab
 ```
 
 For an already-running notebook, load the local file before starting a run:
@@ -199,16 +209,15 @@ The groups below are for working inside a source checkout; they are not pip extr
 |-------|---------|-------------|
 | *(core)* | `uv sync` | PyTorch, Lightning, Hydra, W&B, model packages |
 | `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
-| `notebooks` | `uv sync --group notebooks` | Jupyter, ipykernel, jupytext |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
 | `s3` | `uv sync --group s3` | boto3 + s3fs, for loading checkpoints from `s3://` |
 | `crested` | `uv sync --group crested` | CREsted + TensorFlow |
 | `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
 
-Install multiple groups at once:
+Combine groups and extras in one command:
 
 ```bash
-uv sync --group dev --group notebooks
+uv sync --group dev --extra notebooks
 ```
 
 !!! warning "FlashAttention requires a two-stage install"

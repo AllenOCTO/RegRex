@@ -1,8 +1,8 @@
-"""Internal composition of ``data`` group presets for metadata-only Data views.
+"""Internal composition of `data` group presets for metadata-only Data views.
 
-Composes one ``data/<name>`` option under an explicit config context, applies explicit
+Composes one `data/<name>` option under an explicit config context, applies explicit
 parameter values as Python values (never as override strings) and checks the shape of the
-keys a Data view takes. Store-dependent checks belong to :mod:`regrex.data.storage.data_view`.
+keys a Data view takes. Store-dependent checks belong to `regrex.data.storage.data_view`.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ def _plain(value: object, key: str, source: str) -> object:
 
 
 def _resolved(node: DictConfig, key: str, source: str) -> object:
-    """Return ``node[key]`` with interpolations resolved, as plain values."""
+    """Return `node[key]` with interpolations resolved, as plain values."""
     try:
         value = OmegaConf.select(node, key, throw_on_missing=True)
         return OmegaConf.to_container(value, resolve=True) if isinstance(value, DictConfig | ListConfig) else value
@@ -95,19 +95,19 @@ def _check_types(settings: dict[str, Any], source: str) -> None:
 
 
 def _compose_data_config(config: str, params: Mapping[str, object], context: _ConfigContext) -> dict[str, Any]:
-    """Compose ``data/<config>`` with explicit *params* into a new plain mapping of Data keys.
+    """Compose `data/<config>` with explicit *params* into a new plain mapping of Data keys.
 
-    Explicit parameters replace the preset's values. The result always holds ``zarr_root``,
-    ``mode`` and ``species``, and ``split_config``/``selection`` when declared; a
-    ``split_config`` of ``None`` means no split. Interpolations resolve after the parameters
+    Explicit parameters replace the preset's values. The result always holds `zarr_root`,
+    `mode` and `species`, and `split_config`/`selection` when declared; a
+    `split_config` of `None` means no split. Interpolations resolve after the parameters
     are applied, so preset fields that depend on a parameter follow it; parameter strings are
-    taken literally. ``???`` values must be supplied.
+    taken literally. `???` values must be supplied.
 
     Raises:
-        TypeError: *config* is not a str, a key is not a Data parameter, or a value is ``None``
+        TypeError: *config* is not a str, a key is not a Data parameter, or a value is `None`
             where only omission is allowed, of the wrong type, or a live object.
         ValueError: *config* is not a data option, a required value is missing or cannot be
-            resolved, or ``mode`` is unknown.
+            resolved, or `mode` is unknown.
     """
     node = _compose_data_node(config, context)
     source = f"Data(config={config!r})"

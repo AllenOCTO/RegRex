@@ -26,7 +26,7 @@ def validate_data_requirements(
     Unknown kind is allowed unless the task needs it. Unknown strand is allowed unless
     RC has positive probability. Stranded RC additionally needs task permission and a
     reciprocal pairing that exchanges opposite strands (unstranded tracks pair to themselves).
-    Geometry and pairing-index validation remain owned by ``ReverseComplement.validate``.
+    Geometry and pairing-index validation remain owned by `ReverseComplement.validate`.
     """
     requires = _requires(cfg, "training")
     if requires is not None:

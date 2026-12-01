@@ -16,16 +16,16 @@ def get_hf_token(token: str | None = None, *, required: bool = False) -> str | N
     """Resolve a HuggingFace Hub token.
 
     Resolution order:
-    1. Explicit ``token`` argument
-    2. ``HF_TOKEN`` environment variable (includes ``.env`` file)
-    3. ``None`` (anonymous access)
+    1. Explicit `token` argument
+    2. `HF_TOKEN` environment variable (includes `.env` file)
+    3. `None` (anonymous access)
 
     Parameters
     ----------
     token : str or None
         Explicit token value. If provided, returned directly.
     required : bool
-        If True, raise :class:`AuthenticationError` when no token is found.
+        If True, raise `AuthenticationError` when no token is found.
 
     Returns
     -------
@@ -35,7 +35,7 @@ def get_hf_token(token: str | None = None, *, required: bool = False) -> str | N
     Raises
     ------
     AuthenticationError
-        If ``required=True`` and no token could be resolved.
+        If `required=True` and no token could be resolved.
     """
     if token:
         logger.debug("Using explicitly provided HF token")

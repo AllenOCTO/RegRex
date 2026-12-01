@@ -144,7 +144,7 @@ def validate_config(config: BeakerWorkloadConfig) -> None:
 def _tutorials_command() -> str:
     return """\
 mkdir -p /output/notebooks
-uv sync --group docs --group notebooks
+uv sync --group docs --extra notebooks
 export MPLBACKEND=module://matplotlib_inline.backend_inline
 export REGREX_TUTORIAL_OUTPUT_DIR=/output/tutorial-files
 uv run python scripts/tutorial_docs.py execute --execution cpu --output-dir /output/notebooks --artifacts-dir /output/tutorial-files

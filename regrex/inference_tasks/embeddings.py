@@ -22,15 +22,15 @@ def run_embeddings(
 ) -> torch.Tensor:
     """Extract layer embeddings. Optionally run UMAP, t-SNE, and/or PCA and save plots.
 
-    Output filenames default to ``embeddings.pt``, ``metadata_with_embeddings.tsv``,
-    and ``{umap,tsne,pca}.png`` but can be overridden via the config:
-    ``method.embeddings_filename``, ``method.metadata_filename``, and
-    ``method.{umap,tsne,pca}.filename``.
+    Output filenames default to `embeddings.pt`, `metadata_with_embeddings.tsv`,
+    and `{umap,tsne,pca}.png` but can be overridden via the config:
+    `method.embeddings_filename`, `method.metadata_filename`, and
+    `method.{umap,tsne,pca}.filename`.
 
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full config with embedding parameters in ``method``.
+        cfg: Full config with embedding parameters in `method`.
         output_dir: Directory for saved outputs.
 
     Returns:

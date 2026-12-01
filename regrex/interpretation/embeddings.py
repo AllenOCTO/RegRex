@@ -1,16 +1,20 @@
 """Layer embedding extraction for sequence-to-function models.
 
 Uses PyTorch forward hooks to capture activations from any named module
-inside a :class:`~regrex.models.base.BaseModel`.
+inside a [`BaseModel`][regrex.models.base.BaseModel].
 """
 
 from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Literal, NoReturn
 
 import torch
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.interpretation.utils import eval_mode
 from regrex.models.base import BaseModel
+from regrex.models.pooling import masked_mean
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -28,19 +32,19 @@ def extract_layer_embeddings(
 
     Sequences are processed in batches that are streamed to the model's
     device one at a time via
-    :meth:`~regrex.data.inputs.base.BaseSequenceData.iter_onehot_batches`,
+    [`iter_onehot_batches()`][regrex.data.inputs.base.BaseSequenceData.iter_onehot_batches],
     and captured activations are moved back to CPU after each batch to
     bound GPU memory usage.
 
     Parameters
     ----------
     model
-        Any model implementing :class:`BaseModel`.
+        Any model implementing `BaseModel`.
     x
-        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
+        A [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData] instance.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
-        :meth:`BaseModel.list_layers`).
+        `BaseModel.list_layers()`).
     species
         Species head for multi-species models.
     batch_size
@@ -48,21 +52,21 @@ def extract_layer_embeddings(
     output_index
         Which element to extract when a layer returns a tuple or list
         (e.g. many transformer blocks return
-        ``(hidden_states, attention_weights, ...)``).  Set to ``0``
-        (default) for hidden states, ``1`` for attention weights, etc.
+        `(hidden_states, attention_weights, ...)`).  Set to `0`
+        (default) for hidden states, `1` for attention weights, etc.
         Ignored when the layer output is a plain tensor.
 
     Returns
     -------
-    Concatenated activations on CPU, shape ``(N, ...)`` where the
+    Concatenated activations on CPU, shape `(N, ...)` where the
     trailing dimensions depend on the layer.
 
     Raises
     ------
     ValueError
-        If ``layer_name`` is not found in the model.
+        If `layer_name` is not found in the model.
     IndexError
-        If ``output_index`` is out of range for a tuple/list output.
+        If `output_index` is out of range for a tuple/list output.
     TypeError
         If the selected element is not a tensor.
     """
@@ -134,3 +138,108 @@ def extract_layer_embeddings(
             torch.cuda.empty_cache()
 
     return torch.cat(results, dim=0)
+
+
+LayerLayout = Literal["channels_first", "channels_last"]
+_LAYOUTS: tuple[str, ...] = ("channels_first", "channels_last")
+
+
+def _fail(message: str, error: type[Exception] = ValueError) -> NoReturn:
+    logger.error(message)
+    raise error(message)
+
+
+def extract_pooled_embeddings(
+    model: BaseModel,
+    x: BaseSequenceData,
+    layers: Mapping[str, LayerLayout],
+    species: str | None = None,
+    batch_size: int = 8,
+) -> dict[str, torch.Tensor]:
+    """Average each layer's activations over the bins that hold sequence content.
+
+    One vector per sequence and layer: the mean over the bins that overlap the
+    sequence's content (`x.content_mask`), ignoring the bins that hold only the
+    fill padding a short sequence to the model's input length. Bins at the content
+    edge count, so an element shorter than a bin still has one.
+    All layers are captured in the same forward pass and pooled inside the hook,
+    so full `(B, channels, bins)` activations are never kept.
+
+    Parameters
+    ----------
+    model
+        Any model implementing `BaseModel`.
+    x
+        Sequences encoded for `model`, for example by `SequenceData.from_model()`.
+    layers
+        Maps each layer name (from `model.list_layers()`) to the layout of its
+        3-D output: `"channels_first"` for `(B, channels, bins)`, typical of
+        convolutions, or `"channels_last"` for `(B, bins, channels)`, typical of
+        transformer blocks. The bins must tile the whole input, so
+        `input_length` must be a multiple of `bins`.
+    species
+        Species head for multi-species models.
+    batch_size
+        Number of sequences per forward pass.
+
+    Returns
+    -------
+    For each layer, a CPU `float32` tensor of shape `(N, channels)`.
+
+    Raises
+    ------
+    ValueError
+        If a layer is unknown, a layout is not one of the two above, a layer's
+        bins do not tile the input (for example a centre-cropped layer).
+    TypeError
+        If a layer does not output a 3-D tensor.
+    """
+    if not layers:
+        _fail("Pass at least one layer to pool.")
+    module_dict = dict(model.named_modules())
+    unknown = [name for name in layers if name not in module_dict]
+    if unknown:
+        _fail(f"Layers {unknown} not found in model; list the available names with model.list_layers().")
+    bad_layouts = {name: layout for name, layout in layers.items() if layout not in _LAYOUTS}
+    if bad_layouts:
+        _fail(f"Unknown layouts {bad_layouts}; use one of {_LAYOUTS}.")
+    x.assert_compatible_with(model)
+
+    input_length = model.input_length
+    content_mask = x.content_mask  # (N, input_length)
+    batch_mask: list[torch.Tensor] = []  # content mask of the current batch, on its device
+    pooled: dict[str, list[torch.Tensor]] = {name: [] for name in layers}
+
+    def _make_hook(name: str, layout: LayerLayout):
+        def _hook(module: torch.nn.Module, input: tuple, output: object) -> None:  # noqa: ARG001, A002
+            if not isinstance(output, torch.Tensor) or output.ndim != 3:
+                shape = tuple(output.shape) if isinstance(output, torch.Tensor) else type(output).__name__
+                _fail(f"Layer {name!r} must output a 3-D tensor to pool over bins, got {shape}.", TypeError)
+            activation = output if layout == "channels_first" else output.transpose(1, 2)  # (B, channels, bins)
+            n_bins = activation.shape[-1]
+            if input_length % n_bins:
+                _fail(
+                    f"Layer {name!r} has {n_bins} bins, which do not tile the {input_length} bp input; "
+                    f"check its layout ({layout!r}) or pick a layer that is not cropped."
+                )
+            mask = batch_mask[0]  # (B, input_length)
+            bin_mask = mask.reshape(mask.shape[0], n_bins, input_length // n_bins).any(dim=-1)  # (B, bins)
+            values = masked_mean(activation.float(), bin_mask[:, None, :], dim=-1)  # (B, channels)
+            pooled[name].append(values.cpu())
+
+        return _hook
+
+    handles = [module_dict[name].register_forward_hook(_make_hook(name, layout)) for name, layout in layers.items()]
+    try:
+        with eval_mode(model), torch.no_grad():
+            for start, end, batch in x.iter_onehot_batches(batch_size, desc="Pooled embeddings"):
+                batch_mask[:] = [content_mask[start:end].to(batch.device)]
+                counts = {name: len(values) for name, values in pooled.items()}
+                model.forward_onehot(batch, species=species)
+                missed = sorted(name for name, values in pooled.items() if len(values) != counts[name] + 1)
+                if missed:
+                    _fail(f"Layers {missed} did not run exactly once in the forward pass.", RuntimeError)
+    finally:
+        for handle in handles:
+            handle.remove()
+    return {name: torch.cat(values) for name, values in pooled.items()}

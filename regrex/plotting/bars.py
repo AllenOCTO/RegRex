@@ -33,7 +33,7 @@ def plot_grouped_bars(
     """Draw one bar per (group, series) with groups on the x axis and series in fixed colours.
 
     Args:
-        values: ``DataFrame`` with groups as the index and series as columns, or a ``Series`` for a
+        values: `DataFrame` with groups as the index and series as columns, or a `Series` for a
             single series. Missing values leave a gap.
         colors: One colour per series; defaults to the fixed category palette.
         ylabel: Y label. xlabel: X label. title: Axes title.
@@ -41,7 +41,7 @@ def plot_grouped_bars(
         reference: Optional horizontal reference line (for example the mean).
         reference_label: Legend text for *reference*.
         bar_width: Total width of each group's bars in group units.
-        ax: Existing axes; a styled figure is created when ``None``.
+        ax: Existing axes; a styled figure is created when `None`.
         figsize: Figure size when a figure is created.
 
     Returns:
@@ -102,16 +102,16 @@ def plot_signed_bars(
     """Draw signed values as bars from a zero baseline, per position or per labelled category.
 
     Args:
-        values: ``(N,)`` signed values.
+        values: `(N,)` signed values.
         labels: Category labels (ticks). Omit for positional bars.
-        x: ``(N,)`` coordinates for positional bars; defaults to ``0 … N-1``.
+        x: `(N,)` coordinates for positional bars; defaults to `0 … N-1`.
         horizontal: Draw bars horizontally (categories read top to bottom in the given order).
-        color: ``"sign"`` colours positive and negative values with the shared effect colours;
+        color: `"sign"` colours positive and negative values with the shared effect colours;
             any colour string paints every bar.
         width: Bar width; defaults to 1.0 for positional bars and 0.8 for categories.
         value_label: Label of the value axis. axis_label: Label of the position/category axis.
         title: Axes title.
-        ax: Existing axes; a styled figure is created when ``None``.
+        ax: Existing axes; a styled figure is created when `None`.
         figsize: Figure size when a figure is created.
 
     Returns:

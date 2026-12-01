@@ -50,30 +50,30 @@ def plot_tracks(
     reference_label: str | None = None,
     max_points: int = MAX_TRACK_POINTS,
 ) -> tuple[plt.Figure, list[plt.Axes]]:
-    """Draw ``profiles`` of shape ``(L, C)`` as ``C`` stacked filled tracks sharing one x axis.
+    """Draw `profiles` of shape `(L, C)` as `C` stacked filled tracks sharing one x axis.
 
     Args:
-        profiles: ``(L, C)`` signal per position (or bin) and track; ``C`` may be 1.
-        labels: ``C`` track names, written at the left of each row in the track's colour.
-        x: ``(L,)`` coordinates of the values (bin centres in bp, or any unit); defaults to
-            ``0 … L-1``. Values are drawn as full bins centred on *x* when *step* is true, so the
+        profiles: `(L, C)` signal per position (or bin) and track; `C` may be 1.
+        labels: `C` track names, written at the left of each row in the track's colour.
+        x: `(L,)` coordinates of the values (bin centres in bp, or any unit); defaults to
+            `0 … L-1`. Values are drawn as full bins centred on *x* when *step* is true, so the
             first and last bins keep their outer halves and a single bin is visible.
-        reference: Optional ``(L, C)`` signal drawn as a faint underlay behind each track
+        reference: Optional `(L, C)` signal drawn as a faint underlay behind each track
             (for example the measured target behind a prediction).
         colors: One colour per track, or a single colour. Defaults to the fixed category
             palette for up to eight tracks and to the prediction colour otherwise.
-        highlight: ``[x0, x1]`` intervals in *x* units shaded on every row.
+        highlight: `[x0, x1]` intervals in *x* units shaded on every row.
         highlight_labels: Optional labels, written above the top row.
         share_y: Use one y range for every row so heights are comparable (the default). Both
             limits come from the predictions and the reference together, globally or per row.
-        step: Draw each value as a flat step of one bin (``True``) or join values linearly.
+        step: Draw each value as a flat step of one bin (`True`) or join values linearly.
         bin_width: Width of one bin in *x* units for *step* drawing. Without it neighbouring bins
             meet halfway between their centres and the outer bins are as wide as the median spacing
-            (``1`` for a single bin). With it every bin is exactly that wide: centres further apart
-            leave a gap with no signal, and centres closer together raise ``ValueError`` because the
+            (`1` for a single bin). With it every bin is exactly that wide: centres further apart
+            leave a gap with no signal, and centres closer together raise `ValueError` because the
             bins would overlap.
-        axes: ``C`` existing axes to draw on; a new figure is created when ``None``. Limits you fix
-            with ``set_xlim``/``set_ylim`` (before the call or between calls) are kept, as
+        axes: `C` existing axes to draw on; a new figure is created when `None`. Limits you fix
+            with `set_xlim`/`set_ylim` (before the call or between calls) are kept, as
             matplotlib's autoscaling is left on otherwise: the x range covers every bin drawn on the
             axes and on axes sharing its x axis, and the y range grows over earlier content, so a
             shorter prediction window drawn beside a full-length target keeps the target's flanks.
@@ -81,11 +81,11 @@ def plot_tracks(
         xlabel: Label of the bottom axis.
         title: Figure title.
         reference_label: Legend text for the underlay; a legend is shown only when given.
-        max_points: Budget for ``L * C`` beyond which a
-            :class:`~regrex.plotting.style.PlotBudgetWarning` is raised.
+        max_points: Budget for `L * C` beyond which a
+            [`PlotBudgetWarning`][regrex.plotting.style.PlotBudgetWarning] is raised.
 
     Returns:
-        ``(figure, axes)`` with one axes per track, top to bottom.
+        `(figure, axes)` with one axes per track, top to bottom.
     """
     profiles = np.asarray(profiles, dtype=float)
     if profiles.ndim != 2:
@@ -172,10 +172,10 @@ def plot_tracks(
 
 
 def _signal_limits(profiles: np.ndarray, reference: np.ndarray | None) -> tuple[float, float]:
-    """Return ``(bottom, top)`` covering every finite prediction and reference value with 5% headroom.
+    """Return `(bottom, top)` covering every finite prediction and reference value with 5% headroom.
 
     The bottom stays at zero for non-negative signals; signed signals extend below zero. An
-    all-zero or all-NaN input gets ``(0, 1)`` so the row still has a scale.
+    all-zero or all-NaN input gets `(0, 1)` so the row still has a scale.
     """
     stack = [profiles] if reference is None else [profiles, reference]
     values = np.concatenate([np.asarray(part, dtype=float).ravel() for part in stack])
@@ -191,8 +191,8 @@ def _signal_limits(profiles: np.ndarray, reference: np.ndarray | None) -> tuple[
 def _automatic_view(ax: plt.Axes, axis: str) -> tuple[float, float] | None:
     """The limits *ax* currently shows along *axis* when matplotlib (or this helper) chose them.
 
-    ``None`` when the caller fixed the limits (autoscaling is off) or when nothing has been drawn
-    on *ax* or on an axes sharing that axis, so the default ``(0, 1)`` is not mistaken for content.
+    `None` when the caller fixed the limits (autoscaling is off) or when nothing has been drawn
+    on *ax* or on an axes sharing that axis, so the default `(0, 1)` is not mistaken for content.
     """
     if axis == "x":
         autoscale_on, siblings, get_limits = (
@@ -215,10 +215,10 @@ def _automatic_view(ax: plt.Axes, axis: str) -> tuple[float, float] | None:
 
 
 def _bin_runs(x: np.ndarray, bin_width: float | None) -> list[tuple[slice, np.ndarray]]:
-    """Return ``(positions, edges)`` for each contiguous run of bins around the centres *x*.
+    """Return `(positions, edges)` for each contiguous run of bins around the centres *x*.
 
     Without *bin_width* neighbouring bins meet halfway between their centres and the outer bins are
-    as wide as the median spacing (``1`` for a single centre): one run. With *bin_width* every bin is
+    as wide as the median spacing (`1` for a single centre): one run. With *bin_width* every bin is
     exactly that wide; centres further apart start a new run so nothing is drawn across the gap, and
     centres closer together are rejected because their bins would overlap.
     """
@@ -261,12 +261,12 @@ def create_track_plot(
     """Draw one validation sample: each cell type's prediction over its target underlay.
 
     Args:
-        output: Model predictions, shape ``(output_bins, C)``.
-        target: Targets on the same bins, shape ``(output_bins, C)``.
-        celltype_names: ``C`` cell-type names; underscores are shown as spaces.
+        output: Model predictions, shape `(output_bins, C)`.
+        target: Targets on the same bins, shape `(output_bins, C)`.
+        celltype_names: `C` cell-type names; underscores are shown as spaces.
         sample_idx: Sample index for the title.
         title_prefix: Optional prefix such as a species name or epoch.
-        mask: Optional boolean supervision mask, shape ``(output_bins, C)``. Excluded bins are
+        mask: Optional boolean supervision mask, shape `(output_bins, C)`. Excluded bins are
             left blank in both rows and ignored by the axis limits, so an invalid stored value
             (NaN, Inf) there cannot distort or break the plot.
 

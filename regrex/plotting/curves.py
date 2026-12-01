@@ -29,12 +29,12 @@ def plot_roc(
     """Draw one ROC curve per entry of *curves*, labelled with its area under the curve.
 
     Args:
-        curves: ``{name: (y_true, score)}`` with binary ``y_true`` and continuous ``score``. Entries
+        curves: `{name: (y_true, score)}` with binary `y_true` and continuous `score`. Entries
             whose labels contain a single class are skipped with a warning, since ROC is undefined.
-        colors: One colour per curve; defaults to :func:`~regrex.plotting.palettes.ordered_colors`.
+        colors: One colour per curve; defaults to [`ordered_colors()`][regrex.plotting.palettes.ordered_colors].
         chance: Draw the diagonal chance line.
         title: Axes title. legend_title: Legend title.
-        ax: Existing axes; a styled square figure is created when ``None``.
+        ax: Existing axes; a styled square figure is created when `None`.
         figsize: Figure size when a figure is created.
 
     Returns:

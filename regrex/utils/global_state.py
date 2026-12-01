@@ -42,9 +42,9 @@ def preserved_global_state(*, include_cuda: bool = True) -> Iterator[None]:
 def preserved_module_state(modules: Sequence[torch.nn.Module]) -> Iterator[None]:
     """Restore the training mode, gradient flags and device of borrowed modules.
 
-    Design freezes its oracle: every module goes to ``eval`` and every parameter
-    to ``requires_grad=False``, and the generator moves it to the device it chose.
-    When the caller owns that module — as the Python API's ``model=`` does —
+    Design freezes its oracle: every module goes to `eval` and every parameter
+    to `requires_grad=False`, and the generator moves it to the device it chose.
+    When the caller owns that module — as the Python API's `model=` does —
     leaving it frozen silently breaks any later training on it, and leaving it on
     another device breaks the next call that passes it a tensor of their own, with
     nothing in either failure pointing back at the design that caused it.
@@ -74,7 +74,7 @@ def preserved_module_state(modules: Sequence[torch.nn.Module]) -> Iterator[None]
 
 
 def _module_device(module: torch.nn.Module) -> torch.device | None:
-    """The device a module's parameters are on, or ``None`` when it has none."""
+    """The device a module's parameters are on, or `None` when it has none."""
     devices = {tensor.device for tensor in (*module.parameters(), *module.buffers())}
     if len(devices) > 1:
         from regrex.utils.logger import setup_logger

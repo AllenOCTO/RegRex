@@ -1,48 +1,48 @@
 """Seeded, gap-aware nucleotide and dinucleotide shuffles of integer-encoded DNA.
 
-Both shuffles take canonical integer encodings ``(B, L)`` (A/C/G/T = 0-3, N =
-:data:`~regrex.utils.sequence_encoding.N_INDEX`, padding =
-:data:`~regrex.utils.sequence_encoding.PADDING_INDEX`) and return
-``(B, num_shuffles, L)`` in the input's dtype and on its device.
+Both shuffles take canonical integer encodings `(B, L)` (A/C/G/T = 0-3, N =
+`N_INDEX`, padding =
+`PADDING_INDEX`) and return
+`(B, num_shuffles, L)` in the input's dtype and on its device.
 
-A boolean ``shuffle_mask`` selects the positions to shuffle; by default every A/C/G/T.
+A boolean `shuffle_mask` selects the positions to shuffle; by default every A/C/G/T.
 Every unselected position (N, padding, or a concrete base the caller excluded) is copied
-unchanged. ``gap_handling`` sets how unselected positions split the selected ones:
+unchanged. `gap_handling` sets how unselected positions split the selected ones:
 
-``"segment"`` (default)
+`"segment"` (default)
     Each maximal run of contiguous selected positions is shuffled on its own. A
     dinucleotide shuffle keeps each run's first and last base and its exact adjacent-pair
     counts, so every adjacent pair of the whole row, including pairs that touch a gap,
     keeps its count. Runs of one to three bases admit only themselves and are returned
     unchanged. A mononucleotide shuffle keeps each run's base composition.
-``"join"``
+`"join"`
     The selected bases are read in order as one sequence, shuffled and written back to
     the same positions. Composition, endpoints and pair counts are kept for that
     concatenated sequence only; pairs that cross a gap in the row may change.
 
 Uniform dinucleotide shuffling
 ------------------------------
-A sequence ``s_1 ... s_n`` is a walk through the multigraph whose vertices are bases and
-whose ``n - 1`` edges are its adjacent pairs ``(s_i, s_{i+1})``. The strings with the same
+A sequence `s_1 ... s_n` is a walk through the multigraph whose vertices are bases and
+whose `n - 1` edges are its adjacent pairs `(s_i, s_{i+1})`. The strings with the same
 pair counts and first base are exactly the Eulerian trails of that multigraph that start
-at ``s_1``; every such trail ends at ``s_n`` (Altschul & Erickson, 1985). Label parallel
-edges so they are distinct. By the BEST theorem, a labelled trail from ``s_1`` is fixed by
-(a) the *last-exit* edge leaving every vertex ``v != s_n`` that has outgoing edges, which
-together form a spanning arborescence directed to the root ``s_n``, and (b) the order of the
+at `s_1`; every such trail ends at `s_n` (Altschul & Erickson, 1985). Label parallel
+edges so they are distinct. By the BEST theorem, a labelled trail from `s_1` is fixed by
+(a) the *last-exit* edge leaving every vertex `v != s_n` that has outgoing edges, which
+together form a spanning arborescence directed to the root `s_n`, and (b) the order of the
 remaining outgoing edges at each vertex. Every arborescence combined with every set of
 orders gives a valid trail, and different choices give different trails, so sampling an
 arborescence uniformly and then each vertex's remaining edges in a uniformly random order
 samples labelled trails uniformly (Kandel et al., 1996). Each string is the image of the
-same number of labelled trails (the product of ``m_uv!`` over edge multiplicities), so
+same number of labelled trails (the product of `m_uv!` over edge multiplicities), so
 strings are uniform too.
 
-The arborescence is drawn with Wilson's loop-erased random walk toward ``s_n``, stepping
-from ``u`` along a uniformly chosen labelled out-edge, that is to ``v`` with probability
-``m_uv / outdeg(u)``. A tree then has probability proportional to the product of its
+The arborescence is drawn with Wilson's loop-erased random walk toward `s_n`, stepping
+from `u` along a uniformly chosen labelled out-edge, that is to `v` with probability
+`m_uv / outdeg(u)`. A tree then has probability proportional to the product of its
 edges' multiplicities, which is the number of labelled arborescences it stands for, so
-labelled arborescences are uniform. Self-loops ``(v, v)`` always close a cycle, are erased
+labelled arborescences are uniform. Self-loops `(v, v)` always close a cycle, are erased
 and never become last-exit edges; they are ordered with the other remaining edges. The
-root ``s_n`` has no last-exit edge, so all of its outgoing edges, if any, are ordered at
+root `s_n` has no last-exit edge, so all of its outgoing edges, if any, are ordered at
 random. An arbitrary Eulerian walk would not be uniform; only this construction is.
 
 Implementation written from the two papers; it shares no code with Tangermeme.
@@ -58,11 +58,11 @@ Kandel, D., Matias, Y., Unger, R. & Winkler, P. (1996). Shuffling biological seq
 
 Randomness and reproducibility
 ------------------------------
-Each row's stream is keyed by the explicit ``seed`` and a BLAKE2b digest of the row's
-canonical values and effective mask, through :class:`numpy.random.SeedSequence`; shuffle
+Each row's stream is keyed by the explicit `seed` and a BLAKE2b digest of the row's
+canonical values and effective mask, through `numpy.random.SeedSequence`; shuffle
 *r* of a row draws from its own SplitMix64 stream derived from that key and *r*. A row's
 output therefore does not depend on the other rows, its position in the batch, worker or
-thread count, and raising ``num_shuffles`` keeps the earlier shuffles. Identical rows with
+thread count, and raising `num_shuffles` keeps the earlier shuffles. Identical rows with
 identical masks receive identical shuffles under one seed. Process-global RNGs are never
 touched. The kernel respects both torch's and numba's active thread limits and restores
 the caller's thread counts afterwards.
@@ -115,21 +115,21 @@ def dinucleotide_shuffle(
     Parameters
     ----------
     integer_encoded
-        Canonical integer encoding ``(B, L)`` of any integer dtype.
+        Canonical integer encoding `(B, L)` of any integer dtype.
     num_shuffles
         Number of shuffles per row, at least one.
     seed
         Non-negative seed. Combined with each row's content and mask, never its position.
     shuffle_mask
-        Boolean ``(B, L)`` on the input's device selecting A/C/G/T positions to shuffle;
-        ``None`` selects every A/C/G/T.
+        Boolean `(B, L)` on the input's device selecting A/C/G/T positions to shuffle;
+        `None` selects every A/C/G/T.
     gap_handling
-        ``"segment"`` shuffles each contiguous selected run separately; ``"join"`` shuffles
+        `"segment"` shuffles each contiguous selected run separately; `"join"` shuffles
         the selected bases as one concatenated sequence.
 
     Returns
     -------
-    ``(B, num_shuffles, L)`` in the input's dtype and device. Unselected positions equal the
+    `(B, num_shuffles, L)` in the input's dtype and device. Unselected positions equal the
     input. Short runs, homopolymers and empty selections return copies of the input.
     """
     return _shuffle(integer_encoded, num_shuffles, seed, shuffle_mask, gap_handling, dinucleotide=True)
@@ -145,7 +145,7 @@ def mononucleotide_shuffle(
 ) -> torch.Tensor:
     """Uniformly permute selected bases, keeping base composition per run or joined set.
 
-    Arguments, return value and seeding are as for :func:`dinucleotide_shuffle`. Endpoints and
+    Arguments, return value and seeding are as for `dinucleotide_shuffle()`. Endpoints and
     adjacent pairs are not preserved, and runs of any length of at least two may change.
     """
     return _shuffle(integer_encoded, num_shuffles, seed, shuffle_mask, gap_handling, dinucleotide=False)
@@ -158,22 +158,22 @@ def unchanged_fraction(
 ) -> torch.Tensor:
     """Fraction of scored positions equal to the original in every reference.
 
-    For row *b*: ``sum(mask[b] & all_r(shuffled[b, r] == original[b])) / sum(mask[b])``.
+    For row *b*: `sum(mask[b] & all_r(shuffled[b, r] == original[b])) / sum(mask[b])`.
     References that agree with each other but differ from the original do not count. This
     describes the observed reference set; it does not prove a position cannot move.
 
     Parameters
     ----------
     original
-        Integer encoding ``(B, L)``.
+        Integer encoding `(B, L)`.
     shuffled
-        References ``(B, R, L)`` on the same device.
+        References `(B, R, L)` on the same device.
     shuffle_mask
-        Boolean ``(B, L)`` scored positions; ``None`` uses every A/C/G/T of *original*.
+        Boolean `(B, L)` scored positions; `None` uses every A/C/G/T of *original*.
 
     Returns
     -------
-    ``float32`` ``(B,)`` on the input's device; ``0`` for rows with no scored positions.
+    `float32` `(B,)` on the input's device; `0` for rows with no scored positions.
     """
     if original.ndim != 2 or shuffled.ndim != 3 or shuffled.shape[::2] != original.shape:
         _fail(
@@ -257,10 +257,10 @@ def _shuffle(
 
 
 def _run_kernel_within_torch_threads(*kernel_args: object) -> np.ndarray:
-    """Run :func:`_shuffle_kernel` on at most torch's intra-op thread count, leaving both counts unchanged.
+    """Run `_shuffle_kernel()` on at most torch's intra-op thread count, leaving both counts unchanged.
 
     numba's OpenMP threading layer shares the OpenMP runtime with torch and would otherwise size
-    its pool to the CPU count, ignoring ``OMP_NUM_THREADS`` and raising ``torch.get_num_threads()``
+    its pool to the CPU count, ignoring `OMP_NUM_THREADS` and raising `torch.get_num_threads()`
     for the rest of the process. Training after a shuffle would then run with a different thread
     count, and different floating-point results, than the same training in a fresh process.
     """
@@ -310,7 +310,7 @@ def _next(state: np.ndarray) -> np.uint64:
 
 @numba.njit(cache=True, inline="always")
 def _below(state: np.ndarray, bound: int) -> np.int64:
-    """Uniform integer in ``[0, bound)`` by rejection, without modulo bias."""
+    """Uniform integer in `[0, bound)` by rejection, without modulo bias."""
     n = np.uint64(bound)
     threshold = (_ZERO - n) % n  # 2**64 mod n
     while True:
@@ -321,7 +321,7 @@ def _below(state: np.ndarray, bound: int) -> np.int64:
 
 @numba.njit(cache=True)
 def _permute(seq: np.ndarray, start: int, stop: int, state: np.ndarray) -> None:
-    """Fisher-Yates shuffle of ``seq[start:stop]`` in place."""
+    """Fisher-Yates shuffle of `seq[start:stop]` in place."""
     for i in range(stop - start - 1, 0, -1):
         j = _below(state, i + 1)
         a = seq[start + i]
@@ -336,7 +336,7 @@ def _dinucleotide_run(
     counts: np.ndarray,
     state: np.ndarray,
 ) -> None:
-    """Uniform dinucleotide shuffle of ``seq`` in place with fixed first and last base."""
+    """Uniform dinucleotide shuffle of `seq` in place with fixed first and last base."""
     n = seq.shape[0]
     if n <= 3:  # one to three bases admit only themselves
         return

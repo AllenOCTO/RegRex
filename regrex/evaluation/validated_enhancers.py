@@ -41,15 +41,15 @@ logger = setup_logger(__name__)
 class ValidatedEnhancerResult:
     """Outputs from a validated enhancer evaluation run.
 
-    Every table carries ``model`` (the entry name) and ``cohort`` (the entry's
-    matched cohort, or ``None`` for an independent entry) as its first columns.
-    ``accounting_table`` has one row per entry with ``n_input_rows`` (rows in the
-    loaded enhancer table), ``n_scored_rows`` (rows that survived input filtering
-    and scoring), ``n_matched_rows`` (rows whose enhancer ID is retained by every
-    cohort member; equals ``n_scored_rows`` for an independent entry) and
-    ``n_evaluated_rows`` (rows that entered the metrics after any shared-target
-    restriction). ``n_input_rows`` equals ``n_evaluated_rows`` plus the entry's
-    rows in ``skipped_table``.
+    Every table carries `model` (the entry name) and `cohort` (the entry's
+    matched cohort, or `None` for an independent entry) as its first columns.
+    `accounting_table` has one row per entry with `n_input_rows` (rows in the
+    loaded enhancer table), `n_scored_rows` (rows that survived input filtering
+    and scoring), `n_matched_rows` (rows whose enhancer ID is retained by every
+    cohort member; equals `n_scored_rows` for an independent entry) and
+    `n_evaluated_rows` (rows that entered the metrics after any shared-target
+    restriction). `n_input_rows` equals `n_evaluated_rows` plus the entry's
+    rows in `skipped_table`.
     """
 
     summary_table: pd.DataFrame
@@ -61,11 +61,11 @@ class ValidatedEnhancerResult:
 def model_output_subdir(model_ref: str) -> str:
     """Filesystem-safe subdirectory name for a model reference.
 
-    For path-like references (anything containing a ``/``) only the basename
-    is used and any ``.ckpt`` suffix is stripped, so
-    ``"/data/model-zoo/M1/foo.ckpt"`` becomes ``"foo"``. Registry names like
-    ``"BG-human-enformer"`` are kept as-is. Any remaining non-alphanumeric
-    characters are collapsed to ``_``.
+    For path-like references (anything containing a `/`) only the basename
+    is used and any `.ckpt` suffix is stripped, so
+    `"/data/model-zoo/M1/foo.ckpt"` becomes `"foo"`. Registry names like
+    `"BG-human-enformer"` are kept as-is. Any remaining non-alphanumeric
+    characters are collapsed to `_`.
     """
     if "/" in model_ref:
         path = Path(model_ref)
@@ -76,11 +76,11 @@ def model_output_subdir(model_ref: str) -> str:
 
 
 def _slugify(text: str) -> str:
-    """Collapse characters outside ``[A-Za-z0-9._-]`` to ``_`` and strip edge underscores.
+    """Collapse characters outside `[A-Za-z0-9._-]` to `_` and strip edge underscores.
 
-    A result made only of dots (``.`` or ``..``) is returned empty so it can never name
-    the current or parent directory. Results never start with ``_``, which keeps
-    ``plots/_cohorts/`` free for cohort comparisons.
+    A result made only of dots (`.` or `..`) is returned empty so it can never name
+    the current or parent directory. Results never start with `_`, which keeps
+    `plots/_cohorts/` free for cohort comparisons.
     """
     slug = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
     return "" if set(slug) <= {"."} else slug
@@ -99,7 +99,7 @@ def _digest(text: str) -> str:
 
 
 def _bounded(slug: str, source: str) -> str:
-    """Return ``slug`` unchanged when it is short enough, else its head plus a digest of ``source``.
+    """Return `slug` unchanged when it is short enough, else its head plus a digest of `source`.
 
     Slugs are ASCII, so characters equal bytes. The digest keeps distinct sources distinct
     after truncation.
@@ -124,12 +124,12 @@ def _widened_entry_slug(name: str, level: int) -> str:
 def entry_plot_subdirs(names: Iterable[str]) -> dict[str, str]:
     """Map each validated-enhancer entry name to a distinct per-entry plot directory name.
 
-    Every name starts at :func:`model_output_subdir`. Names whose directory would
+    Every name starts at `model_output_subdir()`. Names whose directory would
     collide with another's, compared case-insensitively so case-insensitive
     filesystems stay safe, are widened step by step: the parent directory is
-    prepended (``c1/m_full`` -> ``c1_m_full``), then the whole name is used, then a
+    prepended (`c1/m_full` -> `c1_m_full`), then the whole name is used, then a
     short digest of the name is appended. Only colliding names change, so a manifest
-    without collisions keeps the plain :func:`model_output_subdir` names. A name longer
+    without collisions keeps the plain `model_output_subdir()` names. A name longer
     than 100 characters keeps its first 89 characters plus a digest of the full name,
     so deep checkpoint paths stay valid directory names. The mapping depends on the set
     of names, not their order.
@@ -155,10 +155,10 @@ def entry_plot_subdirs(names: Iterable[str]) -> dict[str, str]:
 
 
 def cohort_plot_subdirs(cohorts: Iterable[str]) -> dict[str, str]:
-    """Map each declared cohort to its comparison directory name under ``plots/_cohorts/``.
+    """Map each declared cohort to its comparison directory name under `plots/_cohorts/`.
 
-    The name is the cohort with characters outside ``[A-Za-z0-9._-]`` collapsed to
-    ``_`` (``"cohort"`` when nothing remains). Names longer than 100 characters are
+    The name is the cohort with characters outside `[A-Za-z0-9._-]` collapsed to
+    `_` (`"cohort"` when nothing remains). Names longer than 100 characters are
     shortened like entry names (first 89 characters plus a digest of the cohort).
 
     Raises:
@@ -195,7 +195,7 @@ def _record_skip(
     drop_reason: str,
     skipped: list[dict[str, object]],
 ) -> None:
-    """Append a ``drop_reason`` skip record for each row in ``rows``."""
+    """Append a `drop_reason` skip record for each row in `rows`."""
     for _, row in rows.iterrows():
         skipped.append(
             {
@@ -216,10 +216,10 @@ def _drop_blank_rows(
     target_column: str,
     skipped: list[dict[str, object]],
 ) -> pd.DataFrame:
-    """Drop rows where ``column`` is null or whitespace-only, recording skips.
+    """Drop rows where `column` is null or whitespace-only, recording skips.
 
-    Logs ``"Dropping <N> rows with missing <noun> in column '<column>'"`` and
-    appends one skip record per dropped row with ``drop_reason``.
+    Logs `"Dropping <N> rows with missing <noun> in column '<column>'"` and
+    appends one skip record per dropped row with `drop_reason`.
     """
     series = table[column]
     mask = series.isna() | (series.astype(str).str.strip() == "")
@@ -239,9 +239,9 @@ def _drop_blank_rows(
 def validate_cohort_enhancer_ids(table: pd.DataFrame, *, cohort: str, entry: ValidatedEnhancerEntry) -> None:
     """Check that a matched cohort's enhancer table identifies every row once.
 
-    Cohort members are matched on ``entry.enhancer_id_column``, so the check
+    Cohort members are matched on `entry.enhancer_id_column`, so the check
     runs on the table as loaded, before any member-specific filter
-    (``species_filter``, the member's ``target_to_track``, ...). Checking only
+    (`species_filter`, the member's `target_to_track`, ...). Checking only
     the rows each member retains would accept two different input rows that
     share an ID as "the same enhancer" whenever the members keep different ones.
 
@@ -289,15 +289,15 @@ def _filter_input_table(
 ) -> pd.DataFrame:
     """Pre-filter the enhancer table, recording dropped rows.
 
-    ``table`` is loaded from ``entry.enhancer_table`` when omitted; pass an
+    `table` is loaded from `entry.enhancer_table` when omitted; pass an
     already-loaded frame to avoid re-reading it. Applies, in order:
-      1. Optional species filter (``entry.species_filter``), recorded as
-         ``species_filter`` skips.
-      2. Missing-target filter on ``entry.target_column`` (null/blank labels).
-      3. Missing-sequence filter when ``entry.sequence_column`` is set, else
-         a missing-coordinate filter on ``entry.coord_column``.
-      4. Unmapped-target-label filter (labels mapped to ``None``/``[]``).
-      5. Missing-class filter when ``entry.class_column`` is set.
+      1. Optional species filter (`entry.species_filter`), recorded as
+         `species_filter` skips.
+      2. Missing-target filter on `entry.target_column` (null/blank labels).
+      3. Missing-sequence filter when `entry.sequence_column` is set, else
+         a missing-coordinate filter on `entry.coord_column`.
+      4. Unmapped-target-label filter (labels mapped to `None`/`[]`).
+      5. Missing-class filter when `entry.class_column` is set.
     """
     table = load_table(entry.enhancer_table) if table is None else table
 
@@ -378,10 +378,10 @@ def _build_label_to_track_indices(
     target_to_track: dict[str, list[str] | None],
     track_names: list[str],
 ) -> dict[str, list[int]]:
-    """Map each non-empty label in ``target_to_track`` to model track indices.
+    """Map each non-empty label in `target_to_track` to model track indices.
 
-    Track names absent from ``track_names`` are skipped (a model may lack some
-    mapped tracks when ``restrict_to_shared_targets`` relaxes validation); a
+    Track names absent from `track_names` are skipped (a model may lack some
+    mapped tracks when `restrict_to_shared_targets` relaxes validation); a
     label whose tracks are all absent maps to an empty list.
     """
     track_to_idx = {name: idx for idx, name in enumerate(track_names)}
@@ -393,7 +393,7 @@ def _build_label_to_track_indices(
 
 
 def _validate_forward_output(output: torch.Tensor) -> None:
-    """Raise ``ValueError`` if ``output`` is not a 3-D ``(B, output_bins, num_tracks)`` tensor."""
+    """Raise `ValueError` if `output` is not a 3-D `(B, output_bins, num_tracks)` tensor."""
     if output.ndim != 3:
         msg = f"Expected forward_onehot output shape (B, output_bins, num_tracks), got {tuple(output.shape)}"
         logger.error(msg)
@@ -406,14 +406,14 @@ def _score_from_sequence_column(
     model: BaseModel,
     skipped: list[dict[str, object]],
 ) -> tuple[torch.Tensor, pd.DataFrame]:
-    """Encode sequences from ``entry.sequence_column`` via :class:`SequenceData` and score.
+    """Encode sequences from `entry.sequence_column` via `SequenceData` and score.
 
-    Sequences are centre-cropped/padded to ``model.input_length`` (consistent with
+    Sequences are centre-cropped/padded to `model.input_length` (consistent with
     the FASTA path and the inference/interpretation code), so length differences no
     longer drop rows. Rows whose value is not a valid DNA string are recorded as
-    ``invalid_sequence`` skips rather than aborting the run.
+    `invalid_sequence` skips rather than aborting the run.
 
-    Returns a score tensor of shape ``(n_kept, num_tracks)`` plus the
+    Returns a score tensor of shape `(n_kept, num_tracks)` plus the
     correspondingly filtered table.
 
     Raises:
@@ -461,16 +461,16 @@ def _score_from_fasta(
     model: BaseModel,
     skipped: list[dict[str, object]],
 ) -> tuple[torch.Tensor, pd.DataFrame]:
-    """Fetch sequences from FASTA via ``GenomicData`` and run ``model.forward_onehot``.
+    """Fetch sequences from FASTA via `GenomicData` and run `model.forward_onehot`.
 
-    ``GenomicData`` never drops rows: it raises
-    :class:`~regrex.data.inputs.genomic_data.GenomicRegionError` naming every row it
+    `GenomicData` never drops rows: it raises
+    [`GenomicRegionError`][regrex.data.inputs.genomic_data.GenomicRegionError] naming every row it
     cannot fetch (malformed or inverted coordinates, unknown assembly, chromosome
-    missing from the FASTA or shorter than ``model.input_length``, region beyond the
+    missing from the FASTA or shorter than `model.input_length`, region beyond the
     chromosome end, or a failed or short FASTA read). Those rows are recorded as
-    ``fetch_failed`` with their reason logged, removed by position from the returned
+    `fetch_failed` with their reason logged, removed by position from the returned
     table, and construction is retried with the rows that remain. Regions longer
-    than ``model.input_length`` are centre-cropped (not dropped).
+    than `model.input_length` are centre-cropped (not dropped).
 
     Raises:
         ValueError: If no rows can be fetched.
@@ -521,9 +521,9 @@ def _score_from_fasta(
 
 
 def _parse_coordinate(coord: object) -> tuple[str, int, int] | None:
-    """Parse a coordinate with :func:`regrex.utils.sequence_utils.parse_region`.
+    """Parse a coordinate with [`regrex.utils.sequence_utils.parse_region()`][regrex.utils.sequence_utils.parse_region].
 
-    Returns ``None`` when the value is malformed or does not describe a
+    Returns `None` when the value is malformed or does not describe a
     non-empty, non-negative half-open interval.
     """
     try:
@@ -543,11 +543,11 @@ def _score_from_bigwig(
 ) -> tuple[torch.Tensor, pd.DataFrame]:
     """Score each enhancer by reading measured signal from per-cell-type bigWigs.
 
-    For every row, the coordinate in ``entry.coord_column`` is summarized with
-    ``entry.signal_summary`` (``"mean"``/``"max"``) over each track's bigWig,
-    producing a ``(n_kept, num_tracks)`` score tensor. Rows with malformed
-    coordinates are recorded as ``invalid_coordinate``; rows whose chromosome is
-    absent from the bigWigs (or otherwise unqueryable) as ``fetch_failed``.
+    For every row, the coordinate in `entry.coord_column` is summarized with
+    `entry.signal_summary` (`"mean"`/`"max"`) over each track's bigWig,
+    producing a `(n_kept, num_tracks)` score tensor. Rows with malformed
+    coordinates are recorded as `invalid_coordinate`; rows whose chromosome is
+    absent from the bigWigs (or otherwise unqueryable) as `fetch_failed`.
 
     Raises:
         ValueError: If no rows could be scored.
@@ -605,7 +605,7 @@ def _build_target_mask(
     label_to_track_indices: dict[str, list[int]],
     n_tracks: int,
 ) -> torch.Tensor:
-    """Build a ``(n_rows, n_tracks)`` boolean mask: True at each row's target tracks."""
+    """Build a `(n_rows, n_tracks)` boolean mask: True at each row's target tracks."""
     mask = torch.zeros((len(labels), n_tracks), dtype=torch.bool)
     for row_idx, label in enumerate(labels):
         for col_idx in label_to_track_indices[label]:
@@ -660,10 +660,10 @@ def _build_per_row_table(
 
 
 def _compute_auroc_summary(per_row_df: pd.DataFrame, summary: dict[str, float]) -> None:
-    """Append overall and per-cell-type AUROC entries to ``summary`` (mutates in place).
+    """Append overall and per-cell-type AUROC entries to `summary` (mutates in place).
 
-    Requires ``per_row_df`` to contain ``is_positive``, ``best_target_score``,
-    and ``target_label`` columns. Single-class per-cell-type AUROCs are NaN
+    Requires `per_row_df` to contain `is_positive`, `best_target_score`,
+    and `target_label` columns. Single-class per-cell-type AUROCs are NaN
     and excluded from the per-cell-type mean.
     """
     labels_arr = per_row_df["is_positive"].to_numpy(dtype=bool)
@@ -712,10 +712,10 @@ class _ScoredEntry:
 
 
 def supported_labels(entry: ValidatedEnhancerEntry, track_names: list[str]) -> set[str]:
-    """Return the target labels a model with ``track_names`` can predict.
+    """Return the target labels a model with `track_names` can predict.
 
     A label is supported when at least one of its mapped tracks is in
-    ``track_names``; labels mapped to ``None``/``[]`` are unsupported.
+    `track_names`; labels mapped to `None`/`[]` are unsupported.
     """
     names = set(track_names)
     return {
@@ -728,11 +728,11 @@ def score_validated_enhancer_entry(
 ) -> _ScoredEntry:
     """Pre-filter the enhancer table and score every row (no metrics yet).
 
-    ``model`` may be a :class:`~regrex.evaluation.score_source.ScoreSource` or a
-    plain :class:`~regrex.models.base.BaseModel` (wrapped automatically). Split
+    `model` may be a `ScoreSource` or a
+    plain [`BaseModel`][regrex.models.base.BaseModel] (wrapped automatically). Split
     out from metric finalization so the evaluator can compute a shared target
     set across models before ranking (see
-    :func:`finalize_validated_enhancer_entry`). Pass ``table`` to reuse an
+    `finalize_validated_enhancer_entry()`). Pass `table` to reuse an
     already-loaded enhancer table (e.g. the one used for validation).
     """
     source = as_score_source(model)
@@ -762,7 +762,7 @@ def score_validated_enhancer_entry(
 
 
 def _validate_scored_output(scores: torch.Tensor, table: pd.DataFrame, track_names: list[str]) -> None:
-    """Validate the ``(N, C)`` contract returned by a score source."""
+    """Validate the `(N, C)` contract returned by a score source."""
     if not isinstance(scores, torch.Tensor):
         msg = f"ScoreSource.score() must return scores as a torch.Tensor, got {type(scores).__name__}."
         logger.error(msg)
@@ -784,11 +784,11 @@ def _validate_scored_output(scores: torch.Tensor, table: pd.DataFrame, track_nam
 
 
 def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[pd.DataFrame, torch.Tensor, list[str]]:
-    """Restrict rows and the ranking candidate set to ``shared_labels``.
+    """Restrict rows and the ranking candidate set to `shared_labels`.
 
     Drops rows whose target label is not shared (recorded as
-    ``not_shared_target``) and keeps only the score columns for the shared
-    labels' tracks, returning ``(table, scores, candidate_track_names)`` in the
+    `not_shared_target`) and keeps only the score columns for the shared
+    labels' tracks, returning `(table, scores, candidate_track_names)` in the
     restricted candidate-track space.
     """
     entry = scored.entry
@@ -819,7 +819,7 @@ def _restrict_to_shared(scored: _ScoredEntry, shared_labels: set[str]) -> tuple[
 
 
 def _restrict_to_shared_enhancers(scored: _ScoredEntry, shared_enhancer_ids: set[object]) -> _ScoredEntry:
-    """Return ``scored`` restricted to enhancer IDs retained by every cohort member."""
+    """Return `scored` restricted to enhancer IDs retained by every cohort member."""
     entry = scored.entry
     keep = scored.table[entry.enhancer_id_column].isin(shared_enhancer_ids).to_numpy()
     dropped = scored.table[~keep]
@@ -851,17 +851,17 @@ def finalize_validated_enhancer_entry(
 ) -> ValidatedEnhancerResult:
     """Compute metrics, the per-row table, plots and row accounting from a scored entry.
 
-    When ``shared_enhancer_ids`` is given (a matched cohort), rows retained only
-    by this entry are removed before metrics are computed. When ``shared_labels``
+    When `shared_enhancer_ids` is given (a matched cohort), rows retained only
+    by this entry are removed before metrics are computed. When `shared_labels`
     is given, both the remaining rows and the ranking candidate set are
     restricted to those labels, so top-1 / rank / specificity are comparable
-    across models with different track vocabularies. When it is ``None`` the
+    across models with different track vocabularies. When it is `None` the
     model's full track set is used (default single-model behaviour). The caller
-    decides both sets; an independent entry passes ``None`` for the IDs.
+    decides both sets; an independent entry passes `None` for the IDs.
 
-    Per-entry figures go to ``output_dir/plots/<plots_subdir>/``. A multi-entry
-    caller passes the entry's directory from :func:`entry_plot_subdirs` so entries
-    never share one; ``None`` uses :func:`entry_plot_subdirs` for the entry name alone,
+    Per-entry figures go to `output_dir/plots/<plots_subdir>/`. A multi-entry
+    caller passes the entry's directory from `entry_plot_subdirs()` so entries
+    never share one; `None` uses `entry_plot_subdirs()` for the entry name alone,
     with the same length bound.
     """
     n_scored_rows = len(scored.table)
@@ -992,29 +992,29 @@ def run_validated_enhancer_eval(
 ) -> ValidatedEnhancerResult:
     """Run validated natural enhancer evaluation for one manifest entry.
 
-    Convenience wrapper that validates the entry against ``model``, scores it
-    (:func:`score_validated_enhancer_entry`), and finalizes it
-    (:func:`finalize_validated_enhancer_entry`). Validating up front surfaces
+    Convenience wrapper that validates the entry against `model`, scores it
+    (`score_validated_enhancer_entry()`), and finalizes it
+    (`finalize_validated_enhancer_entry()`). Validating up front surfaces
     manifest/model mismatches as clear errors instead of later
-    ``KeyError``/mask failures. When ``entry.restrict_to_shared_targets`` is set,
+    `KeyError`/mask failures. When `entry.restrict_to_shared_targets` is set,
     the model's supported labels are used as the shared set so the single-model
     path matches the evaluator's cross-model behaviour; otherwise the full track
     set is used. (For a matched cohort the evaluator intersects supported labels
     and enhancer IDs across the cohort's entries before finalizing.)
 
-    The summary, per-row, and skipped DataFrames all carry a ``model`` column
+    The summary, per-row, and skipped DataFrames all carry a `model` column
     but are **not** written to disk here; the caller concatenates them across
-    models and writes the combined tables at the top level of ``output_dir``.
+    models and writes the combined tables at the top level of `output_dir`.
 
     Args:
         entry: Manifest entry describing the table, target mapping, and metrics.
-        model: Loaded ``BaseModel`` (or a ``ScoreSource``) that produces
+        model: Loaded `BaseModel` (or a `ScoreSource`) that produces
             per-track predictions for each enhancer.
         output_dir: Root of the eval output; per-model plots are written under
-            ``output_dir/plots/<model_slug>/``.
+            `output_dir/plots/<model_slug>/`.
 
     Returns:
-        ``ValidatedEnhancerResult`` with the summary, per-row, and skipped tables.
+        `ValidatedEnhancerResult` with the summary, per-row, and skipped tables.
     """
     source = as_score_source(model)
     try:

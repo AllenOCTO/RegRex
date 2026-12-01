@@ -2,7 +2,7 @@
 Composable sequence/target augmentations for zarr-backed datasets.
 
 Configured as an ordered YAML list where each entry is either a bare augmentation
-name or a single-key mapping of name to its params, e.g.::
+name or a single-key mapping of name to its params, e.g.:
 
     augmentations:
       - reverse_complement
@@ -10,7 +10,7 @@ name or a single-key mapping of name to its params, e.g.::
           max_shift: 4
           p_no_shift: 0.25
 
-Not zarr-specific: any dataset that hands a ``{"seq": ..., "target": ...}`` sample
+Not zarr-specific: any dataset that hands a `{"seq": ..., "target": ...}` sample
 through `build_augmentations`'s output can reuse this.
 """
 
@@ -57,7 +57,7 @@ class Augmentation(ABC):
 
     @abstractmethod
     def __call__(self, sample: dict[str, Any]) -> dict[str, Any]:
-        """Apply this augmentation to a sample dict (``{"seq", "target", ...}``) and return it."""
+        """Apply this augmentation to a sample dict (`{"seq", "target", ...}`) and return it."""
 
 
 class Cropper(Augmentation):
@@ -78,9 +78,9 @@ class Cropper(Augmentation):
         self.input_length = dataset.input_length
 
     def _crop(self, seq: torch.Tensor, offset: int = 0) -> torch.Tensor:
-        """Crop the length-``input_length`` window at ``shift_pad + offset`` along dim 0.
+        """Crop the length-`input_length` window at `shift_pad + offset` along dim 0.
 
-        Works for both integer-encoded ``(L_wide,)`` and one-hot ``(L_wide, 4)`` seqs
+        Works for both integer-encoded `(L_wide,)` and one-hot `(L_wide, 4)` seqs
         (dim 0 is the sequence axis in either layout).
         """
         if self.input_length is None:
@@ -124,7 +124,7 @@ class ReverseComplement(Augmentation):
 
         A published derived array may omit the attr even for stranded tracks. Because array
         selection guarantees a derived array shares the source track order (see
-        ``resolve_target_array``), the source/group metadata still applies, so fall back to it
+        `resolve_target_array`), the source/group metadata still applies, so fall back to it
         rather than silently disabling strand swapping.
         """
         group = cast("zarr.Group", dataset.specie_group)
@@ -296,11 +296,11 @@ def build_augmentations(spec: Sequence[str | Mapping | Augmentation] | None) -> 
 
     Args:
         spec: Ordered list of entries. Each entry is a bare name (e.g.
-            ``"reverse_complement"``), a single-key mapping of name to its params
-            (e.g. ``{"stochastic_shift": {"max_shift": 4}}``), or an already-built
+            `"reverse_complement"`), a single-key mapping of name to its params
+            (e.g. `{"stochastic_shift": {"max_shift": 4}}`), or an already-built
             `Augmentation` instance (passed through unchanged). Hydra/OmegaConf
             `ListConfig`/`DictConfig` entries are normalized to plain Python.
-            ``None`` returns an empty list.
+            `None` returns an empty list.
 
     Returns:
         Freshly constructed `Augmentation` instances. At most one `Cropper` is

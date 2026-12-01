@@ -16,7 +16,7 @@ from regrex.training.callbacks._figure_logging import log_figure
 class CorrelationHeatmapCallback(L.Callback):
     """Log a heatmap of per-cell-type Pearson correlations at the end of validation.
 
-    Figures go to W&B, or to PNG files when the run has no W&B logger (see ``log_figure``).
+    Figures go to W&B, or to PNG files when the run has no W&B logger (see `log_figure`).
     Supports both single-species and multi-species modes.
 
     Args:
@@ -30,7 +30,7 @@ class CorrelationHeatmapCallback(L.Callback):
     def on_validation_end(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
         """Collect logged correlation metrics and log a heatmap image.
 
-        This runs after the module's ``on_validation_epoch_end`` hook, which is
+        This runs after the module's `on_validation_epoch_end` hook, which is
         where the validation metrics are computed and logged.
         """
         if getattr(trainer, "sanity_checking", False):

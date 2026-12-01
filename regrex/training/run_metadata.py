@@ -1,13 +1,13 @@
 """Run metadata embedded in every checkpoint the training runner writes.
 
-Each checkpoint carries, under :data:`RUN_METADATA_KEY`, the complete resolved run config and a
+Each checkpoint carries, under `RUN_METADATA_KEY`, the complete resolved run config and a
 small provenance block: package and git versions, the seed, the accelerator, device count and
 precision the run used, the identity of the data it trained on (store path, species and a
-:func:`data_digest`) and, when the model started from a verified pretrained artifact, that
-artifact's load record (:func:`pretrained_starts`). :func:`read_run_metadata` reads the block back; checkpoint loaders attach
-it to the loaded module as ``BaseModel.run_metadata``, which ``Model.training_config`` and
-``Model.provenance`` expose. The block holds plain Python values only, so a checkpoint still
-loads with ``torch.load(weights_only=True)``.
+`data_digest()`) and, when the model started from a verified pretrained artifact, that
+artifact's load record (`pretrained_starts()`). `read_run_metadata()` reads the block back; checkpoint loaders attach
+it to the loaded module as `BaseModel.run_metadata`, which `Model.training_config` and
+`Model.provenance` expose. The block holds plain Python values only, so a checkpoint still
+loads with `torch.load(weights_only=True)`.
 """
 
 from __future__ import annotations
@@ -38,9 +38,9 @@ DATA_IDENTITY_KEYS = ("zarr_root", "mode", "species", "split_config", "selection
 
 
 def data_digest(data_config: Mapping[str, Any]) -> str:
-    """Return a SHA-256 hex digest of the data identity in a resolved ``data`` config node.
+    """Return a SHA-256 hex digest of the data identity in a resolved `data` config node.
 
-    Only :data:`DATA_IDENTITY_KEYS` take part, as canonical JSON with sorted keys, so two runs
+    Only `DATA_IDENTITY_KEYS` take part, as canonical JSON with sorted keys, so two runs
     on the same store, species, split, selection and target array share a digest whatever
     their loader settings, and a different split or selection changes it.
     """
@@ -50,10 +50,10 @@ def data_digest(data_config: Mapping[str, Any]) -> str:
 
 
 def resolved_run_config(cfg: DictConfig) -> dict[str, Any]:
-    """Return *cfg* resolved to plain values, without Hydra's own ``hydra`` node.
+    """Return *cfg* resolved to plain values, without Hydra's own `hydra` node.
 
     That node describes where and how Hydra ran (job, sweep, search path), not the
-    experiment; it may hold values Hydra fills only in a multirun. ``${hydra:...}``
+    experiment; it may hold values Hydra fills only in a multirun. `${hydra:...}`
     interpolations elsewhere in *cfg* still resolve through the active Hydra runtime.
     """
     experiment = OmegaConf.masked_copy(cfg, [str(key) for key in cfg if key != "hydra"])
@@ -61,9 +61,9 @@ def resolved_run_config(cfg: DictConfig) -> dict[str, Any]:
 
 
 def read_run_metadata(checkpoint: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Return the run metadata block of a loaded checkpoint, or ``None`` when it has none.
+    """Return the run metadata block of a loaded checkpoint, or `None` when it has none.
 
-    A block of another version is returned as is; readers compare ``version`` themselves.
+    A block of another version is returned as is; readers compare `version` themselves.
     """
     block = checkpoint.get(RUN_METADATA_KEY)
     if block is None:
@@ -76,15 +76,15 @@ def read_run_metadata(checkpoint: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
-    """Return the ``pretrained_load`` record of every :class:`BaseModel` in *module*, checked now.
+    """Return the `pretrained_load` record of every `BaseModel` in *module*, checked now.
 
     Each record is the verified load of a published artifact (see
-    :attr:`regrex.models.base.BaseModel.pretrained_load`) plus ``module``, its path in
-    *module*. The trunk and each head gain ``as_loaded``: whether the live tensors still
+    `regrex.models.base.BaseModel.pretrained_load`) plus `module`, its path in
+    *module*. The trunk and each head gain `as_loaded`: whether the live tensors still
     have the digests verified at load time; a head must also keep its module class and hold
     no other tensors. A head an adapter replaced, a trunk restored
     from a checkpoint (resume, a second run on the same Model, a rebuilt fine-tuned module)
-    or weights cast to another dtype (``*-true`` precision) report ``False``, so a record
+    or weights cast to another dtype (`*-true` precision) report `False`, so a record
     never vouches for weights that are not the artifact's. It checks tensors and module classes
     only: code patched onto the original head instance is not detected.
     """
@@ -126,10 +126,10 @@ def pretrained_starts(module: torch.nn.Module) -> list[dict[str, Any]]:
 class RunMetadata(L.Callback):
     """Write the run's resolved config and provenance into every checkpoint the trainer saves.
 
-    ``config`` is resolved when the callback is created; ``provenance`` is completed on
-    ``fit`` start, when the trainer's accelerator, device count and precision are known.
-    ``extra`` adds caller-owned provenance entries (for example the Model's origin). A model
-    built from a verified pretrained artifact adds ``pretrained`` (see :func:`pretrained_starts`).
+    `config` is resolved when the callback is created; `provenance` is completed on
+    `fit` start, when the trainer's accelerator, device count and precision are known.
+    `extra` adds caller-owned provenance entries (for example the Model's origin). A model
+    built from a verified pretrained artifact adds `pretrained` (see `pretrained_starts()`).
     """
 
     def __init__(self, cfg: DictConfig, *, extra: Mapping[str, Any] | None = None) -> None:
@@ -177,7 +177,7 @@ class RunMetadata(L.Callback):
 
     @property
     def block(self) -> dict[str, Any]:
-        """The block written to checkpoints; available once ``fit`` has started."""
+        """The block written to checkpoints; available once `fit` has started."""
         if self.provenance is None:
             msg = "RunMetadata.block is available once training has started (on_fit_start)."
             logger.error(msg)

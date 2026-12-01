@@ -1,12 +1,12 @@
 """Utilities for checkpoint auto-resume and W&B run continuity.
 
-These helpers are shared by training runs (``train.py``) and fine-tuning runs (``train.py --config-name config_finetune``). They use the
+These helpers are shared by training runs (`train.py`) and fine-tuning runs (`train.py --config-name config_finetune`). They use the
 Hydra output directory (stable per experiment name) to locate checkpoints and
 persist W&B run IDs so that restarts resume seamlessly.
 
 The Hydra runtime output directory is looked up internally via
-``HydraConfig.get()``, so these helpers must be called from within a
-``@hydra.main`` entry point.
+`HydraConfig.get()`, so these helpers must be called from within a
+`@hydra.main` entry point.
 """
 
 from pathlib import Path
@@ -23,29 +23,29 @@ _WANDB_RUN_ID_FILENAME = "wandb_run_id.txt"
 
 
 def _get_run_dir() -> Path:
-    """Return the current Hydra runtime output directory as a ``Path``."""
+    """Return the current Hydra runtime output directory as a `Path`."""
     return Path(HydraConfig.get().runtime.output_dir)
 
 
 def resolve_ckpt_path(cfg: DictConfig, run_dir: Path | None = None) -> str | None:
-    """Return the resolved (absolute) checkpoint path to resume from, or ``None``.
+    """Return the resolved (absolute) checkpoint path to resume from, or `None`.
 
     Resolution order:
 
-    1. ``resume_from_checkpoint`` config key — resolved to an absolute path
+    1. `resume_from_checkpoint` config key — resolved to an absolute path
        when set.
-    2. ``<callbacks.model_checkpoint.dirpath>/last.ckpt`` — used when the
-       ModelCheckpoint callback has a custom ``dirpath`` and the file exists.
-    3. ``<hydra_output_dir>/checkpoints/last.ckpt`` — used when present and
-       ``resume_from_checkpoint`` is not set.
-    4. ``None`` — no existing checkpoint; training starts from scratch.
+    2. `<callbacks.model_checkpoint.dirpath>/last.ckpt` — used when the
+       ModelCheckpoint callback has a custom `dirpath` and the file exists.
+    3. `<hydra_output_dir>/checkpoints/last.ckpt` — used when present and
+       `resume_from_checkpoint` is not set.
+    4. `None` — no existing checkpoint; training starts from scratch.
 
     Args:
-        cfg: Hydra config with an optional ``resume_from_checkpoint`` key.
+        cfg: Hydra config with an optional `resume_from_checkpoint` key.
         run_dir: Run output directory; defaults to Hydra's runtime output directory.
 
     Returns:
-        Resolved absolute path string of the checkpoint to resume, or ``None``.
+        Resolved absolute path string of the checkpoint to resume, or `None`.
     """
     explicit: str | None = cfg.get("resume_from_checkpoint", None)
     if explicit is not None and str(explicit).strip():
@@ -73,11 +73,11 @@ def resolve_ckpt_path(cfg: DictConfig, run_dir: Path | None = None) -> str | Non
 
 
 def save_wandb_run_id(run_dir: Path | str, run_id: str) -> None:
-    """Persist a W&B run ID to ``<run_dir>/wandb_run_id.txt``.
+    """Persist a W&B run ID to `<run_dir>/wandb_run_id.txt`.
 
     Args:
-        run_dir: Experiment run directory where ``wandb_run_id.txt`` is written.
-        run_id: W&B run ID string returned by ``wandb.run.id``.
+        run_dir: Experiment run directory where `wandb_run_id.txt` is written.
+        run_id: W&B run ID string returned by `wandb.run.id`.
     """
     run_dir = Path(run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -85,13 +85,13 @@ def save_wandb_run_id(run_dir: Path | str, run_id: str) -> None:
 
 
 def get_wandb_run_id(run_dir: Path | str) -> str | None:
-    """Read a previously-saved W&B run ID from ``<run_dir>/wandb_run_id.txt``.
+    """Read a previously-saved W&B run ID from `<run_dir>/wandb_run_id.txt`.
 
     Args:
-        run_dir: Experiment run directory where ``wandb_run_id.txt`` may exist.
+        run_dir: Experiment run directory where `wandb_run_id.txt` may exist.
 
     Returns:
-        The run ID string, or ``None`` if the file does not exist.
+        The run ID string, or `None` if the file does not exist.
     """
     run_id_file = Path(run_dir) / _WANDB_RUN_ID_FILENAME
     if run_id_file.exists():
@@ -104,8 +104,8 @@ def setup_logger_with_wandb_resume(
 ) -> object | None:
     """Instantiate the Lightning logger with W&B run continuity support.
 
-    If ``<run_dir>/wandb_run_id.txt`` exists and *resume* is true, the same W&B run is
-    continued (``id=<saved_id>``, ``resume="allow"``); a fresh run (``resume=False``)
+    If `<run_dir>/wandb_run_id.txt` exists and *resume* is true, the same W&B run is
+    continued (`id=<saved_id>`, `resume="allow"`); a fresh run (`resume=False`)
     ignores a saved ID and starts a new W&B run.  After creating the
     logger, the run ID is written to the file so that the next restart can
     pick it up.
@@ -113,13 +113,13 @@ def setup_logger_with_wandb_resume(
     Hyperparameters are logged to the logger before returning.
 
     Args:
-        cfg: Hydra config with ``logger`` and any other keys that should be
+        cfg: Hydra config with `logger` and any other keys that should be
             logged as hyperparameters.
         run_dir: Run output directory; defaults to Hydra's runtime output directory.
         resume: Whether a saved W&B run ID continues that run.
 
     Returns:
-        Instantiated Lightning logger, or ``None`` when ``cfg.logger`` is not
+        Instantiated Lightning logger, or `None` when `cfg.logger` is not
         set.
     """
     if not cfg.get("logger"):

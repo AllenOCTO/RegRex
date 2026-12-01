@@ -33,8 +33,8 @@ All outputs are written to `hydraruns/<name>/<date>/<time>/`.
 ## Data handling
 
 All Python-API inference flows in this guide funnel sequences through the
-[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) and
-[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
+[`SequenceData`](../api/reference/regrex.data.inputs.sequence_data.SequenceData.md) and
+[`GenomicData`](../api/reference/regrex.data.inputs.genomic_data.GenomicData.md)
 containers rather than building tensors by hand. The containers own:
 
 - integer / one-hot encoding,
@@ -320,8 +320,8 @@ The rest of the inference workflow is the same as the pretrained Enformer exampl
 ## Batched inference
 
 For large-scale inference, prefer the
-[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) /
-[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
+[`SequenceData`](../api/reference/regrex.data.inputs.sequence_data.SequenceData.md) /
+[`GenomicData`](../api/reference/regrex.data.inputs.genomic_data.GenomicData.md)
 containers — they handle integer encoding, padding to `model.input_length`,
 device transfers, and per-sequence metadata in one place. See the
 [Sequence Containers guide](sequence-containers.md) for the full API.
@@ -420,20 +420,21 @@ For multi-model generation the preset is applied to every model; override indivi
 
 ## Tutorial: DilatedCNN inference on brain cell types
 
-`tutorials/dilated_cnn_inference.py` demonstrates inference on brain cell type accessibility data. It needs your own CREsted-style AnnData of regions and an hg38 FASTA: set `ADATA_PATH` and `GENOME_FASTA` to your files. It covers:
+`tutorials/dilated_cnn/dilated_cnn_inference.py` runs the pretrained `BG-human-dilatedCNN` on 1,000 held-out
+regions downloaded from a public, checksum-pinned table, and compares its predictions with measured accessibility
+in 59 basal ganglia cell types. It runs on a CPU in about a minute and covers:
 
-1. Loading AnnData with 59 brain cell types
-2. Loading a DilatedCNN from a Lightning checkpoint
-3. Fetching genomic sequences from hg38
-4. Batched inference with per-cell-type correlation analysis
-5. Visualization (bar charts, scatter plots, heatmaps)
+1. Loading the model with `load_model` and the regions' sequences with `SequenceData.from_model`
+2. Batched prediction with `forward_onehot`
+3. Measured-versus-predicted scatter and per-cell-type correlation
+4. Whether the model finds the cell type a region is specific to
 
 To run it as a notebook:
 
 ```bash
-uv sync --group notebooks
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/04_dilated_cnn_inference.ipynb
 ```
 
 See `regrex.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.

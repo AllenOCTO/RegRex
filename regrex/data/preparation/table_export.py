@@ -1,12 +1,12 @@
 """Export a prepared supervised table to a new dataset store.
 
-The standalone export entry point (:func:`prepare_table_store`) and the datamodules'
-``to_store()`` both run :func:`export_table`: read the table, prepare it with
-:func:`~regrex.data.preparation.table_preparation.prepare_table` and hand the self-contained
-:class:`PreparedTable` to :func:`export_prepared_table`, which maps it into the stored schema with
-:func:`publication_from_prepared_table` (IDs, the split variable, annotations, the source-row
+The standalone export entry point (`prepare_table_store()`) and the datamodules'
+`to_store()` both run `export_table()`: read the table, prepare it with
+[`prepare_table()`][regrex.data.preparation.table_preparation.prepare_table] and hand the self-contained
+`PreparedTable` to `export_prepared_table()`, which maps it into the stored schema with
+`publication_from_prepared_table()` (IDs, the split variable, annotations, the source-row
 mapping, the loader geometry counts and export provenance) and writes it with
-:func:`~regrex.data.storage.store_assembly.publish_new_store`. Nothing here reads the source table or
+`publish_new_store()`. Nothing here reads the source table or
 reinterprets its text: sequences, targets, membership, IDs and annotation values come from the
 prepared result as they are, and the writer validates the storage contract independently of the
 preparation policy.
@@ -84,17 +84,17 @@ class TablePreparation:
     """Summary of an exported table store.
 
     Attributes:
-        store_path: The written store; open it with ``regrex.Data(store_path)``.
+        store_path: The written store; open it with `regrex.Data(store_path)`.
         species: Species group holding the sequences.
         preparation: The policy applied.
-        sequence_length: Stored sequence length ``L``.
+        sequence_length: Stored sequence length `L`.
         n_source_rows: Data rows in the source table.
-        n_rows: Stored sequences ``N``.
-        dropped_rows: Source rows left out per reason (``configured`` only).
-        padded_rows: Stored rows shorter than ``L`` in the source, centre padded.
-        cropped_rows: Stored rows longer than ``L`` in the source, centre cropped.
-        split_column: The stored sequences variable with role ``split``.
-        split_counts: Rows per split value, in ``train``/``val``/``test`` order.
+        n_rows: Stored sequences `N`.
+        dropped_rows: Source rows left out per reason (`configured` only).
+        padded_rows: Stored rows shorter than `L` in the source, centre padded.
+        cropped_rows: Stored rows longer than `L` in the source, centre cropped.
+        split_column: The stored sequences variable with role `split`.
+        split_counts: Rows per split value, in `train`/`val`/`test` order.
         track_ids: Ordered track IDs (target columns, or the class order).
         source_sha256: SHA-256 of the source table's bytes.
         duplicate_sequence_rows: Rows whose stored sequence occurs more than once.
@@ -149,9 +149,9 @@ def _geometry(prepared: PreparedTable) -> tuple[dict[str, npt.NDArray[np.int32]]
 
     Padding counts come from the centre pad geometry of each row's content; the stored-window
     pair equals the model-input pair because no shift flank is stored; target-invalidity counts
-    are 0 because the scalar target is one bin over the whole row. Under ``"strict"`` every count
+    are 0 because the scalar target is one bin over the whole row. Under `"strict"` every count
     is 0: prepared sequences are stored intact. Every name in
-    :data:`~regrex.data.storage.annotations.GEOMETRY_VARIABLES` must belong to one of those groups.
+    `GEOMETRY_VARIABLES` must belong to one of those groups.
     """
     left, right = prepared.padding()
     length = prepared.sequence_length
@@ -196,15 +196,15 @@ def publication_from_prepared_table(
 ) -> tuple[SpeciesPublication, tuple[int, int]]:
     """Map a prepared table into the stored schema: arrays, annotations, geometry and provenance.
 
-    Everything stored comes from ``prepared`` as it is: sequences, targets, membership, IDs and
+    Everything stored comes from `prepared` as it is: sequences, targets, membership, IDs and
     annotation values. The source table is not consulted. The sequences annotation is assembled
     from generated fields (ID, split, source-row mapping, geometry, the split's original text when
     it was normalized) and the prepared annotations; generated names must be distinct and no
-    annotation may replace one, whether this function is reached through :func:`export_table` or
+    annotation may replace one, whether this function is reached through `export_table()` or
     called directly.
 
     Returns:
-        The publication and ``(duplicate_rows, cross_split_sequences)`` among the final sequences.
+        The publication and `(duplicate_rows, cross_split_sequences)` among the final sequences.
 
     Raises:
         ValueError: The split name is another generated field, or an annotation name collides with a
@@ -316,10 +316,10 @@ def _generated_names(split_column: str, split_from_column: bool) -> list[str]:
 
 
 def _check_generated_names(split_column: str, split_from_column: bool, *, label: str) -> None:
-    """The split variable's name (supplied column or ``split_name``) may not be another generated field.
+    """The split variable's name (supplied column or `split_name`) may not be another generated field.
 
     Raises:
-        ValueError: ``split_column`` equals ``id``, ``source_row``, a geometry name or its own companion name.
+        ValueError: `split_column` equals `id`, `source_row`, a geometry name or its own companion name.
     """
     reserved = [SEQUENCES.id_name, SOURCE_ROW_VARIABLE, *GEOMETRY_VARIABLES]
     if split_from_column:
@@ -338,10 +338,10 @@ def _check_export_schema(
 ) -> None:
     """Reject names that would collide in the sequences annotation, before any work is done.
 
-    The export writes the ID column, the split variable (supplied column or ``split_name``), its
+    The export writes the ID column, the split variable (supplied column or `split_name`), its
     original-text companion for a supplied split column, the source-row mapping and every loader
     geometry count. Those names must be distinct from each other and a declared annotation may not
-    take any of them. The assembled frame is checked again in :func:`publication_from_prepared_table`.
+    take any of them. The assembled frame is checked again in `publication_from_prepared_table()`.
 
     Raises:
         ValueError: A collision between separately specified options.
@@ -382,18 +382,18 @@ def export_prepared_table(
 ) -> TablePreparation:
     """Publish an already prepared table as a new single-species store.
 
-    The thin half of :func:`export_table`. Nothing is read, resolved, encoded, converted or split
-    here: ``prepared`` is mapped into the stored schema with :func:`publication_from_prepared_table`
-    and written with :func:`~regrex.data.storage.store_assembly.publish_new_store`, which validates the
-    storage contract and applies ``duplicate_sequence_policy`` to the final stored sequences. The
+    The thin half of `export_table()`. Nothing is read, resolved, encoded, converted or split
+    here: `prepared` is mapped into the stored schema with `publication_from_prepared_table()`
+    and written with `publish_new_store()`, which validates the
+    storage contract and applies `duplicate_sequence_policy` to the final stored sequences. The
     source table, the specification and the splitter are not consulted, so the same prepared result
     can be exported after the file changed or disappeared and after the caller edited its own
     objects; the store then describes the table as it was read and prepared.
 
     Raises:
-        FileExistsError: ``output_path`` exists.
-        ValueError: ``species`` is blank; the duplicate policy is unknown; no row is left to export;
-            or a declared name collides with a field the export writes (see :func:`prepare_table_store`).
+        FileExistsError: `output_path` exists.
+        ValueError: `species` is blank; the duplicate policy is unknown; no row is left to export;
+            or a declared name collides with a field the export writes (see `prepare_table_store()`).
     """
     output = require_new_store_path(output_path)
     label = prepared.source.label
@@ -456,19 +456,19 @@ def export_table(
     produced_by: str = PRODUCED_BY,
     recipe: Mapping[str, Any] | None = None,
 ) -> TablePreparation:
-    """Read a table, prepare it under ``preparation`` and publish it as a new single-species store.
+    """Read a table, prepare it under `preparation` and publish it as a new single-species store.
 
-    The one operation behind :func:`prepare_table_store` and
-    :meth:`~regrex.data.loading.sequence_table.SequenceTableDataModule.to_store`. It reads the declared
+    The one operation behind `prepare_table_store()` and
+    `to_store()`. It reads the declared
     source now (a source changed between calls gives a different store), prepares it once with
-    :func:`~regrex.data.preparation.table_preparation.prepare_table` (IDs and annotations included, as the
-    specification declares them) and exports that result with :func:`export_prepared_table`.
+    [`prepare_table()`][regrex.data.preparation.table_preparation.prepare_table] (IDs and annotations included, as the
+    specification declares them) and exports that result with `export_prepared_table()`.
     Settings that cannot work are rejected before the table is prepared.
 
     Raises:
-        FileExistsError: ``output_path`` exists.
+        FileExistsError: `output_path` exists.
         FileNotFoundError: The table does not exist.
-        ValueError: See :func:`prepare_table_store`.
+        ValueError: See `prepare_table_store()`.
     """
     require_new_store_path(output_path)
     if not isinstance(source, TableSource):
@@ -514,66 +514,66 @@ def prepare_table_store(
 ) -> TablePreparation:
     """Prepare a supervised sequence table under an explicit policy and write it to a new store.
 
-    ``preparation="strict"`` (the default) stores the table exactly: rows keep their order, every
-    sequence must be uppercase ``ACGTN`` of exactly ``sequence_length`` bp, every row needs valid
-    targets, and a supplied split column must hold exact ``train``/``val``/``test`` values (a
-    tolerant :class:`~regrex.data.preparation.splitters.ColumnSplitter` is accepted when the values are
+    `preparation="strict"` (the default) stores the table exactly: rows keep their order, every
+    sequence must be uppercase `ACGTN` of exactly `sequence_length` bp, every row needs valid
+    targets, and a supplied split column must hold exact `train`/`val`/`test` values (a
+    tolerant `ColumnSplitter` is accepted when the values are
     already canonical; it is never replaced). Anything that would need cleaning, dropping,
     cropping or padding fails.
 
-    ``preparation="configured"`` stores what the table datamodules serve for the same arguments:
+    `preparation="configured"` stores what the table datamodules serve for the same arguments:
     whitespace is removed from sequences, target cells are trimmed, rows with a blank sequence or
-    target are dropped, sequences are centre cropped/padded to ``sequence_length`` with ``N``
-    fill, and a tolerant ``ColumnSplitter`` matches split values ignoring case and whitespace and
+    target are dropped, sequences are centre cropped/padded to `sequence_length` with `N`
+    fill, and a tolerant `ColumnSplitter` matches split values ignoring case and whitespace and
     leaves rows with unknown values out of the store. Dropped rows are counted per reason; the
-    stored geometry marks the fill, so the loader's ``content_mask`` is ``True`` only at
-    biological positions (an appended promoter is content; a padded ``N`` is not).
+    stored geometry marks the fill, so the loader's `content_mask` is `True` only at
+    biological positions (an appended promoter is content; a padded `N` is not).
 
-    In both policies rows keep their source order and are identified by ``id_column`` or by
-    generated IDs naming the original source row (:data:`GENERATED_ID_FORMAT`). The store holds
-    ``seq`` as canonical integer DNA ``(N, sequence_length)``, ``target`` as ``float32``
-    ``(N, 1, C)`` with its kind declared, and ``id`` ``(N,)``. The tracks annotation lists the
+    In both policies rows keep their source order and are identified by `id_column` or by
+    generated IDs naming the original source row (`GENERATED_ID_FORMAT`). The store holds
+    `seq` as canonical integer DNA `(N, sequence_length)`, `target` as `float32`
+    `(N, 1, C)` with its kind declared, and `id` `(N,)`. The tracks annotation lists the
     target columns or the class order. The sequences annotation holds the split variable (role
-    ``split``), :data:`SOURCE_ROW_VARIABLE`, the requested ``annotations`` and the loader geometry
+    `split`), `SOURCE_ROW_VARIABLE`, the requested `annotations` and the loader geometry
     counts. Its provenance records the source fingerprint, the declared columns, the row, sequence,
     target, split, ID and duplicate policies and the counts each produced. It documents what this
     operation did to the table; it does not preserve the table itself or replay edits made before it.
 
-    A generating splitter runs on the retained rows from ``seed`` (stratified by class for a
-    categorical target) and is stored under ``split_name``. Duplicate handling applies to the
+    A generating splitter runs on the retained rows from `seed` (stratified by class for a
+    categorical target) and is stored under `split_name`. Duplicate handling applies to the
     final stored sequences, cropping included. The store is written into a hidden sibling
-    directory and renamed to ``output_path`` only after every write succeeds.
+    directory and renamed to `output_path` only after every write succeeds.
 
     Args:
-        source: The table path, or a :class:`TableSource` already read with :func:`read_table`.
+        source: The table path, or a `TableSource` already read with `read_table()`.
         output_path: New local store path; must not exist.
         species: Species group name.
         sequence_column: Column of sequences.
-        sequence_length: Required exact length (``strict``) or crop/pad length (``configured``), bp.
-        target: :class:`ContinuousTargets` or :class:`CategoricalTarget`.
+        sequence_length: Required exact length (`strict`) or crop/pad length (`configured`), bp.
+        target: `ContinuousTargets` or `CategoricalTarget`.
         splitter: Split strategy.
-        duplicate_sequence_policy: Stored duplicate handling: ``"reject"``, ``"allow"`` (duplicates stay
-            distinct observations; cross-split duplicates are reported) or ``"auto"`` (allowed only at
+        duplicate_sequence_policy: Stored duplicate handling: `"reject"`, `"allow"` (duplicates stay
+            distinct observations; cross-split duplicates are reported) or `"auto"` (allowed only at
             distinct complete coordinates).
         seed: Seed for a generating splitter.
-        preparation: ``"strict"`` or ``"configured"``; see :data:`PREPARATION_MODES`.
+        preparation: `"strict"` or `"configured"`; see `PREPARATION_MODES`.
         split_name: Stored split variable for a generating splitter.
-        id_column: Unique non-blank IDs; ``None`` generates them.
+        id_column: Unique non-blank IDs; `None` generates them.
         annotations: Further source columns to store, by name.
-        delimiter: Field delimiter when ``source`` is a path; see :func:`read_table`.
+        delimiter: Field delimiter when `source` is a path; see `read_table()`.
         description: One line describing the sequences annotation.
         produced_by: Component recorded as the annotations' producer.
-        recipe: Extra JSON provenance recorded under ``recipe`` (for example an assay's policies).
+        recipe: Extra JSON provenance recorded under `recipe` (for example an assay's policies).
 
     Returns:
         The written store's summary.
 
     Raises:
-        FileExistsError: ``output_path`` exists.
+        FileExistsError: `output_path` exists.
         FileNotFoundError: The table does not exist.
-        ValueError: ``preparation`` is unknown; a declared column is missing, clashes with a stored
+        ValueError: `preparation` is unknown; a declared column is missing, clashes with a stored
             name or serves two roles; a row has a malformed sequence, invalid target, unknown label
-            or invalid ID; under ``strict`` a sequence has another length or case, a label has
+            or invalid ID; under `strict` a sequence has another length or case, a label has
             surrounding whitespace or a split value is not canonical; a fold strategy is
             infeasible; a row is assigned twice; or no row is left to export.
     """

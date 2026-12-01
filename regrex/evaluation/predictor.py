@@ -32,20 +32,20 @@ def masked_bin_mean(
     *,
     dtype: type[np.floating] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Average ``(N, output_bins, C)`` values over the valid bins of every row and track.
+    """Average `(N, output_bins, C)` values over the valid bins of every row and track.
 
     Excluded bins may hold NaN or Inf; they are selected out rather than multiplied by
     zero, so they cannot leak into the mean. A row and track without any valid bin has
-    mean ``0`` and count ``0``: callers decide what missing support means, so "no valid
+    mean `0` and count `0`: callers decide what missing support means, so "no valid
     bin" stays distinct from "valid bins that average to zero".
 
     Args:
-        values: ``(N, output_bins, C)`` predictions or targets.
-        mask: ``(N, output_bins, C)`` validity mask; non-zero marks a valid bin.
-        dtype: Accumulation dtype for the sums; ``None`` keeps the dtype of ``values``.
+        values: `(N, output_bins, C)` predictions or targets.
+        mask: `(N, output_bins, C)` validity mask; non-zero marks a valid bin.
+        dtype: Accumulation dtype for the sums; `None` keeps the dtype of `values`.
 
     Returns:
-        ``(means, counts)``: ``(N, C)`` masked means and ``(N, C)`` valid-bin counts.
+        `(means, counts)`: `(N, C)` masked means and `(N, C)` valid-bin counts.
     """
     if values.ndim != 3 or mask.shape != values.shape:
         msg = f"values and mask must share one (N, output_bins, C) shape, got {values.shape} and {mask.shape}"
@@ -64,11 +64,11 @@ def _collapse_to_scalar(
     """Average over the bin dimension with masking to produce (N, C).
 
     Args:
-        tensor: ``(N, output_bins, C)`` array.
-        mask: ``(N, output_bins, C)`` boolean mask.
+        tensor: `(N, output_bins, C)` array.
+        mask: `(N, output_bins, C)` boolean mask.
 
     Returns:
-        ``(N, C)`` bin-averaged values. A row with no valid bin collapses to 0 and is
+        `(N, C)` bin-averaged values. A row with no valid bin collapses to 0 and is
         dropped from NumPy metrics by the evaluator.
     """
     return masked_bin_mean(tensor, mask)[0]
@@ -78,8 +78,8 @@ def _collapse_to_scalar(
 class _PredictionRoute:
     """Connect one dataset species to one model output head.
 
-    ``species`` identifies the nested dataset batch and the result bundle.
-    ``model_head`` selects a named output when ``model.forward`` returns a
+    `species` identifies the nested dataset batch and the result bundle.
+    `model_head` selects a named output when `model.forward` returns a
     mapping. Keeping them separate allows future cross-species routing without
     changing prediction or caching orchestration.
     """
@@ -93,16 +93,16 @@ def _resolve_prediction_routes(model: BaseModel, species_list: list[str] | None)
     """Resolve dataset species, model heads, and ordered track vocabularies.
 
     Args:
-        model: Loaded model whose ``target_names`` declares the vocabularies.
-        species_list: Species requested by the manifest entry, or ``None`` for
+        model: Loaded model whose `target_names` declares the vocabularies.
+        species_list: Species requested by the manifest entry, or `None` for
             single-head evaluation.
 
     Returns:
-        Routes in ``species_list`` order, or one identity-free route for a flat
+        Routes in `species_list` order, or one identity-free route for a flat
         single-species evaluation.
 
     Raises:
-        ValueError: If ``species_list`` is empty, blank, or repeats a species, or
+        ValueError: If `species_list` is empty, blank, or repeats a species, or
             if the model's vocabulary cannot be attributed to the requested heads
             without guessing.
     """
@@ -179,8 +179,8 @@ class _HeadSelectingModel(torch.nn.Module):
 
         Target preparation reads geometry from the model it is handed, so this routing
         wrapper declares the geometry of the model it routes, including geometry an
-        attached head resolves by module type rather than through ``constraints``.
-        ``None`` keeps a one-bin output without declared geometry refused.
+        attached head resolves by module type rather than through `constraints`.
+        `None` keeps a one-bin output without declared geometry refused.
         """
         geometry = model_output_geometry(self.model)
         return None if geometry is None else ModelConstraints(geometry)
@@ -298,11 +298,11 @@ class _PendingHead:
 def _get_eval_dataloader(datamodule: L.LightningDataModule, split: str) -> DataLoader:
     """Get a dataloader for the given split, forcing eval-safe settings.
 
-    Forces ``shuffle=False, drop_last=False`` to avoid silently dropping samples.
+    Forces `shuffle=False, drop_last=False` to avoid silently dropping samples.
 
     Args:
         datamodule: Lightning DataModule instance.
-        split: One of ``"train"``, ``"val"``, ``"test"``.
+        split: One of `"train"`, `"val"`, `"test"`.
 
     Returns:
         DataLoader configured for deterministic evaluation.
@@ -366,21 +366,21 @@ def predict_and_cache(
     """Predict and cache each requested split and head without merging identities.
 
     Args:
-        model: Trained model implementing :class:`BaseModel`.
-        datamodule: Lightning DataModule with ``setup()`` already called.
+        model: Trained model implementing `BaseModel`.
+        datamodule: Lightning DataModule with `setup()` already called.
         entry_name: Identifier for caching.
         splits: List of splits to predict on.
         device: Device to run inference on.
-        cache_dir: Directory for ``.npz`` cache files.
+        cache_dir: Directory for `.npz` cache files.
         species_list: Species/heads to evaluate (None for single-head models).
         use_cache: Whether to load from cache if available.
-        model_reference: Manifest model reference used to load ``model``.
+        model_reference: Manifest model reference used to load `model`.
         data_config: Fully resolved data-module configuration. Cache reuse is
             disabled when omitted because the dataset identity is incomplete.
 
     Returns:
         Bundles ordered by split and species. Single-head runs use split keys;
-        multi-head runs use ``(split, species)`` keys.
+        multi-head runs use `(split, species)` keys.
 
     Raises:
         ValueError: If the requested heads cannot be resolved against the
@@ -465,16 +465,16 @@ def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> 
     directly -- the transform is non-linear, so the mean of un-squashed bins is not the
     un-squashed mean.
 
-    The inverse runs through a :class:`~regrex.data.targets.target_processing.TargetPipeline`, so the
+    The inverse runs through a `TargetPipeline`, so the
     direction and applicable inverses come from each stage's recorded provenance (reverse order,
     with unavailable inverses rejected) rather than being assumed at this call site.
 
     Args:
         bundle: Predictions in the model's target space.
-        transform: Transform whose track axis matches ``bundle.preds``.
+        transform: Transform whose track axis matches `bundle.preds`.
 
     Returns:
-        A new bundle in coverage space; ``mask`` is unchanged.
+        A new bundle in coverage space; `mask` is unchanged.
     """
     pipeline = TargetPipeline([transform])
     # Invalid bins can hold values outside the transform's domain (e.g. negative fill), which the
@@ -498,8 +498,8 @@ def inverse_transform_bundle(bundle: PredBundle, transform: TargetTransform) -> 
 def _require_ordered_targets(dataset: object, route: _PredictionRoute, split: str) -> None:
     """Reject a split whose ordered track vocabulary differs from the routed head's.
 
-    Metrics, caches and reports pair track ``i`` of the targets with track ``i`` of the
-    predictions, so the dataset's ``celltype_names`` must equal the head's ``target_names``
+    Metrics, caches and reports pair track `i` of the targets with track `i` of the
+    predictions, so the dataset's `celltype_names` must equal the head's `target_names`
     in order. Same-width reorderings are refused and nothing here reorders tracks; the
     check runs before inference and before any cached bundle is returned.
     """
@@ -537,7 +537,7 @@ def _require_ordered_targets(dataset: object, route: _PredictionRoute, split: st
 def _species_dataset(dataset: object, species: str | None) -> object:
     """Unwrap a multi-species split dataset down to one species' dataset.
 
-    ``MultiSpecieRandomDataset`` holds a ``datasets`` mapping rather than exposing the
+    `MultiSpecieRandomDataset` holds a `datasets` mapping rather than exposing the
     zarr-backed API itself, so the parameters live one level down.
 
     Raises:
@@ -568,24 +568,24 @@ def resolve_inverse_transform(
     track_names: Sequence[str],
     species: str | None = None,
 ) -> TargetTransform | None:
-    """Resolve an entry's ``inverse_transform`` setting into a transform, or ``None``.
+    """Resolve an entry's `inverse_transform` setting into a transform, or `None`.
 
     Args:
-        spec: ``None`` (report in model space), ``"auto"`` (read the params recorded on the
-            dataset, which is what a zarr built by ``tfr_to_zarr`` or a transformed
-            ``zarr_build`` carries), or an explicit
-            :func:`~regrex.data.targets.target_transforms.build_target_transform` spec.
-        datamodule: Datamodule whose dataset is consulted by ``"auto"``.
+        spec: `None` (report in model space), `"auto"` (read the params recorded on the
+            dataset, which is what a zarr built by `tfr_to_zarr` or a transformed
+            `zarr_build` carries), or an explicit
+            `build_target_transform()` spec.
+        datamodule: Datamodule whose dataset is consulted by `"auto"`.
         split: Split whose dataset to read.
         track_names: Track order of the predictions being scored.
-        species: Species whose dataset holds the parameters. Required by ``"auto"`` on a
+        species: Species whose dataset holds the parameters. Required by `"auto"` on a
             multi-species datamodule, whose split dataset wraps one dataset per species.
 
     Returns:
-        The transform, or ``None`` when ``spec`` is ``None``.
+        The transform, or `None` when `spec` is `None`.
 
     Raises:
-        ValueError: If ``"auto"`` is requested but the dataset records no target-space params.
+        ValueError: If `"auto"` is requested but the dataset records no target-space params.
     """
     if spec is None:
         return None

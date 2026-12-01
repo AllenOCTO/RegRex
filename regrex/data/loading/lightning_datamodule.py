@@ -62,8 +62,8 @@ class ZarrDataModule(L.LightningDataModule):
         """Initialize the data module.
 
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it.
-            mode: ``"single-species"`` or ``"multi-species"``.
+            zarr_root: Dataset directory or the `*.zarr` store inside it.
+            mode: `"single-species"` or `"multi-species"`.
             species: Species name(s) to load.
             split_config: Train/val/test split configuration.
             target_array: Source or published derived target array to load.
@@ -75,8 +75,8 @@ class ZarrDataModule(L.LightningDataModule):
             seed: Random seed for multi-species sampling.
             augmentations: Ordered list of augmentations applied to the train dataset
                 only; val/test are never augmented. Each entry is a bare name (e.g.
-                ``"reverse_complement"``) or a single-key mapping of name to its params
-                (e.g. ``{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}``).
+                `"reverse_complement"`) or a single-key mapping of name to its params
+                (e.g. `{"stochastic_shift": {"max_shift": 4, "p_no_shift": 0.25}}`).
                 See `regrex.data.loading.augmentations` for the registry and
                 `SingleSpecieDataset` for how the list is applied.
             verify_annotations: Verify sequence and tracks annotations once per species
@@ -85,13 +85,13 @@ class ZarrDataModule(L.LightningDataModule):
             validation_certificate: External local certificate path; otherwise discover a sibling certificate.
             validation_timeout: Distributed validation collective timeout in seconds.
             selection: Recorded Data selection; only its named species is subset in multi-species mode.
-            species_batching: How multi-species training batches are formed. ``"paired"``
-                (default) bundles every species in each step and draws ``samples_per_specie``
-                rows of each per epoch. ``"single"`` gives each optimizer step one species and
+            species_batching: How multi-species training batches are formed. `"paired"`
+                (default) bundles every species in each step and draws `samples_per_specie`
+                rows of each per epoch. `"single"` gives each optimizer step one species and
                 uses every training row of every species at most once per epoch, leaving out
                 short tails, in a seeded order shared by all ranks (see
-                `SingleSpecieStepSampler`). ``"single"`` requires
-                ``mode="multi-species"`` and ``samples_per_specie=None``. Validation and test
+                `SingleSpecieStepSampler`). `"single"` requires
+                `mode="multi-species"` and `samples_per_specie=None`. Validation and test
                 loaders are the same in both modes.
         """
         super().__init__()
@@ -167,10 +167,10 @@ class ZarrDataModule(L.LightningDataModule):
     ) -> SingleSpecieDataset | MultiSpecieRandomDataset:
         """Construct the dataset for one split, sharing kwargs across single/multi-species modes.
 
-        Augmentations apply only to the ``"train"`` split; val/test are never augmented.
+        Augmentations apply only to the `"train"` split; val/test are never augmented.
 
         Raises:
-            ValueError: ``self.mode`` is neither ``"single-species"`` nor ``"multi-species"``.
+            ValueError: `self.mode` is neither `"single-species"` nor `"multi-species"`.
         """
         is_train = split == "train"
         common: dict[str, Any] = {
@@ -192,7 +192,7 @@ class ZarrDataModule(L.LightningDataModule):
         raise ValueError(msg)
 
     def begin_validation_run(self) -> None:
-        """Start an explicit run spanning fits; pair with ``end_validation_run()``."""
+        """Start an explicit run spanning fits; pair with `end_validation_run()`."""
         self._run_validation = None
         self._validation_run_active = True
         self._validation_run_managed = True
@@ -251,7 +251,7 @@ class ZarrDataModule(L.LightningDataModule):
         are unsupported.
 
         Args:
-            stage: ``"fit"``/``"train"``, ``"test"``, or ``None`` (both).
+            stage: `"fit"`/`"train"`, `"test"`, or `None` (both).
         """
         if stage == "fit":
             stage = "train"
@@ -322,10 +322,10 @@ class ZarrDataModule(L.LightningDataModule):
 
     @property
     def input_length(self) -> int:
-        """Model input length in bp of the training split (available after :meth:`setup`).
+        """Model input length in bp of the training split (available after `setup()`).
 
         Raises:
-            RuntimeError: If called before ``setup(stage="train")``.
+            RuntimeError: If called before `setup(stage="train")`.
             ValueError: If multi-species training datasets disagree on the length.
         """
         if self.train_dataset is None:
@@ -345,7 +345,7 @@ class ZarrDataModule(L.LightningDataModule):
         """Create train dataloader.
 
         Returns:
-            Configured ``DataLoader`` for the training split.
+            Configured `DataLoader` for the training split.
         """
         if self.mode == "single-species":
             return DataLoader(
@@ -388,7 +388,7 @@ class ZarrDataModule(L.LightningDataModule):
 
         Raises:
             ValueError: The trainer accumulates gradients over several batches, or wraps the model
-                in DDP without ``find_unused_parameters`` or with ``static_graph`` (other species'
+                in DDP without `find_unused_parameters` or with `static_graph` (other species'
                 heads get no gradient, and which ones changes per step).
         """
         assert isinstance(self.train_dataset, MultiSpecieRandomDataset)
@@ -437,7 +437,7 @@ class ZarrDataModule(L.LightningDataModule):
         """Create validation dataloader.
 
         Returns:
-            Configured ``DataLoader`` for the validation split, or ``None`` if no val dataset.
+            Configured `DataLoader` for the validation split, or `None` if no val dataset.
         """
         if self.val_dataset is None:
             return None
@@ -470,7 +470,7 @@ class ZarrDataModule(L.LightningDataModule):
         """Create test dataloader.
 
         Returns:
-            Configured ``DataLoader`` for the test split, or ``None`` if no test dataset.
+            Configured `DataLoader` for the test split, or `None` if no test dataset.
         """
         if self.test_dataset is None:
             return None
@@ -501,7 +501,7 @@ class ZarrDataModule(L.LightningDataModule):
 
 
 class EnformerDataModule(ZarrDataModule):
-    """Deprecated alias for :class:`ZarrDataModule`."""
+    """Deprecated alias for `ZarrDataModule`."""
 
     def __init__(self, *args, **kwargs) -> None:
         warnings.warn(
