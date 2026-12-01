@@ -3,6 +3,7 @@ name: Run Tutorials on Beaker
 # Executes every cpu and gpu tutorial for a PR head and publishes the rendered site at
 # /previews/pr-N/, replacing the source-only preview from Validate Tutorials.
 # Runs on every push to a same-repository PR labelled `docs-preview`, or on dispatch.
+# Both execution and publication wait for approval through their environments.
 on:
   pull_request:
     types: [labeled, opened, reopened, synchronize]
@@ -122,6 +123,8 @@ jobs:
     name: Execute tutorials on Beaker
     needs: resolve
     if: needs.resolve.outputs.current == 'true'
+    environment:
+      name: tutorial-compute
     # One run per PR at a time. A newer push replaces a pending run instead of
     # cancelling the running one, which would leave its Beaker job running unwatched.
     concurrency:
@@ -210,6 +213,8 @@ jobs:
     name: Publish PR tutorial preview
     needs: [resolve, execute]
     if: needs.execute.result == 'success'
+    environment:
+      name: tutorial-preview
     concurrency:
       group: docs-preview-pr-${{ needs.resolve.outputs.pr_number }}
       cancel-in-progress: false

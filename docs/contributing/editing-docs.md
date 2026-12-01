@@ -406,7 +406,7 @@ Every pull request from a branch in this repository gets its own documentation s
 | What you want | What to do | What the preview shows |
 |---------------|------------|------------------------|
 | Check pages, navigation, and tutorial text | Push to the PR | Source-only site: every page, tutorials without outputs |
-| Check that tutorials run and their outputs | Add the `docs-preview` label | Executed site: outputs for every `cpu` and `gpu` tutorial |
+| Check that tutorials run and their outputs | Add the `docs-preview` label, then get the run approved | Executed site: outputs for every `cpu` and `gpu` tutorial |
 
 A bot comment on the PR links the preview and names the commit it was built from.
 Each later push updates the same comment and the same URL. Closing or merging the PR
@@ -418,7 +418,8 @@ private site requires GitHub sign-in.
 converted but not executed.
 
 **Executed preview.** With the `docs-preview` label, every push also runs **Run
-Tutorials on Beaker**. The executed site replaces the source-only one at the same
+Tutorials on Beaker**. A maintainer approves each run twice: before it uses Beaker
+(`tutorial-compute`) and before it publishes (`tutorial-preview`). The executed site replaces the source-only one at the same
 URL, usually after the source-only preview appears. A source-only build never
 replaces an executed build of the same commit. Tutorials classified as `blocked`
 or `manual` keep an explicit non-executed notice. Remove the label when the
@@ -493,9 +494,13 @@ credentials.
 1. Store the read-only Beaker token as the repository secret `BEAKER_TOKEN_TEMP`.
 2. Create the `docs-preview` label.
 
+3. Create the `tutorial-compute` and `tutorial-preview` environments with required
+   reviewers.
+
 Previews run only for branches in this repository, whose authors can already use
-repository secrets in pull-request workflows. Adding the label is the opt-in for
-Beaker compute; no deployment approval is required.
+repository secrets in pull-request workflows. Adding the label requests Beaker
+compute; a reviewer on the `tutorial-compute` environment approves it, and a
+reviewer on `tutorial-preview` approves publishing the result.
 
 The result dataset contains:
 
