@@ -19,7 +19,7 @@ uv sync --group dev
 uv run pre-commit install
 ```
 
-Optional dependency groups are defined in `pyproject.toml`. Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --group notebooks` for tutorials.
+Optional dependency groups and the `notebooks` extra are defined in `pyproject.toml`. Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --extra notebooks` for tutorials.
 
 ## Branch and pull-request workflow
 

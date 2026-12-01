@@ -431,9 +431,9 @@ For multi-model generation the preset is applied to every model; override indivi
 To run it as a notebook:
 
 ```bash
-uv sync --group notebooks
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks/dilated_cnn_inference.ipynb
 ```
 
 See `regrex.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.

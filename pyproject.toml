@@ -52,6 +52,7 @@ dependencies = [
 [project.optional-dependencies]
 notebooks = [
     "ipykernel>=6.30.1",
+    "ipywidgets>=8.1.7",  # live training progress bars in Jupyter
     "jupyterlab>=4.4",
     "jupytext>=1.19.1",
     "nbformat>=5.10.4",
@@ -120,13 +121,6 @@ dev = [
     "types-pyyaml>=6.0.12.20250915",
     "nvitop>=1.6.2",
     "pytest-xdist>=3.8.0",
-]
-notebooks = [
-    { include-group = "tutorials" },
-    "ipynbname>=2025.8.0.0",
-    "ipywidgets>=8.1.7",
-    "jupyter>=1.1.1",
-    "notebook>=7.4.7",
 ]
 docs = [
     { include-group = "tutorials" },

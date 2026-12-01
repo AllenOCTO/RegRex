@@ -67,7 +67,7 @@ def test_tutorials_command_uses_mounted_source_archive() -> None:
     assert command.index("execute --execution cpu") < command.index("execute --execution gpu")
     assert "REGREX_TUTORIAL_OUTPUT_DIR=/output/tutorial-files" in command
     assert "ENABLE_GIT_REVISION_DATE=false" in command
-    assert "uv sync --group docs --group notebooks" in command
+    assert "uv sync --group docs --extra notebooks" in command
     assert "pytest" not in command
     assert "TOKEN" not in command
     assert "git clone" not in command
