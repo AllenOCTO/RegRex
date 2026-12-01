@@ -721,6 +721,28 @@ class _DeviceRecordingModel(ConvScalarModel):
 
 
 class TestDevice:
+    def test_validation_forwards_run_on_the_requested_device(self, acgt_onehot: torch.Tensor):
+        """Runs without a GPU: torch's data-free ``meta`` device stands in for a device that is not the CPU.
+
+        tangermeme cannot score on ``meta``, so the run is stopped where tangermeme takes over;
+        every forward before that point is one of the adapter's own validation forwards.
+        """
+
+        class _ReachedTangermeme(Exception):
+            pass
+
+        def stop(**_kwargs):
+            raise _ReachedTangermeme
+
+        torch.manual_seed(0)
+        model = _DeviceRecordingModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+
+        with patch.object(attribution_module, "_tangermeme_deep_lift_shap", stop), pytest.raises(_ReachedTangermeme):
+            deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="meta")
+
+        assert model.seen_devices, "no validation forward ran"
+        assert set(model.seen_devices) == {"meta"}
+
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
     def test_cpu_model_is_never_run_on_the_cpu_when_cuda_is_requested(self, acgt_onehot: torch.Tensor):
         """The validation probes run after the move to the requested device, not before it."""
