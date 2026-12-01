@@ -60,6 +60,7 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
         "# [Companion](../companion/#section) [Guide](../../../guides/training/#multi-gpu-training)\n"
         "# [API](../../../api/utils/) [External](https://example.com/) [Anchor](#section)\n"
         "# [Installation](../../../getting-started/installation/) [Unknown](../unknown/)\n"
+        "# ![Figure](../../../assets/figure.png)\n"
         "# %%\n"
         'text = "[Companion](../companion/)"\n'
     )
@@ -75,6 +76,9 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
     assert "[External](https://example.com/)" in notebook.cells[0].source
     assert "[Anchor](#section)" in notebook.cells[0].source
     assert "[Installation](https://reimagined-lamp-kznyv6q.pages.github.io/dev/getting-started/installation/)" in (
+        notebook.cells[0].source
+    )
+    assert "![Figure](https://reimagined-lamp-kznyv6q.pages.github.io/dev/assets/figure.png)" in (
         notebook.cells[0].source
     )
     assert "[Unknown](../unknown/)" in notebook.cells[0].source
@@ -347,7 +351,7 @@ assert "nbclient" not in sys.modules
                 if link.startswith(tutorials.DOCS_URL):
                     assert parsed.path.startswith("/dev/"), link
                     page = ROOT / "docs" / parsed.path.removeprefix("/dev/")
-                    assert page.with_suffix(".md").is_file() or (page / "index.md").is_file(), link
+                    assert page.with_suffix(".md").is_file() or (page / "index.md").is_file() or page.is_file(), link
                 elif not parsed.netloc and parsed.path.endswith(".ipynb"):
                     assert (path.parent / parsed.path).is_file(), (path.name, link)
     attribution = nbformat.read(output / layout["gradient_attribution"], as_version=4)

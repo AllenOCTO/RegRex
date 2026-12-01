@@ -6,10 +6,12 @@ in place of the real ones, so these tests cover the bundle mechanics only.
 
 from __future__ import annotations
 
+import errno
 import gzip
 import hashlib
 import importlib.util
 import io
+import os
 import zipfile
 from pathlib import Path
 from types import ModuleType
@@ -112,11 +114,41 @@ def test_published_version_is_never_overwritten(bundle: ModuleType, tmp_path: Pa
     assert (out / "README.md").read_text() == "published"
 
 
-def test_served_licence_must_match_its_pin(bundle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_build_leaves_output_reusable(
+    bundle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pinned = bundle.LICENSE_SHA256
     monkeypatch.setattr(bundle, "LICENSE_SHA256", "0" * 64)
     with pytest.raises(ValueError, match="pinned licence"):
         bundle.build_bundle(tmp_path / "v1", ["HepG2"])
-    assert not (tmp_path / "v1" / "LICENSE.human_legnet").exists()
+    assert not (tmp_path / "v1").exists()
+
+    monkeypatch.setattr(bundle, "LICENSE_SHA256", pinned)
+    bundle.build_bundle(tmp_path / "v1", ["HepG2"])
+    assert (tmp_path / "v1" / "LICENSE.human_legnet").exists()
+
+
+def test_failed_publication_leaves_output_reusable(
+    bundle: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output_dir = tmp_path / "v1"
+    output_dir.mkdir()
+    rename = os.rename
+
+    def full_destination(src: str | Path, dst: str | Path) -> None:
+        if Path(dst) == output_dir or Path(dst).parent == output_dir:
+            raise OSError(errno.ENOSPC, "No space left on device", str(dst))
+        rename(src, dst)
+
+    monkeypatch.setattr(os, "rename", full_destination)
+    with pytest.raises(OSError, match="No space left"):
+        bundle.build_bundle(output_dir, ["HepG2"])
+    assert not output_dir.exists() or not any(output_dir.iterdir())
+    assert [path.name for path in tmp_path.iterdir() if path != output_dir] == []
+
+    monkeypatch.setattr(os, "rename", rename)
+    bundle.build_bundle(output_dir, ["HepG2"])
+    assert (output_dir / "SHA256SUMS").exists()
 
 
 def test_duplicate_measured_ids_are_refused(bundle: ModuleType) -> None:

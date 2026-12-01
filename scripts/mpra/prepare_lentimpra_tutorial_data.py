@@ -239,19 +239,29 @@ def write_readme(output_dir: Path, facts: list[dict[str, Any]], prepare: ModuleT
 
 
 def build_bundle(output_dir: Path, cell_types: list[str]) -> list[dict[str, Any]]:
-    """Write the bundle for ``cell_types`` into the new or empty ``output_dir``; return per-cell facts."""
+    """Write the bundle for ``cell_types`` into the new or empty ``output_dir``; return per-cell facts.
+
+    The bundle is built in a temporary directory beside ``output_dir`` and published with one
+    directory rename once every file succeeds, so a failed build or publication leaves
+    ``output_dir`` reusable.
+    """
     if output_dir.exists() and any(output_dir.iterdir()):
         msg = f"{output_dir} is not empty; a published version never changes, write the next version elsewhere"
         logger.error(msg)
         raise FileExistsError(msg)
-    output_dir.mkdir(parents=True, exist_ok=True)
     prepare = _load_prepare_script()
-    with tempfile.TemporaryDirectory() as tmp:
-        facts = [build_cell_type(prepare, cell, Path(tmp), output_dir) for cell in cell_types]
-    write_license(prepare, output_dir)
-    names = sorted(path.name for path in output_dir.iterdir())
-    (output_dir / "SHA256SUMS").write_text("".join(f"{_sha256(output_dir / name)}  {name}\n" for name in names))
-    write_readme(output_dir, facts, prepare)
+    output_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output_dir.parent, prefix=f".{output_dir.name}.") as tmp:
+        staging = Path(tmp) / "bundle"
+        staging.mkdir()
+        write_license(prepare, staging)
+        facts = [build_cell_type(prepare, cell, Path(tmp), staging) for cell in cell_types]
+        names = sorted(path.name for path in staging.iterdir())
+        (staging / "SHA256SUMS").write_text("".join(f"{_sha256(staging / name)}  {name}\n" for name in names))
+        write_readme(staging, facts, prepare)
+        if output_dir.exists():
+            output_dir.rmdir()
+        staging.rename(output_dir)
     logger.info("Wrote %s, SHA256SUMS and README.md to %s", ", ".join(names), output_dir)
     return facts
 
