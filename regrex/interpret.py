@@ -12,24 +12,24 @@ Runs one interpretation method per invocation. Available methods:
 Usage examples:
 
     # Gradient-based contribution scores
-    uv run regrex-interpret \\
+    uv run python regrex/interpret.py \\
         method=contributions \\
         data.file_path=my_enhancers.tsv \\
         method.n_sequences=10
 
     # Seqlet discovery with tangermeme
-    uv run regrex-interpret \\
+    uv run python regrex/interpret.py \\
         method=seqlets \\
         data.file_path=my_enhancers.tsv \\
         method.motifs_file=data/motifs/JASPAR2024.meme
 
     # Saturation mutagenesis
-    uv run regrex-interpret \\
+    uv run python regrex/interpret.py \\
         method=saturation_mutagenesis \\
         data.file_path=my_enhancers.tsv
 
     # Contribution scores from a FASTA file
-    uv run regrex-interpret \\
+    uv run python regrex/interpret.py \\
         method=contributions \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa

@@ -105,11 +105,12 @@ configuration behind a result. Set it up before following a tutorial that logs r
     WANDB_API_KEY=your-wandb-api-key
     ```
 
-3. Choose a W&B account or team and project that you can write to. For training and
-   generation CLI runs, set `logger.entity=your-account-or-team logger.project=your-project` in
-   addition to the tutorial's model and data settings. The bundled logger sets no
-   entity, so runs go to `WANDB_ENTITY` when it is set in `.env`, otherwise to your
-   account's default entity. In Python training tutorials, set the tutorial's
+3. Choose a W&B account or team and project that you can write to. For training CLI
+   runs, set `logger.entity=your-account-or-team logger.project=your-project` in
+   addition to the tutorial's model and data settings. The bundled training logger
+   names the `RegRex` team; change it if you do not have access. For generation,
+   set `WANDB_ENTITY=your-account-or-team` in `.env` and use `logger.project` to
+   choose the project. In Python training tutorials, set the tutorial's
    `wandb_entity` and `wandb_project` variables.
 
 The training and generation CLI entrypoints load `.env` automatically. To make
@@ -153,7 +154,7 @@ regrex-train --config-name config_finetune --cfg job
 ```
 
 Omit `--cfg job` to train after supplying the required data/model settings.
-In a checkout, use `uv run regrex-train`.
+In a checkout, use `uv run regrex-train` or `uv run python regrex/train.py`.
 Select groups with overrides such as `data=demo/single_species datamodule=demo/default`.
 A `conf/` directory in the working directory is never selected implicitly.
 
@@ -197,27 +198,21 @@ Use `--config-path /absolute/path/to/complete_conf` only to **replace** the main
 configuration root with a complete configuration tree. It does not keep packaged
 defaults available automatically.
 
-## Optional dependencies
+## Dependency groups
 
-Install only what you need. **Extras** are part of the package, so they work with
-both pip and uv; **groups** exist only in a source checkout. With pip, name the extra
-in the requirement from [From GitHub](#from-github-into-your-own-project), for example
-`pip install "regrex-bio[s3] @ git+https://github.com/AllenOCTO/RegRex.git@main"`.
+Dependencies are organized into groups so you only install what you need:
 
-| Extra | Checkout command | What it adds |
-|-------|------------------|--------------|
+The `notebooks` **extra** above works with GitHub package installs.
+The groups below are for working inside a source checkout; they are not pip extras.
+
+| Group | Command | What it adds |
+|-------|---------|-------------|
 | *(core)* | `uv sync` | PyTorch, Lightning, Hydra, W&B, model packages |
-| `notebooks` | `uv sync --extra notebooks` | Jupyter and tutorial downloads |
-| `s3` | `uv sync --extra s3` | boto3 + s3fs, for `s3://` checkpoints and Zarr stores |
-| `gcs` | `uv sync --extra gcs` | gcsfs, for `gs://` published TFRecords |
-| `tf` | `uv sync --extra tf` | TensorFlow, to read published TFRecords |
-| `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
-
-| Group (checkout only) | Command | What it adds |
-|-----------------------|---------|--------------|
 | `dev` | `uv sync --group dev` | pytest, ruff, mypy, pre-commit |
 | `docs` | `uv sync --group docs` | MkDocs, mkdocstrings |
-| `crested` | `uv sync --group crested` | CREsted + TensorFlow, for porting CREsted models |
+| `s3` | `uv sync --group s3` | boto3 + s3fs, for loading checkpoints from `s3://` |
+| `crested` | `uv sync --group crested` | CREsted + TensorFlow |
+| `flash-attn` | Two-stage install below | FlashAttention kernels for Borzoi |
 
 Combine groups and extras in one command:
 
@@ -227,46 +222,30 @@ uv sync --group dev --extra notebooks
 
 !!! warning "FlashAttention requires a two-stage install"
     `flash-attn` is compiled against the installed PyTorch version, so install core
-    dependencies before selecting its extra:
+    dependencies before selecting its group:
 
     ```bash
     uv sync
-    uv sync --extra flash-attn
-    ```
-
-    With pip, install RegRex first, then the build tools, then repeat the install with
-    the extra and `--no-build-isolation` so flash-attn builds against that PyTorch.
-    Without isolation, pip builds RegRex with the environment's own `hatchling`, and
-    flash-attn compiles in parallel only when `ninja` is already installed:
-
-    ```bash
-    pip install "regrex-bio @ git+https://github.com/AllenOCTO/RegRex.git@main"
-    pip install hatchling "ninja>=1.11.1"
-    pip install --no-build-isolation "regrex-bio[flash-attn] @ git+https://github.com/AllenOCTO/RegRex.git@main"
+    uv sync --group flash-attn
     ```
 
     This requires a CUDA development environment with `nvcc`; alternatively, use the
     dedicated [flash-attn Docker image](../infrastructure/docker.md#optional-flash-attn-image).
 
 !!! note "Only needed for S3"
-    The `s3` extra is required to load checkpoints from `s3://` URIs (via
-    `load_model`) or to read Zarr datasets hosted on S3. Without it, those paths
-    raise an error telling you to install the extra. Loading from HuggingFace
-    or local files needs no extra.
-
-!!! note "PyTorch CUDA build"
-    In a checkout, uv installs PyTorch's CUDA 12.8 build on Linux and Windows. pip
-    installs PyPI's default PyTorch build; to choose another CUDA build, install
-    PyTorch first from [pytorch.org](https://pytorch.org/get-started/locally/).
+    The `s3` group is required to load checkpoints from `s3://` URIs (via
+    `load_model`) or to read zarr datasets hosted on S3. Without it, those paths
+    raise an error telling you to install the group. Loading from HuggingFace
+    or local files needs no extra group.
 
 !!! note "No need for `crested` group"
     The `crested` group is used for porting CREsted models to RegRex. It requires TensorFlow and is not needed for training or inference with the built-in PyTorch models, so most users can skip it.
 
-You can install all general-purpose groups and extras while excluding the special
-framework and source-build ones with:
+You can install all general-purpose groups while excluding the special framework and
+source-build groups with:
 
 ```bash
-uv sync --all-groups --no-group crested --all-extras --no-extra flash-attn --no-extra tf
+uv sync --all-groups --no-group crested --no-group flash-attn
 ```
 
 ## Verify installation

@@ -206,7 +206,7 @@ input_length: 1000
 ### Step 4: Use it
 
 ```bash
-uv run regrex-train model=my_model data=your_data name=test
+uv run python regrex/train.py model=my_model data=your_data name=test
 ```
 
 ### Step 4b: Register in the model zoo (optional, recommended)

@@ -19,7 +19,7 @@ uv sync --group dev
 uv run pre-commit install
 ```
 
-Optional extras (user-facing, pip-installable) and dependency groups (checkout-only) are defined in `pyproject.toml`; see [Optional dependencies](docs/getting-started/installation.md#optional-dependencies). Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --extra notebooks` for tutorials.
+Optional dependency groups and the `notebooks` extra are defined in `pyproject.toml`. Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --extra notebooks` for tutorials.
 
 ## Branch and pull-request workflow
 

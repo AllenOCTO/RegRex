@@ -76,7 +76,7 @@ jobs:
 
     - name: Install dependencies
       run: |
-        uv sync --group dev --extra s3
+        uv sync --group dev --group s3
 
     - name: Show runner resources
       run: |

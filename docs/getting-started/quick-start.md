@@ -93,18 +93,16 @@ RegRex uses [Hydra](https://hydra.cc/) for configuration. Each entry point has a
 
 | Entry point | Default config | Purpose |
 |-------------|---------------|---------|
-| `regrex-train` | `conf/config_train.yaml` | Train from scratch |
-| `regrex-train --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
-| `regrex-inference` | `conf/config_inference.yaml` | Extract embeddings |
-| `regrex-interpret` | `conf/config_interpret.yaml` | Run contributions and other interpretation methods |
-| `regrex-generate` | `conf/config_generate.yaml` | Generate sequences |
-| `regrex-evaluate` | `conf/config_evaluate.yaml` | Benchmark models from an evaluation manifest |
-| `regrex-variant-effects` | `conf/config_variant_effects.yaml` | Score variant effects |
+| `regrex/train.py` | `conf/config_train.yaml` | Train from scratch |
+| `regrex/train.py --config-name config_finetune` | `conf/config_finetune.yaml` | Finetune pretrained models |
+| `regrex/inference.py` | `conf/config_inference.yaml` | Extract embeddings |
+| `regrex/interpret.py` | `conf/config_interpret.yaml` | Run contributions and other interpretation methods |
+| `regrex/generate.py` | `conf/config_generate.yaml` | Generate sequences |
 
 Override any parameter on the command line:
 
 ```bash
-uv run regrex-train \
+uv run python regrex/train.py \
     data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     learning_rate=1e-4 \
@@ -120,7 +118,7 @@ the same group replaces the earlier one.
 
 ```text
 # Switch model architecture. DilatedCNN predicts one output bin, so it also needs the
-# scalar task and a scalar dataset (the bundled scalar toy store; see the training guide).
+# scalar task and a scalar dataset (build the toy store first; see the training guide).
 model=dilated_cnn task=peak_regression_poisson data=demo/single_species_scalar_output
 
 # Switch dataset
@@ -130,8 +128,9 @@ data=demo/single_species datamodule=demo/default
 scheduler=linear_warmup_linear_decay
 ```
 
-The scalar toy store ships with the repository; see
-[DilatedCNN training](../guides/training.md#dilatedcnn).
+The scalar toy store is built with
+`uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species_scalar_output`;
+see [DilatedCNN training](../guides/training.md#dilatedcnn).
 Available configs are in subdirectories of `conf/` (e.g., `conf/model/`, `conf/data/`, `conf/scheduler/`).
 
 ### Using your own config directory
@@ -140,7 +139,7 @@ The `conf/` directory in this repo contains only example and generic configs.
 For your experiments, maintain your own config directory and point Hydra to it:
 
 ```bash
-uv run regrex-train \
+uv run python regrex/train.py \
     hydra.searchpath=[file:///path/to/my/configs] \
     data=my_dataset \
     model=my_model \
@@ -181,7 +180,7 @@ Output directory pattern depends on the entry point:
 ### 1) Training
 
 ```bash
-uv run regrex-train \
+uv run python regrex/train.py \
     data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     name=quick_train
@@ -190,7 +189,7 @@ uv run regrex-train \
 ### 2) Inference
 
 ```bash
-uv run regrex-inference \
+uv run python regrex/inference.py \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     data.sequence_column=sequence \
@@ -201,7 +200,7 @@ uv run regrex-inference \
 ### 3) Generation (single model)
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_example \
     model=enformer_pretrained \
     loss@generator.method_params.output_loss=poisson \
@@ -214,7 +213,7 @@ Multi-model generation uses multiple oracle models simultaneously.
 An included example uses two DilatedCNN models from HuggingFace Hub:
 
 ```bash
-uv run regrex-generate \
+uv run python regrex/generate.py \
     generator=ledidi_multi_model_example \
     loss@generator.method_params.input_loss=l1 \
     loss@generator.method_params.output_loss=poisson \

@@ -3,7 +3,7 @@
     63,
     196608
   ],
-  "data_type": "int8",
+  "data_type": "uint8",
   "chunk_grid": {
     "name": "regular",
     "configuration": {
@@ -33,9 +33,7 @@
       }
     }
   ],
-  "attributes": {
-    "shift_pad": 0
-  },
+  "attributes": {},
   "zarr_format": 3,
   "node_type": "array",
   "storage_transformers": []

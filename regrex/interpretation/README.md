@@ -52,27 +52,27 @@ Best for:
 #   TTGGTTGGTTGG...
 
 # Compute contributions with gradient-based methods (fast, works for any model)
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
   method.algorithm=saliency
 
 # Or use tangermeme backend (more robust for Enformer, requires more compute)
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=tangermeme \
   method.n_shuffles=20
 
 # Discover sequence patterns
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=seqlets \
   method.motifs_file=data/motifs.meme
 
 # Visualize genomic regions with annotations (requires chrom, start, end columns)
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=regions.tsv \
   method=genomic_region \
   method.gtf_file=genes.gtf \
@@ -85,7 +85,7 @@ uv run regrex-interpret \
 UMAP is enabled by default; t-SNE and PCA can be enabled independently.
 
 ```bash
-uv run regrex-inference \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   method=embeddings \
   method.pca.enabled=true
@@ -162,33 +162,33 @@ Sequences → DeepLiftShap → Attributions → Seqlet discovery → JASPAR matc
 
 ```bash
 # Run methods in separate invocations — one method per run
-uv run regrex-inference \
+uv run python regrex/inference.py \
   data.file_path=sequences.tsv \
   method=embeddings
 
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions
 
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=seqlets
 
 # Use synthetic data for testing
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data=inference/synthetic \
   data.n_sequences=10 \
   method=contributions
 
 # Load from zarr genome dataset
-uv run regrex-inference \
+uv run python regrex/inference.py \
   data=inference/zarr \
   data.zarr_root=/path/to/dataset.zarr \
   data.test_chroms=[chr1,chr3] \
   method=embeddings
 
 # Load from a FASTA file
-uv run regrex-inference \
+uv run python regrex/inference.py \
   data=inference/fasta \
   data.file_path=sequences.fa \
   method=embeddings
@@ -589,20 +589,20 @@ Genomic visualization settings belong under `method.visualization`.
 
 ```bash
 # Adjust attribution shuffles
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=tangermeme \
   method.n_shuffles=10
 
 # Test different motifs
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=marginalization \
   'method.motifs=[GATAA,TACAGT,CAGCTG]'
 
 # Synthetic-sequence example with custom motifs and positions
-uv run regrex-interpret --config-name=example_marginalization
+uv run python regrex/interpret.py --config-name=example_marginalization
 ```
 
 The marginalization example composes the same method preset and overrides only its
@@ -621,13 +621,13 @@ selected track is explained separately.
 
 ```bash
 # Analyze specific tracks
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   'method.targets=[0,5,10]'
 
 # Explain every track whose name matches (Enformer names use _ for spaces and colons)
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   'method.targets=DNASE_K562'
@@ -799,7 +799,7 @@ TTGGTTGGTTGGTTGGTTGGTTGG...
 
 ```bash
 # Gradient-based contributions (fast, model-agnostic)
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=gradient \
@@ -808,7 +808,7 @@ uv run regrex-interpret \
   method.n_sequences=10
 
 # Tangermeme-based contributions (robust, Enformer-optimized)
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=contributions \
   method.backend=tangermeme \
@@ -820,7 +820,7 @@ uv run regrex-interpret \
 ### Seqlet discovery
 
 ```bash
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=sequences.tsv \
   method=seqlets \
   method.target_idx=0 \
@@ -833,7 +833,7 @@ uv run regrex-interpret \
 
 ```bash
 # Requires TSV with columns: sequence, chrom, start, end
-uv run regrex-interpret \
+uv run python regrex/interpret.py \
   data.file_path=genomic_regions.tsv \
   method=genomic_region \
   method.target_track=0 \

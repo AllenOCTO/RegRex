@@ -4,7 +4,7 @@
 # and 0.0 in K562, using pretrained Enformer as the oracle.
 #
 # Usage:
-#   uv run regrex-generate \
+#   uv run python regrex/generate.py \
 #       generator=ledidi_example \
 #       model=enformer_pretrained \
 #       loss@generator.method_params.output_loss=poisson

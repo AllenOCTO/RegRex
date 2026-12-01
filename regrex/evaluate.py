@@ -15,9 +15,9 @@ pipeline (defaulting to `stage1` when omitted):
 
 Usage:
 
-    uv run regrex-evaluate
-    uv run regrex-evaluate eval=example device=cuda:0
-    uv run regrex-evaluate eval=validated_enhancers_motor_cortex
+    uv run python regrex/evaluate.py
+    uv run python regrex/evaluate.py eval=example device=cuda:0
+    uv run python regrex/evaluate.py eval=validated_enhancers_motor_cortex
 """
 
 from pathlib import Path

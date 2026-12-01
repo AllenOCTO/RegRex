@@ -1,29 +1,6 @@
 {
-  "attributes": {
-    "regrex_dataset_schema_version": 2,
-    "regrex_annotations": {
-      "entries": [
-        {
-          "species": "Homo_sapiens",
-          "axis": "sequences",
-          "path": "Homo_sapiens/annotations/sequences/292826ae769f4d0589402da7b97d6b14",
-          "n_rows": 63,
-          "sha256": "d9bdac38cba07c0c41d7da8b09e848bb070fee93531fa327ac0df86e77544167",
-          "produced_by": "regrex.data.preparation.zarr_build.write_species",
-          "regrex_version": "0.5.0"
-        },
-        {
-          "species": "Homo_sapiens",
-          "axis": "tracks",
-          "path": "Homo_sapiens/annotations/tracks/39761bcae5e14798ba3b88b04eddb28f",
-          "n_rows": 2,
-          "sha256": "f82581c2978eb2f04185216ba93a85254d566391733a4453556c512e43af1b92",
-          "produced_by": "regrex.data.preparation.zarr_build.write_species",
-          "regrex_version": "0.5.0"
-        }
-      ]
-    }
-  },
+  "attributes": {},
   "zarr_format": 3,
+  "consolidated_metadata": null,
   "node_type": "group"
 }

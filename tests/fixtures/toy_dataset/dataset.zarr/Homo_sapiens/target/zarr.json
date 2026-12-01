@@ -39,11 +39,11 @@
     }
   ],
   "attributes": {
-    "target_mode": "central_window",
-    "target_length": 196608,
-    "bin_size": 128,
-    "target_alignment": "bin_grid",
-    "sequence_length": 196608
+    "celltype_names": [
+      "celltype_A",
+      "celltype_B"
+    ],
+    "n_celltypes": 2
   },
   "zarr_format": 3,
   "node_type": "array",

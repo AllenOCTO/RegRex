@@ -3,7 +3,7 @@
 # This demonstrates the marginalization method with synthetic sequence generation.
 #
 # Usage:
-#   uv run regrex-interpret --config-name=example_marginalization
+#   uv run python regrex/interpret.py --config-name=example_marginalization
 
 defaults:
   - config_interpret

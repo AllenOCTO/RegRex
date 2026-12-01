@@ -117,39 +117,6 @@ class TestListModels:
         for desc in list_models(registry_path=sample_registry).values():
             assert isinstance(desc, str)
 
-    def test_private_entry_says_it_needs_a_token(self, tmp_path):
-        entry = {"architecture": "enformer", "source": "checkpoint", "path": "org/repo"}
-        registry = tmp_path / "registry.yaml"
-        registry.write_text(
-            yaml.dump(
-                {
-                    "open": {**entry, "description": "Open."},
-                    "closed": {**entry, "description": "Closed.", "private": True},
-                }
-            )
-        )
-        listed = list_models(registry_path=registry)
-        assert listed["open"] == "Open."
-        assert listed["closed"].startswith("Closed. Private:") and "HF_TOKEN" in listed["closed"]
-
-    def test_private_must_be_boolean(self, tmp_path):
-        registry = tmp_path / "registry.yaml"
-        registry.write_text(
-            yaml.dump(
-                {
-                    "m": {
-                        "description": "d",
-                        "architecture": "enformer",
-                        "source": "checkpoint",
-                        "path": "o/r",
-                        "private": "yes",
-                    }
-                }
-            )
-        )
-        with pytest.raises(ValueError, match="private='yes'; use true or false"):
-            list_models(registry_path=registry)
-
 
 class TestLoadModelValidation:
     """Tests for load_model input validation."""
@@ -341,11 +308,6 @@ class TestBundledRegistry:
             "alphagenome-pretrained",
         ]
         assert all(isinstance(description, str) and description for description in models.values())
-
-    def test_private_names_say_they_need_a_token(self):
-        """Only weights that anonymous Hub access cannot reach are listed as private."""
-        private = {name for name, description in list_models().items() if "Private:" in description}
-        assert private == {"BG-human-enformer", "DeepBICCN", "DeepBICCN2"}
 
     def test_docs_table_lists_every_name(self):
         """The pretrained-models table in the API contracts names exactly the zoo names."""

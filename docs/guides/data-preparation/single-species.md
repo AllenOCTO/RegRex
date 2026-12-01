@@ -695,7 +695,7 @@ then builds a narrow scalar store and a wide binned store:
 
 ```bash
 uv run python scripts/create_toy_dataset.py --output-dir toy_dataset
-uv run regrex-train data=demo/narrow datamodule=demo/synthetic \
+uv run python regrex/train.py data=demo/narrow datamodule=demo/synthetic \
     model=dilated_cnn task=peak_regression name=toy \
     data.zarr_root=toy_dataset/narrow/narrow.zarr
 ```

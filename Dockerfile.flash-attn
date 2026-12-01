@@ -84,12 +84,12 @@ RUN for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
 # Put the venv on PATH so the build finds the venv's ninja.
 ENV PATH="/work/RegRex/.venv/bin:$PATH"
 
-# Base deps (including torch) plus the rest of the flash-attn extra (ninja) first,
+# Base deps (including torch) plus the rest of the flash-attn group (ninja) first,
 # so this layer is cached unless the manifests change. flash-attn itself is then
 # built in its own step since it is the slow, rarely-invalidated part of the build.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-dev --extra flash-attn --no-install-package flash-attn
-RUN uv sync --frozen --no-install-project --no-dev --extra flash-attn
+RUN uv sync --frozen --no-install-project --no-dev --group flash-attn --no-install-package flash-attn
+RUN uv sync --frozen --no-install-project --no-dev --group flash-attn
 
 # Confirm the built extension contains kernels for every requested architecture.
 RUN so=$(ls .venv/lib/python3.12/site-packages/flash_attn_2_cuda*.so) \
@@ -101,6 +101,6 @@ RUN so=$(ls .venv/lib/python3.12/site-packages/flash_attn_2_cuda*.so) \
 
 # Copy the rest of the project and install the package into the same env.
 COPY . .
-RUN uv sync --frozen --no-dev --extra flash-attn
+RUN uv sync --frozen --no-dev --group flash-attn
 
 CMD ["/bin/bash"]

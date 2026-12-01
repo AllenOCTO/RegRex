@@ -1,5 +1,5 @@
 # Real GrAdaBeam on a small untrained CNN; sequences have no biological meaning.
-# WANDB_MODE=disabled uv run regrex-generate generator=gradabeam_example \
+# WANDB_MODE=disabled uv run python regrex/generate.py generator=gradabeam_example \
 #   generation_objective@generator.generation_objective=composite_specificity \
 #   data=generate/random data.length=128
 # batch_size chunks oracle scoring; upstream rollouts still use one parent.

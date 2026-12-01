@@ -9,13 +9,13 @@ Input: GWAS Catalog TSV or VCF/BCF file + reference genome FASTA.
 Usage examples:
 
     # GWAS Catalog input
-    uv run regrex-variant-effects \\
+    uv run python regrex/variant_effects.py \\
         variant_effects.gwas_file=gwas_catalog.tsv \\
         variant_effects.fasta_file=hg38.fa \\
         model=enformer_pretrained
 
     # Multi-track analysis with custom thresholds
-    uv run regrex-variant-effects \\
+    uv run python regrex/variant_effects.py \\
         variant_effects.gwas_file=gwas_catalog.tsv \\
         variant_effects.fasta_file=hg38.fa \\
         variant_effects.target_idx=[0,1,2] \\
