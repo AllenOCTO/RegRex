@@ -230,7 +230,9 @@ def _rewrite_exported_links(notebook: nbformat.NotebookNode, layout: dict[str, s
             continue
         cell.source = re.sub(r"(?<=\]\()\.\./([a-zA-Z0-9_]+)/(?=[#?)]|$)", sibling_link, cell.source)
         cell.source = re.sub(r"(?<=\]\()([a-zA-Z0-9_]+)\.ipynb(?=[#?)])", sibling_link, cell.source)
-        cell.source = re.sub(r"(?<=\]\()\.\./\.\./\.\./(?=(?:guides|api|getting-started)/)", DOCS_URL, cell.source)
+        cell.source = re.sub(
+            r"(?<=\]\()\.\./\.\./\.\./(?=(?:guides|api|getting-started|assets)/)", DOCS_URL, cell.source
+        )
 
 
 def export_tutorials(output_dir: Path, *, overwrite: bool = False) -> list[Path]:
