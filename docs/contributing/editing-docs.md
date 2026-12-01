@@ -294,7 +294,12 @@ The Tutorials navigation entry opens this overview before any notebook.
 
 Add every tutorial to `tutorials/manifest.yaml`. The manifest records whether
 the tutorial can run on a CPU, requires a GPU, is blocked on non-public data, or
-has external side effects that require manual execution.
+has external side effects that require manual execution. Its order and `group`
+values must match the Tutorials navigation in `mkdocs.yml` (a test checks this).
+Each source lives in the folder named after its group, for example
+`tutorials/dilated_cnn/dilated_cnn_finetuning.py` for `group: Dilated CNN`, and
+`regrex-tutorials` numbers the exported notebooks in the same order, for example
+`03_dilated_cnn/02_dilated_cnn_finetuning.ipynb`.
 
 Use a manifest `environment` mapping for explicit, bounded documentation modes.
 Those values are recorded in notebook provenance, passed only to that tutorial's
@@ -380,7 +385,7 @@ notebooks whose source hash is stale.
 ### Maintaining the Python quick start
 
 The Quick Start page includes named code sections directly from
-`tutorials/api_quick_start.py` through MkDocs snippets. Edit that source to keep the
+`tutorials/start_here/api_quick_start.py` through MkDocs snippets. Edit that source to keep the
 page and executable notebook aligned. Run it with the tutorial runner's
 `--execution gpu --name api_quick_start` selection. The static
 `docs/assets/quick-start-hbe1.png` and `docs/assets/quick-start-actb.png` are the

@@ -142,7 +142,7 @@ def build_cell_type(prepare: ModuleType, cell_type: str, work_dir: Path, output_
 README = """# lentiMPRA tutorial inputs
 
 Inputs of the RegRex tutorial *Fine-tuning the AlphaGenome encoder on lentiMPRA activity*
-(`tutorials/alphagenome_mpra_finetuning.py`). This is version 1, at
+(`tutorials/alphagenome/alphagenome_mpra_finetuning.py`). This is version 1, at
 `{bundle_url}`; no credentials are needed. The tutorial
 downloads one cell type's store, checks it against the SHA-256 pinned in its source and
 caches it. A published version never

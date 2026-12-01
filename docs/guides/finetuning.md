@@ -137,12 +137,12 @@ By default the adapter replaces the pretrained head with a single linear layer s
 
 A head block (`finetuning.adapter`) can name an importable factory as `head_factory: {_target_: my_module.mlp_head, _partial_: true}`; the shared head builder instantiates it and passes it to the adapter named in the block's `_target_`.
 
-For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn_finetuning.py`:
+For a runnable, fully synthetic walkthrough (linear probe vs. custom MLP head, freezing vs. full finetune, and a short training loop) see `tutorials/dilated_cnn/dilated_cnn_finetuning.py`:
 
 ```bash
 uv sync --extra notebooks
 uv run regrex-tutorials --output-dir tutorials/notebooks
-uv run jupyter lab tutorials/notebooks/dilated_cnn_finetuning.ipynb
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/02_dilated_cnn_finetuning.ipynb
 ```
 
 ## Switching between `unfreeze_groups` and `freeze_groups`

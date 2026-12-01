@@ -16,7 +16,7 @@
 #
 # This tutorial showcases the finetuning building blocks in regrex on a small,
 # fully synthetic example that runs anywhere (CPU, no downloads). It complements
-# `tutorials/dilated_cnn_inference.py`, which runs inference on a pretrained
+# `tutorials/dilated_cnn/dilated_cnn_inference.py`, which runs inference on a pretrained
 # model; here we take a (pretend-pretrained) `DilatedCNN` backbone and adapt it
 # to a **new task** with a **new head**.
 #

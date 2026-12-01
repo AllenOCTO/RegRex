@@ -64,14 +64,26 @@ uv run jupyter lab tutorials/notebooks
 into editable `.ipynb` files. It works outside a source checkout and requires no
 network access or GPU to export. Installation itself does not create notebooks.
 
+Notebooks are numbered in the order of the [Tutorials](../tutorials/index.md)
+navigation, one folder per section:
+
+```console
+tutorials/notebooks/
+├── 01_start_here/01_api_quick_start.ipynb
+├── 02_datasets/01_build_zarr_peak_regression.ipynb
+├── 02_datasets/02_supervised_table_export.ipynb
+├── 03_dilated_cnn/01_train_dilated_cnn_peak_regression.ipynb
+└── ...
+```
+
 The default destination is `tutorials/notebooks/`, relative to your current
 directory. Set `--output-dir` to any writable directory. Existing tutorial files
 are refused before export starts; choose a different directory to keep your edits,
 or pass `--overwrite` to explicitly discard them. Unrelated files are never deleted.
 
 Export does **not** execute code, download models or data, start training, or upload
-anything. Notebooks retain their CPU/GPU requirements and warnings about unavailable
-data or manual external actions. Read each tutorial's prerequisites before running.
+anything. Each tutorial lists its data, GPU and login requirements at the top; the
+[tutorial overview](../tutorials/index.md) summarises them. Read them before running.
 Generated notebooks are ignored by Git in the RegRex checkout; add `*.ipynb` to
 your own project's `.gitignore` if you want the same behavior there.
 

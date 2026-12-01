@@ -420,7 +420,7 @@ For multi-model generation the preset is applied to every model; override indivi
 
 ## Tutorial: DilatedCNN inference on brain cell types
 
-`tutorials/dilated_cnn_inference.py` demonstrates inference on brain cell type accessibility data. It needs your own CREsted-style AnnData of regions and an hg38 FASTA: set `ADATA_PATH` and `GENOME_FASTA` to your files. It covers:
+`tutorials/dilated_cnn/dilated_cnn_inference.py` demonstrates inference on brain cell type accessibility data. It needs your own CREsted-style AnnData of regions and an hg38 FASTA: set `ADATA_PATH` and `GENOME_FASTA` to your files. It covers:
 
 1. Loading AnnData with 59 brain cell types
 2. Loading a DilatedCNN from a Lightning checkpoint
@@ -433,7 +433,7 @@ To run it as a notebook:
 ```bash
 uv sync --extra notebooks
 uv run regrex-tutorials --output-dir tutorials/notebooks
-uv run jupyter lab tutorials/notebooks/dilated_cnn_inference.ipynb
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/04_dilated_cnn_inference.ipynb
 ```
 
 See `regrex.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.
