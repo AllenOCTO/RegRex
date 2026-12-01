@@ -34,7 +34,7 @@
 # constructs, enough to exercise every step on one GPU in a few minutes. Set
 # `REGREX_TUTORIAL_MODE=full` for the complete run.
 #
-# **Requirements.** Install RegRex with the [notebooks extra](../../getting-started/installation.md)
+# **Requirements.** Install RegRex with the [notebooks extra](../../../getting-started/installation/#from-github-into-your-own-project)
 # and open this page from the rendered docs or as a downloaded notebook. The data and model
 # weights download automatically on first use; no RegRex checkout is required once the package is
 # installed.
@@ -266,5 +266,6 @@ plt.show()
 #   ```
 #
 # * **Replay this run from the command line:** write the complete configuration with
-#   `training.to_yaml("run.yaml")`, then run
-#   `python -m regrex.train --config-dir . --config-name run`.
+#   `training.to_yaml("run.yaml")`, then run it into a new output directory (the file records
+#   this run's `output_dir`, and the command line resumes from a checkpoint it finds there):
+#   `python -m regrex.train --config-dir . --config-name run hydra.run.dir=hydraruns/replay`.
