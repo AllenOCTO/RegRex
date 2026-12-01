@@ -104,6 +104,7 @@ hydrarun
 
 # Include toy dataset fixtures
 !tests/fixtures/toy_dataset/**
+!tests/fixtures/toy_dataset_scalar_output/**
 
 # compiled docs
 docs/_build/

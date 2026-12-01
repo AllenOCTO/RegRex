@@ -3,13 +3,13 @@
 !!! tip "TL;DR"
     ```bash
     # Enformer
-    uv run python regrex/train.py --config-name config_finetune \
+    uv run regrex-train --config-name config_finetune \
         data.zarr_root=/path/to/data.zarr name=finetuned_enformer
     # Borzoi
-    uv run python regrex/train.py --config-name config_finetune_borzoi \
+    uv run regrex-train --config-name config_finetune_borzoi \
         data.zarr_root=/path/to/data.zarr name=finetuned_borzoi
     # AlphaGenome
-    uv run python regrex/train.py --config-name config_finetune_alphagenome \
+    uv run regrex-train --config-name config_finetune_alphagenome \
         data.zarr_root=/path/to/data.zarr name=finetuned_alphagenome
     ```
 
@@ -63,7 +63,7 @@ The weights and head you choose must match the data's input length.
 ## Enformer finetuning
 
 ```bash
-uv run python regrex/train.py --config-name config_finetune \
+uv run regrex-train --config-name config_finetune \
     data=single_species datamodule=profile \
     data.zarr_root=/path/to/data.zarr \
     trainer.max_epochs=10 \
@@ -81,7 +81,7 @@ Key `finetuning` options in `conf/config_finetune.yaml`:
 ## Borzoi finetuning
 
 ```bash
-uv run python regrex/train.py --config-name config_finetune_borzoi \
+uv run regrex-train --config-name config_finetune_borzoi \
     data.zarr_root=/path/to/data.zarr \
     trainer.max_epochs=10 \
     name=finetuned_borzoi
@@ -98,7 +98,7 @@ in the training guide). Override with `loss=poisson` for a per-element Poisson N
 AlphaGenome uses 1 Mbp input windows and is pretrained on multiple assay modalities (ATAC, DNase, RNA-seq, CAGE, etc.). The default config replaces the ATAC head.
 
 ```bash
-uv run python regrex/train.py --config-name config_finetune_alphagenome \
+uv run regrex-train --config-name config_finetune_alphagenome \
     data.zarr_root=/path/to/alphagenome_data.zarr \
     trainer.max_epochs=10 \
     name=finetuned_alphagenome
@@ -118,7 +118,7 @@ Key `finetuning` options in `conf/config_finetune_alphagenome.yaml`:
 To finetune with a different modality (e.g. RNA-seq):
 
 ```bash
-uv run python regrex/train.py --config-name config_finetune_alphagenome \
+uv run regrex-train --config-name config_finetune_alphagenome \
     finetuning.pretrained_model.primary_modality=rna_seq \
     finetuning.adapter.modality=rna_seq \
     data.zarr_root=/path/to/data.zarr \
@@ -128,7 +128,7 @@ uv run python regrex/train.py --config-name config_finetune_alphagenome \
 To partially unfreeze (embedders + head, transformer stays frozen):
 
 ```bash
-uv run python regrex/train.py --config-name config_finetune_alphagenome \
+uv run regrex-train --config-name config_finetune_alphagenome \
     'finetuning.freezing.unfreeze_groups=[embedders,head]' \
     data.zarr_root=/path/to/data.zarr \
     name=finetuned_alphagenome_partial
@@ -154,7 +154,7 @@ The default configs use `unfreeze_groups` (freeze everything except listed group
 
 ```bash
 # Freeze only the conv_tower; everything else (transformer + head) stays trainable
-uv run python regrex/train.py --config-name config_finetune \
+uv run regrex-train --config-name config_finetune \
     '~finetuning.freezing.unfreeze_groups' \
     '+finetuning.freezing.freeze_groups=[conv_tower]' \
     data=single_species datamodule=profile data.zarr_root=/path/to/data.zarr \

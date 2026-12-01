@@ -435,7 +435,7 @@ on a batch of one species, with that species' loss alone. Each epoch uses every 
 every species at most once: no row repeats, and only short tails are left out (below).
 
 ```bash
-uv run python regrex/train.py ... ++data.species_batching=single trainer=ddp
+uv run regrex-train ... ++data.species_batching=single trainer=ddp
 ```
 
 !!! warning "Per-species training metrics are logged per epoch only in `single` mode"

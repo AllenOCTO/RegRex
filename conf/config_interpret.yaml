@@ -2,9 +2,9 @@
 # Available methods: contributions, seqlets, saturation_mutagenesis, marginalization, genomic_region
 #
 # Usage:
-#   uv run python regrex/interpret.py                          # default: contributions
-#   uv run python regrex/interpret.py method=seqlets           # switch method
-#   uv run python regrex/interpret.py method=seqlets method.n_shuffles=20
+#   uv run regrex-interpret                          # default: contributions
+#   uv run regrex-interpret method=seqlets           # switch method
+#   uv run regrex-interpret method=seqlets method.n_shuffles=20
 defaults:
   - data: inference/tsv
   - model: enformer_pretrained

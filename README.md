@@ -42,10 +42,10 @@ see the [installation guide](docs/getting-started/installation.md#from-github-in
 
 | Workflow | Command |
 |---|---|
-| Train | `uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=quick_train` |
-| Fine-tune | `uv run python regrex/train.py --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
-| Inference | `uv run python regrex/inference.py model=enformer_pretrained data.file_path=seqs.tsv method=embeddings name=infer` |
-| Generate | `uv run python regrex/generate.py generator=ledidi_example model=enformer_pretrained loss@generator.method_params.output_loss=poisson name=gen` |
+| Train | `uv run regrex-train data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=quick_train` |
+| Fine-tune | `uv run regrex-train --config-name config_finetune data=your_data trainer.max_epochs=10 name=finetuned` |
+| Inference | `uv run regrex-inference model=enformer_pretrained data.file_path=seqs.tsv method=embeddings name=infer` |
+| Generate | `uv run regrex-generate generator=ledidi_example model=enformer_pretrained loss@generator.method_params.output_loss=poisson name=gen` |
 
 All commands accept [Hydra overrides](https://hydra.cc/docs/advanced/override_grammar/basic/). Configs live in `conf/`.
 
@@ -63,12 +63,10 @@ model = load_model("enformer-pretrained")
 | `enformer-pretrained` | Enformer | Pretrained from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
 | `borzoi-pretrained` | Borzoi | Pretrained replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human tracks (no trained mouse head) |
 | `BG-human-enformer` | Enformer | Retrained on human Basal Ganglia data (🔒 private) |
-| `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data (🔒 private, [paper](https://doi.org/10.64898/2025.12.15.694496)) |
-| `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data (🔒 private, [paper](https://doi.org/10.64898/2025.12.15.694496)) |
+| `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data ([paper](https://doi.org/10.64898/2025.12.15.694496)) |
+| `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data ([paper](https://doi.org/10.64898/2025.12.15.694496)) |
 
-All models are hosted on HuggingFace Hub. Private models require a HuggingFace token with access to the `AllenInstitute` organization.
-
-Basal Ganglia models will be made public as soon as we make the RegRex repository public since they rely on `RegRex`'s `load_model` function for authentication and loading.
+All models are hosted on HuggingFace Hub. Private models (🔒) require a HuggingFace token with access to the `AllenInstitute` organization; `list_models()` marks them in their descriptions.
 
 ## Documentation
 

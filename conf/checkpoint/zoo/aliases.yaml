@@ -8,7 +8,8 @@
 #   checkpoint   - descriptor name in conf/checkpoint/ (required)
 #   description  - short summary shown by list_models() (required)
 #   private      - true if the weights require HuggingFace authentication
-#                  (optional, informational; tokens resolve from hf_token/HF_TOKEN)
+#                  (optional; list_models() notes it in the description, and
+#                  tokens resolve from hf_token/HF_TOKEN)
 
 enformer-pretrained:
   checkpoint: enformer_official
@@ -26,12 +27,10 @@ BG-human-enformer:
 BG-human-dilatedCNN:
   checkpoint: bg_human_dilated_cnn
   description: "Dilated CNN trained on human Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496"
-  private: true
 
 BG-macaque-dilatedCNN:
   checkpoint: bg_macaque_dilated_cnn
   description: "Dilated CNN trained on macaque Basal Ganglia data. Published in https://doi.org/10.64898/2025.12.15.694496"
-  private: true
 
 DeepBICCN:
   checkpoint: deep_biccn

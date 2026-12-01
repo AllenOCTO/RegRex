@@ -5,7 +5,6 @@ description = "RegRex: decoding the regex of regulatory DNA - train and evaluate
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "alphagenome",
     "alphagenome-pytorch>=0.3.1",
     "biopython>=1.86",
     "borzoi-pytorch>=0.4.4,<0.5",  # 0.5 requires transformers>=4.57.6
@@ -24,12 +23,13 @@ dependencies = [
     "logomaker>=0.8.7",
     "matplotlib>=3.10",
     "modisco>=0.5.16.4.1",
-    "memelite",
+    "memelite>=0.5.0",
     "numba>=0.62",
     "numcodecs>=0.16.3",
     "numpy>=2.3.2",
     "pandas>=2.3.2",
     "psutil>=7.0.0",
+    "pyarrow>=24.0.0",  # parquet tables in evaluation reports and AlphaGenome track metadata
     "pybigtools>=0.2.5",
     "pybigwig>=0.3.24",
     "pyfaidx>=0.9.0.3",
@@ -59,9 +59,44 @@ notebooks = [
     "pooch>=1.8.0",  # checksum-verified tutorial downloads
     "s3fs>=2025.10.0",  # tutorials read public data from s3://regrex-data
 ]
+s3 = [  # s3:// checkpoints and Zarr stores
+    "boto3>=1.42.19",
+    "s3fs>=2025.10.0",
+]
+gcs = [  # gs:// sources for published TFRecords
+    "gcsfs>=2025.10.0",
+]
+tf = [  # reads published TFRecords
+    "tensorflow>=2.21.0",
+]
+flash-attn = [
+    # Enables borzoi-pytorch's flashzoi attention path (BorzoiWrapper use_flash_attention=True).
+    # Built from source against whatever torch this project has resolved -- confirmed (see #111)
+    # that Dao-AILab's prebuilt wheels are ABI-pinned to specific torch minor versions and raise
+    # "undefined symbol" against anything else, so a prebuilt wheel can't track our unbounded
+    # "torch>=2.8.0". Building from source avoids that at the cost of a slow (~15-40 min) build.
+    # Requires: install core dependencies first with `uv sync`; use a CUDA *devel* image/host
+    # with nvcc on PATH matching the CUDA major version torch was built against (see
+    # Dockerfile.flash-attn); and set FLASH_ATTN_CUDA_ARCHS for your GPU(s) before
+    # `uv sync --extra flash-attn` (see tool.uv.no-build-isolation-package). flash-attn
+    # ignores TORCH_CUDA_ARCH_LIST; "80;90" covers A100, L40/L40S, H100 and H200.
+    # ninja must be installed before flash-attn builds (the non-isolated build sees only
+    # the venv, and without ninja torch compiles serially, ignoring MAX_JOBS): first run
+    # `uv sync --extra flash-attn --no-install-package flash-attn`. Set
+    # FLASH_ATTENTION_FORCE_BUILD=TRUE so setup.py compiles instead of downloading a wheel.
+    # pip: install regrex-bio, then hatchling and ninja, then reinstall regrex-bio with this
+    # extra and --no-build-isolation (docs/getting-started/installation.md).
+    "flash-attn",
+    "ninja>=1.11.1",
+]
 
 [project.scripts]
 regrex-train = "regrex.train:main"
+regrex-evaluate = "regrex.evaluate:main"
+regrex-inference = "regrex.inference:main"
+regrex-generate = "regrex.generate:main"
+regrex-interpret = "regrex.interpret:main"
+regrex-variant-effects = "regrex.variant_effects:main"
 regrex-tutorials = "regrex.tutorials:main"
 
 [build-system]
@@ -72,7 +107,7 @@ build-backend = "hatchling.build"
 package = true
 default-groups = []
 # flash-attn's setup.py imports torch at build time, so install core dependencies
-# before selecting the flash-attn group rather than building it in isolation.
+# before selecting the flash-attn extra rather than building it in isolation.
 no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
@@ -89,13 +124,13 @@ name = "pytorch-cu128"
 url = "https://download.pytorch.org/whl/cu128"
 explicit = true
 
+# Every dependency resolves from PyPI, so pip installs of the published wheel get the
+# same packages. The one uv-only source selects the CUDA 12.8 torch build; pip users
+# get PyPI's torch or choose a build from https://pytorch.org/get-started/locally/.
 [tool.uv.sources]
-gradabeam = { git = "https://github.com/move37-labs/gradabeam.git", rev = "111589175d726a8c2bf3a2d06db820a189c2e13c" }
-alphagenome = { git = "https://github.com/google-deepmind/alphagenome.git" }
 torch = [
   { index = "pytorch-cu128", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
 ]
-memelite = { git = "https://github.com/jmschrei/memesuite-lite.git" }
 
 [dependency-groups]
 tutorials = [
@@ -146,34 +181,6 @@ docs = [
 crested = [
     "crested>=1.6.1",
     "tensorflow[and-cuda]>=2.20.0",
-]
-s3 = [
-    "boto3>=1.42.19",
-    "s3fs>=2025.10.0",
-]
-gcs = [
-    "gcsfs>=2025.10.0",
-]
-tf = [
-    "tensorflow>=2.21.0",
-]
-flash-attn = [
-    # Enables borzoi-pytorch's flashzoi attention path (BorzoiWrapper use_flash_attention=True).
-    # Built from source against whatever torch this project has resolved -- confirmed (see #111)
-    # that Dao-AILab's prebuilt wheels are ABI-pinned to specific torch minor versions and raise
-    # "undefined symbol" against anything else, so a prebuilt wheel can't track our unbounded
-    # "torch>=2.8.0". Building from source avoids that at the cost of a slow (~15-40 min) build.
-    # Requires: install core dependencies first with `uv sync`; use a CUDA *devel* image/host
-    # with nvcc on PATH matching the CUDA major version torch was built against (see
-    # Dockerfile.flash-attn); and set FLASH_ATTN_CUDA_ARCHS for your GPU(s) before
-    # `uv sync --group flash-attn` (see tool.uv.no-build-isolation-package). flash-attn
-    # ignores TORCH_CUDA_ARCH_LIST; "80;90" covers A100, L40/L40S, H100 and H200.
-    # ninja must be installed before flash-attn builds (the non-isolated build sees only
-    # the venv, and without ninja torch compiles serially, ignoring MAX_JOBS): first run
-    # `uv sync --group flash-attn --no-install-package flash-attn`. Set
-    # FLASH_ATTENTION_FORCE_BUILD=TRUE so setup.py compiles instead of downloading a wheel.
-    "flash-attn",
-    "ninja>=1.11.1",
 ]
 
 [tool.pytest.ini_options]
