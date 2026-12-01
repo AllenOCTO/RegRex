@@ -105,10 +105,11 @@ The regions are a uniform random sample (NumPy `default_rng({seed})`, without re
 | Regions and measured accessibility | Human basal ganglia snATAC-seq atlas, CREsted-format AnnData `human_basalganglia_hmba_pre-print_crested.h5ad` | `{atlas_sha}` |
 | Sequences | UCSC `hg38` (GRCh38) FASTA | `{genome_sha}` |
 
-## Citation
+## Licences and citation
 
-Measured accessibility and the model: Johansen, Fu et al. 2025, https://doi.org/10.64898/2025.12.15.694496.
-Sequences: UCSC Genome Browser `hg38` (GRCh38, Genome Reference Consortium).
+- Measured accessibility: Allen Institute, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); cite
+  Johansen, Fu et al. 2025, https://doi.org/10.64898/2025.12.15.694496, which also describes the model.
+- Sequences: UCSC Genome Browser `hg38` (GRCh38, Genome Reference Consortium).
 """
 
 
