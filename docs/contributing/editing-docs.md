@@ -382,6 +382,13 @@ Tutorials in `tutorials/` are maintained only as Jupytext percent-format `.py`
 scripts. Generated `.ipynb` files and their outputs are build artifacts and
 must not be committed.
 
+For editable local notebooks, run `uv sync --extra notebooks` followed by
+`uv run regrex-tutorials --output-dir tutorials/notebooks`. This exports without
+execution and protects existing notebooks from accidental overwrites. See
+[installation](../getting-started/installation.md#exporting-tutorial-notebooks)
+for GitHub package installs and output-directory options. Continue editing the
+percent-format sources when contributing changes.
+
 Update the [tutorial overview](../tutorials/index.md) when adding or changing a
 workflow, and keep its data/compute requirements aligned with the source and manifest.
 The Tutorials navigation entry opens this overview before any notebook.
@@ -413,7 +420,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Training a Dilated CNN for peak regression | Manual | Trains on the real human M1 dataset with explicit splits and W&B logging | Requires the preceding store, a BF16-capable CUDA GPU, and a writable W&B project; full 100-epoch run, not a quick CPU demo. |
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
 | Training Enformer from scratch | Manual | Optional TFRecord preparation, Data/Model/Training workflow, checkpoint reload and measured/pretrained profile comparison | Requires a prepared barnyard store and a CUDA GPU with BF16 support; downloads public Enformer weights for the final figure. Four training batches teach the API; the separately pretrained model illustrates a completed run. CLI configs use illustrative one-epoch budgets and document multi-GPU settings. |
-| AlphaGenome lentiMPRA finetuning | GPU | Executes store preparation, pretrained-encoder fine-tuning through `Training.run` with verified encoder updates, best-checkpoint reload, held-out evaluation, and plotting in a bounded preview mode | Pin the human_legnet input to an immutable revision with a checksum before publication; full mode trains the complete split for four epochs and scores the whole test fold. |
+| AlphaGenome lentiMPRA finetuning | GPU | Executes checksum-verified preparation of the human_legnet table pinned to one commit, store preparation, pretrained-encoder fine-tuning through `Training.run` with verified encoder updates, best-checkpoint reload, held-out evaluation, and plotting in a bounded preview mode | Full mode trains the complete split for four epochs and scores the whole test fold; review its values and tolerance before citing them. |
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
 | Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
 | Genomic region visualization | GPU | Exercises the complete plotting API with synthetic tracks | Keep the synthetic-data warning prominent; add a small public real-locus example when versioned public annotations are available. |

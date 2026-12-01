@@ -100,6 +100,19 @@ def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
     assert notebook.metadata["regrex_tutorial"]["environment"] == {}
 
 
+def test_prepare_tutorials_preserves_mkdocs_relative_links(tmp_path: Path) -> None:
+    manifest = _write_tutorial(tmp_path)
+    manifest.parent.joinpath("example.py").write_text(
+        "# %% [markdown]\n# [Guide](../../../guides/training/) [Tutorial](../example/)\n"
+    )
+
+    [output] = tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated")
+
+    notebook = nbformat.read(output, as_version=4)
+    assert "[Guide](../../../guides/training/)" in notebook.cells[1].source
+    assert "[Tutorial](../example/)" in notebook.cells[1].source
+
+
 @pytest.mark.slow
 def test_prepare_tutorials_rejects_stale_executed_notebook(tmp_path: Path) -> None:
     manifest = _write_tutorial(tmp_path)

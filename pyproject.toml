@@ -49,8 +49,17 @@ dependencies = [
     "xarray>=2026.7.0",
 ]
 
+[project.optional-dependencies]
+notebooks = [
+    "ipykernel>=6.30.1",
+    "jupyterlab>=4.4",
+    "jupytext>=1.19.1",
+    "nbformat>=5.10.4",
+]
+
 [project.scripts]
 regrex-train = "regrex.train:main"
+regrex-tutorials = "regrex.tutorials:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -64,12 +73,13 @@ default-groups = []
 no-build-isolation-package = ["flash-attn"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["regrex", "conf"]
+packages = ["regrex", "conf", "tutorials"]
 # Editable installs use the source layout, not the wheel-only conf prefix rewrite.
 dev-mode-dirs = ["."]
 
 [tool.hatch.build.targets.wheel.sources]
 "conf" = "regrex/conf"
+"tutorials" = "regrex/_tutorial_sources"
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
