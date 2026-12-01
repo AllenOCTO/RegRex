@@ -38,3 +38,9 @@ def test_from_sequences_defaults_input_length_to_longest_window_and_lowercase():
 def test_from_sequences_rejects_invalid_pairs(wt, alt, input_length, match):
     with pytest.raises(ValueError, match=match):
         VariantData.from_sequences(wt, alt, input_length=input_length)
+
+
+@pytest.mark.parametrize(("wt", "alt"), [("ACGT", "ACGA"), (["ACGT"], "ACGA"), ("ACGT", ["ACGA"])])
+def test_from_sequences_rejects_a_bare_string(wt, alt):
+    with pytest.raises(TypeError, match=r"from_sequences\(\[wt\], \[alt\]\)"):
+        VariantData.from_sequences(wt, alt)

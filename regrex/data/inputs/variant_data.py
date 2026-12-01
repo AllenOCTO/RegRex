@@ -355,8 +355,17 @@ class VariantData(BaseSequenceData):
         length; windows shorter than ``input_length`` are right-padded with
         :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`. ``input_length``
         defaults to the longest window. ``metadata_df`` supplies one row per
-        pair and defaults to an empty frame.
+        pair and defaults to an empty frame. Pass one pair as two one-item
+        lists: a bare string is rejected, because it would be read as one
+        single-base window per character.
         """
+        if isinstance(wt_sequences, str) or isinstance(alt_sequences, str):
+            msg = (
+                "wt_sequences and alt_sequences must be sequences of DNA strings, not one string. "
+                "Wrap a single pair in lists: from_sequences([wt], [alt])."
+            )
+            logger.error(msg)
+            raise TypeError(msg)
         if len(wt_sequences) != len(alt_sequences):
             msg = f"Got {len(wt_sequences)} wt_sequences but {len(alt_sequences)} alt_sequences."
             logger.error(msg)
