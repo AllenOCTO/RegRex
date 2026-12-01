@@ -97,9 +97,10 @@ configuration guide rather than a bundled notebook.
 ## AlphaGenome
 
 [lentiMPRA finetuning](../generated/tutorials/alphagenome_mpra_finetuning.ipynb) learns
-measured reporter activity in HepG2 with a frozen-encoder probe followed by full
-finetuning, then compares predictions with held-out measurements. **Real data**, from a
-public reporter assay. Needs a GPU, public downloads, and pretrained weights. The
+measured reporter activity in HepG2 by fine-tuning the pretrained encoder with a new
+MPRA head, then compares predictions with held-out measurements. **Real data**, from a
+public reporter assay, prepared and pinned in regrex-data. Needs a GPU, public downloads,
+and pretrained weights. The
 default preview is a bounded run; preview results do not reproduce the reported
 full-training metrics.
 

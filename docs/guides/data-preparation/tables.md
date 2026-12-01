@@ -255,8 +255,14 @@ checks its SHA-256 and size before parsing it. A cached copy in `--data-dir` is 
 way on every run; a mismatch stops the command instead of using the file. Next to the CSV it
 writes `HepG2_train.provenance.json`: the source repository, commit, path, license (the
 repository's MIT license) and checksum, and the CSV's checksum, row count and split sizes. The
-measurements are from Agarwal et al. ([bioRxiv](https://doi.org/10.1101/2023.03.05.531189));
+measurements are from Agarwal et al. ([Nature 2025](https://doi.org/10.1038/s41586-024-08430-9));
 cite them when using the data.
+
+The HepG2, K562 and WTC11 tables and stores prepared this way, keeping one orientation per
+element, are published as the
+[lentiMPRA tutorial bundle](https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/README.md).
+Its README records each step, the upstream checksums and the credit;
+`scripts/mpra/prepare_lentimpra_tutorial_data.py` rebuilds it.
 
 ```python
 import regrex

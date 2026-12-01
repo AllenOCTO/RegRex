@@ -166,13 +166,14 @@ def test_cli_reports_missing_notebook_support(
     assert not (tmp_path / "notebooks").exists()
 
 
-def test_alphagenome_export_explains_checkout_requirement(tmp_path: Path) -> None:
+def test_alphagenome_export_runs_without_a_checkout(tmp_path: Path) -> None:
     tutorials.export_tutorials(tmp_path)
 
     notebook = nbformat.read(tmp_path / "alphagenome_mpra_finetuning.ipynb", as_version=4)
+    code = "\n".join(cell.source for cell in notebook.cells if cell.cell_type == "code")
     intro = "\n".join(cell.source for cell in notebook.cells[:3] if cell.cell_type == "markdown")
-    assert "RegRex checkout" in intro
-    assert "scripts/mpra/prepare_lentimpra.py" in intro
+    assert "scripts/" not in code  # checkout-only scripts are not shipped in package installs
+    assert "no RegRex checkout is required" in " ".join(intro.split())
 
 
 @pytest.mark.integration
@@ -249,5 +250,4 @@ assert "nbclient" not in sys.modules
     assert "(https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/generation/)" in design_markdown
     alphagenome = nbformat.read(output / "alphagenome_mpra_finetuning.ipynb", as_version=4)
     intro = "\n".join(cell.source for cell in alphagenome.cells[:3] if cell.cell_type == "markdown")
-    assert "RegRex checkout" in intro
-    assert "scripts/mpra/prepare_lentimpra.py" in intro
+    assert "no RegRex checkout is required" in " ".join(intro.split())
