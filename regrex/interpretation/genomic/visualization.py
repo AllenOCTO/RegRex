@@ -431,13 +431,13 @@ def _format_genomic_title(
 
     def _fmt(pos: int) -> str:
         if pos >= 1_000_000:
-            return f"{pos / 1_000_000:.2f}M".rstrip("0").rstrip(".")
+            return f"{pos / 1_000_000:.2f}".rstrip("0").rstrip(".") + "M"
         elif pos >= 1_000:
-            return f"{pos / 1_000:.1f}k".rstrip("0").rstrip(".")
+            return f"{pos / 1_000:.1f}".rstrip("0").rstrip(".") + "k"
         return str(int(pos))
 
     if cell_type:
-        return cell_type if cell_type.endswith("s") else f"{cell_type}s"
+        return f"{cell_type}: {chrom}:{_fmt(pred_start)}-{_fmt(pred_end)}"
 
     plot_start_override = viz_cfg.get("plot_start", None)
     plot_end_override = viz_cfg.get("plot_end", None)
@@ -673,11 +673,12 @@ def plot_variant_effect(
     alt_allele
         Alternate (risk) allele character.
     wt_bins
-        WT model output, shape `(n_bins,)`.
+        WT model output, shape `(output_bins,)`. The bins are drawn centred in the window, as for a
+        model that crops its output equally from both ends of the input.
     alt_bins
         ALT model output, same shape as *wt_bins*.
     bin_size
-        Genomic bp per output bin (used for WT/ALT/delta track x-axis).
+        Genomic bp per output bin, the model's `bin_size` (used for WT/ALT/delta track x-axis).
     model_bin_size
         Genomic bp per input bin used for annotation tracks (PhyloP).  When
         `None`, falls back to *bin_size*.
@@ -702,7 +703,17 @@ def plot_variant_effect(
     """
     delta_bins = alt_bins - wt_bins
     n_bins = len(wt_bins)
-    bin_centers = window_start + (np.arange(n_bins) + 0.5) * bin_size
+    # The output bins cover the centre of the input window: models such as Enformer crop the same
+    # number of base pairs from both ends.
+    uncovered = (window_end - window_start) - n_bins * bin_size
+    if uncovered < 0:
+        msg = (
+            f"{n_bins} output bins of {bin_size} bp do not fit in the {window_end - window_start:,} bp window "
+            f"{chrom}:{window_start}-{window_end}; pass the model's output bin size and the input window it predicted from."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    bin_centers = window_start + uncovered / 2 + (np.arange(n_bins) + 0.5) * bin_size
     var_genomic = window_start + var_pos  # genomic coordinate of variant
     _model_bin_size = model_bin_size if model_bin_size is not None else bin_size
 

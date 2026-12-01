@@ -594,7 +594,6 @@ def _plot_top_hits(
         alt_bins = both_out[1, :, ti].cpu().numpy()
 
         n_input_bins = input_length // model_bin_size
-        bin_size = max(1, input_length // len(wt_bins))
 
         # Genomic annotations
         genes = load_genes_from_gtf(ve_cfg.gtf_file, chrom, window_start, window_end) if ve_cfg.get("gtf_file") else []
@@ -645,7 +644,7 @@ def _plot_top_hits(
             alt_allele=alt_allele,
             wt_bins=wt_bins,
             alt_bins=alt_bins,
-            bin_size=bin_size,
+            bin_size=model_bin_size,
             model_bin_size=model_bin_size,
             title=plot_title,
             genes=genes or None,
