@@ -83,10 +83,11 @@ def run_genomic_region(
 
         model_bin_size = model.bin_size
         n_input_bins = (end - start) // model_bin_size
+        chrom_length = _reference_chrom_length(region_cfg, chrom)
 
         # Target data from BigWig
         targets_full, cell_type, viz_cfg = _load_target_data(
-            region_cfg, chrom, start, end, n_input_bins, model_bin_size, region_cfg.visualization
+            region_cfg, chrom, start, end, n_input_bins, model_bin_size, region_cfg.visualization, chrom_length
         )
 
         # Attributions
@@ -102,6 +103,7 @@ def run_genomic_region(
             end,
             n_input_bins,
             model_bin_size,
+            chrom_length,
             cell_type,
             load_genes_from_gtf,
             load_enhancers_from_tsv,
@@ -168,7 +170,8 @@ def _load_sequence(
         ``(1, input_length)``. A FASTA window inside the chromosome is real genome
         throughout, so its mask is all content. A window that overhangs a chromosome end is
         not shifted: the missing flank is padding, marked as fill in the mask, and the target and
-        PhyloP tracks read over the same window count it as zero signal. A pre-encoded
+        PhyloP tracks read over the same window count it as zero signal. A track that records
+        another length for the chromosome is on a different assembly and is rejected. A pre-encoded
         sequence keeps the mask its container recorded.
 
     Raises:
@@ -225,14 +228,29 @@ def _load_sequence(
     return seq_data.integer_encoded[i : i + 1].to(device), seq_data.content_mask[i : i + 1].to(device), start, end
 
 
-def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg):
+def _reference_chrom_length(region_cfg, chrom: str) -> int | None:
+    """Length of `chrom` in the configured reference FASTA, or None when sequences are pre-encoded.
+
+    Signal tracks are checked against it, and only a window known to overhang the reference
+    chromosome is read past the end of a track.
+    """
+    if not region_cfg.get("fasta_file"):
+        return None
+    from pyfaidx import Fasta
+
+    return len(Fasta(region_cfg.fasta_file)[chrom])
+
+
+def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg, chrom_length=None):
     """Load target BigWig data or return zeros."""
     from regrex.interpretation import extract_bigwig_values, extract_cell_type_from_bigwig
 
     bigwig_file = region_cfg.get("bigwig_file")
     if bigwig_file:
         logger.info(f"Loading target data from {bigwig_file}")
-        targets_full = extract_bigwig_values(bigwig_file, chrom, start, end, n_input_bins, model_bin_size)
+        targets_full = extract_bigwig_values(
+            bigwig_file, chrom, start, end, n_input_bins, model_bin_size, chrom_length=chrom_length
+        )
         cell_type = region_cfg.get("cell_type_name") or extract_cell_type_from_bigwig(bigwig_file)
     else:
         targets_full = np.zeros(n_input_bins)
@@ -277,6 +295,7 @@ def _load_annotations(
     end,
     n_input_bins,
     model_bin_size,
+    chrom_length,
     cell_type,
     load_genes_from_gtf,
     load_enhancers_from_tsv,
@@ -311,6 +330,8 @@ def _load_annotations(
     phylop_scores = None
     if region_cfg.get("phylop_file"):
         logger.info(f"Loading PhyloP scores from {region_cfg.phylop_file}")
-        phylop_scores = extract_bigwig_values(region_cfg.phylop_file, chrom, start, end, n_input_bins, model_bin_size)
+        phylop_scores = extract_bigwig_values(
+            region_cfg.phylop_file, chrom, start, end, n_input_bins, model_bin_size, chrom_length=chrom_length
+        )
 
     return genes, enhancers, ccre_tracks, phylop_scores

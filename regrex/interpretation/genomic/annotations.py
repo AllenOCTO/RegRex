@@ -148,12 +148,22 @@ def load_enhancers_from_tsv(tsv_file: str, chrom: str, start: int, end: int, cel
     return enhancers
 
 
-def extract_bigwig_values(bigwig_file: str, chrom: str, start: int, end: int, n_bins: int, bin_size: int) -> np.ndarray:
+def extract_bigwig_values(
+    bigwig_file: str,
+    chrom: str,
+    start: int,
+    end: int,
+    n_bins: int,
+    bin_size: int,
+    *,
+    chrom_length: int | None = None,
+) -> np.ndarray:
     """Extract binned values from a BigWig file.
 
-    A window that overhangs a chromosome end is not shifted: the signal is read from the part
-    inside the chromosome and binned in the window's own coordinate frame, with the bases
-    beyond the end counted as zero, like any base the file does not cover.
+    With `chrom_length`, a window that overhangs a chromosome end is not shifted: the signal
+    is read from the part inside the chromosome and binned in the window's own coordinate
+    frame, with the bases beyond the end counted as zero, like any base the file does not
+    cover. Without it, the window must lie inside the file's chromosome.
 
     Args:
         bigwig_file: Path to BigWig file
@@ -162,13 +172,17 @@ def extract_bigwig_values(bigwig_file: str, chrom: str, start: int, end: int, n_
         end: End position (0-based, exclusive); may exceed the chromosome length
         n_bins: Number of bins
         bin_size: Size of each bin in bp
+        chrom_length: Length of `chrom` in the reference genome the window was taken from.
+            The file must record the same length, which shows it was built on that assembly.
 
     Returns:
         Array of shape (n_bins,) with binned values
 
     Raises:
-        ValueError: The window lies entirely outside the chromosome, or an overhanging window
-            is not `n_bins * bin_size` long.
+        ValueError: The file records a different length for `chrom` than `chrom_length`, the
+            window lies entirely outside the chromosome, an overhanging window is not
+            `n_bins * bin_size` long, or the window leaves the chromosome and no
+            `chrom_length` was given.
 
     Examples:
         >>> values = extract_bigwig_values("track.bw", "chr1", 1000000, 1001280, 10, 128)
@@ -178,10 +192,18 @@ def extract_bigwig_values(bigwig_file: str, chrom: str, start: int, end: int, n_
     bw = pyBigWig.open(str(bigwig_file))
     try:
         chroms = bw.chroms()
-        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
-        chrom_length = chroms.get(chrom, chroms.get(alt))
-        if chrom_length is not None and start < end and (start < 0 or end > chrom_length):
-            return _overhanging_bigwig_values(bw, chrom, start, end, n_bins, bin_size, chrom_length, chroms)
+        if chrom_length is not None:
+            alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+            file_length = chroms.get(chrom, chroms.get(alt))
+            if file_length is not None and file_length != chrom_length:
+                msg = (
+                    f"Assembly mismatch: {chrom} is {file_length} bp in {bigwig_file} but {chrom_length} bp in the "
+                    "reference. Use a bigWig built on the same genome assembly as the reference FASTA."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            if file_length is not None and start < end and (start < 0 or end > chrom_length):
+                return _overhanging_bigwig_values(bw, chrom, start, end, n_bins, bin_size, chrom_length, chroms)
         values = bigwig_bins_intervals(
             bw=bw, chrom=chrom, start=start, end=end, T=n_bins, agg_name="mean", require_chrom=False, chroms=chroms
         )
@@ -213,7 +235,7 @@ def _overhanging_bigwig_values(
         clipped_start, clipped_end, left_pad, _ = clip_window_to_chromosome(start, end, chrom_length)
     except ValueError as exc:
         msg = (
-            f"Window {chrom}:{start}-{end} lies outside the chromosome: {chrom} is {chrom_length} bp in the bigWig. "
+            f"Window {chrom}:{start}-{end} lies outside the chromosome: {chrom} is {chrom_length} bp. "
             f"Choose coordinates between 0 and {chrom_length}."
         )
         logger.error(msg)

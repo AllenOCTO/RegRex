@@ -1517,7 +1517,7 @@ class TestRunGenomicRegion:
         def write_bigwig(name: str, values: list[float]) -> Path:
             path = tmp_path / name
             bw = pyBigWig.open(str(path), "w")
-            bw.addHeader([("chr1", chrom_length)])
+            bw.addHeader([("chr1", len(values))])
             bw.addEntries("chr1", 0, values=values, span=1, step=1)
             bw.close()
             return path
@@ -1591,6 +1591,11 @@ class TestRunGenomicRegion:
         np.testing.assert_allclose(plotted["targets_full"], expected(target_signal))
         np.testing.assert_allclose(plotted["phylop_scores"], expected(phylop_signal))
         assert (tmp_path / "genomic_region_plot.png").exists()
+
+        # A track built on another assembly (chr1 is 90 bp there) fails instead of plotting zeros.
+        cfg.method.phylop_file = str(write_bigwig("other_assembly.bw", phylop_signal[:90]))
+        with pytest.raises(ValueError, match=r"chr1 is 90 bp in .*other_assembly\.bw but 100 bp in the reference"):
+            run_genomic_region(conv_model, _load_seq_data(cfg, conv_model), cfg, tmp_path)
 
     def test_genomic_region_auto_centres_oversized_region(self, conv_model, tmp_path: Path):
         """Regression: a TSV region larger than input_length should be auto-centred, not error."""

@@ -269,14 +269,25 @@ class TestExtractBigwigValues:
     @pytest.mark.parametrize(("start", "end"), [(51, 115), (-15, 49)], ids=["chromosome_end", "chromosome_start"])
     def test_overhanging_window_is_binned_in_its_own_frame(self, ramp_bigwig, start, end):
         """Bins keep the window's origin; a bin straddling the end averages real bases with zeros."""
-        values = extract_bigwig_values(str(ramp_bigwig), "chr1", start, end, 8, 8)
+        values = extract_bigwig_values(str(ramp_bigwig), "chr1", start, end, 8, 8, chrom_length=_CHROM_LENGTH)
         assert values.shape == (8,)
         np.testing.assert_allclose(values, _expected_bins(start, end, 8))
 
     def test_overhang_resolves_the_alternate_contig_name(self, ramp_bigwig):
-        values = extract_bigwig_values(str(ramp_bigwig), "1", 51, 115, 8, 8)
+        values = extract_bigwig_values(str(ramp_bigwig), "1", 51, 115, 8, 8, chrom_length=_CHROM_LENGTH)
         np.testing.assert_allclose(values, _expected_bins(51, 115, 8))
 
     def test_window_outside_the_chromosome_names_the_coordinates(self, ramp_bigwig):
         with pytest.raises(ValueError, match=r"chr1:200-264 .* chr1 is 100 bp"):
-            extract_bigwig_values(str(ramp_bigwig), "chr1", 200, 264, 8, 8)
+            extract_bigwig_values(str(ramp_bigwig), "chr1", 200, 264, 8, 8, chrom_length=_CHROM_LENGTH)
+
+    @pytest.mark.parametrize(("start", "end"), [(20, 84), (51, 115)], ids=["inside", "overhanging"])
+    def test_chromosome_length_differing_from_the_reference_is_an_assembly_mismatch(self, ramp_bigwig, start, end):
+        """A bigWig built on another assembly must fail, not be read as zero signal past its end."""
+        with pytest.raises(ValueError, match=r"chr1 is 100 bp in .*ramp\.bw but 120 bp in the reference"):
+            extract_bigwig_values(str(ramp_bigwig), "chr1", start, end, 8, 8, chrom_length=120)
+
+    def test_window_past_the_bigwig_end_is_rejected_without_a_reference_length(self, ramp_bigwig):
+        """Only a window known to overhang the reference chromosome is padded."""
+        with pytest.raises(ValueError, match="Invalid interval"):
+            extract_bigwig_values(str(ramp_bigwig), "chr1", 51, 115, 8, 8)
