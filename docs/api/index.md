@@ -3,7 +3,7 @@
 Auto-generated from source docstrings.
 
 **Start here:** [Python quick start: list models and plot a prediction](../getting-started/quick-start.md#python-api-from-dna-to-a-plot).
-For an executable notebook with a real HBE1 sequence, use [From DNA to a plot](../generated/tutorials/api_quick_start.ipynb).
+For an executable notebook with real HBE1 and ACTB sequences, use [From DNA to a plot](../generated/tutorials/api_quick_start.ipynb).
 
 The [Python API contracts](python-contracts.md) document the approved
 `Data -> Model -> TrainingTask -> Training -> TrainingResult` interface.
