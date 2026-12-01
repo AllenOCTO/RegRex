@@ -31,8 +31,13 @@
 # no better than counting 6-mers. It roughly doubles through the convolutional tower, peaks
 # near its end, and stays there through the transformer.
 #
-# **Requirements:** one CUDA GPU; the page runs in about 2 minutes on an L40S once the
-# weights are cached. A CPU works but takes much longer. Downloads the public Enformer weights (about 1 GB) and a
+# **Requirements:** install RegRex with the
+# [notebooks extra](../../../getting-started/installation/#from-github-into-your-own-project)
+# (`regrex-bio[notebooks]`, or `uv sync --extra notebooks` in a checkout), which provides
+# `pooch` for the download. One CUDA GPU: Enformer embeds four enhancers per pass, which
+# needs roughly 16 GB of GPU memory; lower `batch_size` in `extract_pooled_embeddings` on a
+# smaller GPU. The page runs in about 2 minutes on an L40S once the weights are cached. A CPU
+# works but takes much longer. Downloads the public Enformer weights (about 1 GB) and a
 # checksum-verified 0.15 MB table of enhancers.
 
 # %%
@@ -111,6 +116,7 @@ LAYERS = {
     **{f"model.transformer.{block}": "channels_last" for block in range(11)},
 }
 embeddings = extract_pooled_embeddings(model, sequences, LAYERS, species="mouse", batch_size=4)
+assert set(embeddings) == set(LAYERS)  # stem + 6 convolution blocks + 11 transformer blocks
 {name: tuple(values.shape) for name, values in list(embeddings.items())[::6]}
 
 # %% [markdown]
@@ -148,6 +154,7 @@ gc_length_accuracy = probe_accuracy(gc_length)
 accuracy = pd.Series({name: probe_accuracy(values.numpy()) for name, values in embeddings.items()})
 accuracy.index = accuracy.index.str.removeprefix("model.")
 baselines = pd.Series({"GC and length": gc_length_accuracy, "6-mer counts": kmer_accuracy})
+assert len(accuracy) == len(LAYERS) and np.isfinite(pd.concat([baselines, accuracy])).all()
 pd.concat([baselines, accuracy]).round(2).to_frame("balanced accuracy").transpose()
 
 # %%
@@ -207,13 +214,15 @@ plt.show()
 # At the stem the three classes overlap. At the best layer the non-neuronal enhancers (mostly
 # astrocyte and oligodendrocyte) form their own group, and glutamatergic and GABAergic
 # enhancers lean apart. Enformer was trained on astrocyte and oligodendrocyte accessibility,
-# which likely helps it separate the non-neuronal group. The probe, which sees all embedding dimensions, separates them better
-# than these two-dimensional maps show.
+# which likely helps it separate the non-neuronal group. The probe, which sees 32 principal
+# components rather than two map coordinates, separates them better than these maps show.
 #
 # ## Try next
 #
 # - Set `MIN_ENHANCERS = 8` to probe more and rarer cell types. Chance drops and the curve gets noisier.
 # - Probe the broad `cell_class` instead of `primary_tcp`; set `labels = enhancers["cell_class"]`.
-# - The same probe works for any model: pass its layer names and layouts from `model.list_layers()`.
+# - The same probe works for any model: pick layer names from `model.list_layers()`, which
+#   returns names only, and give each the layout of its output, `"channels_first"` for
+#   `(B, channels, bins)` or `"channels_last"` for `(B, bins, channels)`.
 # - Embed each enhancer in its genomic context with `regrex.data.GenomicData`, which reads the
 #   surrounding genome from a FASTA file, to give the transformer distant sequence to relate.

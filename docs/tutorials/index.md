@@ -130,8 +130,8 @@ mechanisms.
   — probe every Enformer layer for the cell type that cortical enhancers label in mouse.
   **Real data.**
 
-The first two need a CUDA GPU, pretrained Enformer weights, and versioned inputs from
-the tutorial S3 bucket; check each notebook's memory and download requirements.
+The first two and the fourth need a CUDA GPU, pretrained Enformer weights, and versioned
+inputs from the tutorial S3 bucket; check each notebook's memory and download requirements.
 
 ## Sequence design
 

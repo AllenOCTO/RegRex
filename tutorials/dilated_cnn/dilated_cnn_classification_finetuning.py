@@ -226,7 +226,7 @@ assert scores["balanced accuracy"] > 0.6, f"test balanced accuracy {scores['bala
 #   seeds. The bundle's table, `cortical_enhancers.tsv.gz`, holds every enhancer with five
 #   grouped folds in its `fold` column (`split` is fold 0 as test and fold 1 as
 #   validation). Build a store per fold with `rr.Data.from_arrays` and `to_zarr`, as in
-#   [Saving a sequence table](../supervised_table_export/), to rotate the test set.
+#   [Implement a new model](../implement_new_model/), to rotate the test set.
 # * **Fine-tune the whole network.** Pass `freezing=None` to `Training` to update the
 #   pretrained layers too. On these 184 enhancers it overfits and scores lower (test AUROC
 #   about 0.77) than the linear probe.

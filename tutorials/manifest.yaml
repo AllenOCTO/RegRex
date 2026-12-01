@@ -74,6 +74,7 @@ tutorials:
     title: Implement a new model
     execution: cpu
     timeout_minutes: 10
+    minimum_figures: 2
 
   - name: gradient_attribution
     group: Interpretation
