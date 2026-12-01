@@ -33,8 +33,8 @@
 # rest; most errors confuse the two neuronal classes.
 #
 # **Requirements:** install RegRex with the `notebooks` extra, which includes `s3fs` for
-# reading the public `regrex-data` bucket. Training takes about a minute on a GPU or 7
-# minutes on a CPU. Downloads the public 25 MB
+# reading the public `regrex-data` bucket. The page takes about 2 minutes on a GPU (most
+# of it opening the dataset over S3) or 7 on a CPU. Downloads the public 25 MB
 # [`BG-human-dilatedCNN`](https://huggingface.co/AllenInstitute/BG-human-dilatedCNN)
 # checkpoint; the 0.3 MB dataset is read from S3.
 
@@ -73,9 +73,12 @@ fsspec.config.conf["s3"] = {"anon": True}  # the bucket is public: read it witho
 # [bundle README](https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/README.md)
 # describes how the store was built; to build one from your own table, see
 # [Saving a sequence table](../supervised_table_export/).
+#
+# The `simplecache::` prefix keeps a local copy of each file the first time it is read, so
+# the 30 training epochs read the dataset from disk instead of fetching it from S3 again.
 
 # %%
-data = rr.Data("s3://regrex-data/tutorial/cortical-enhancers/v1/cortical_enhancers.zarr").split("split")
+data = rr.Data("simplecache::s3://regrex-data/tutorial/cortical-enhancers/v1/cortical_enhancers.zarr").split("split")
 CLASSES = data.tracks["track_id"].tolist()
 pd.crosstab(data.sequences["cell_class"], data.sequences["split"], margins=True)
 
