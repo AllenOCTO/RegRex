@@ -553,18 +553,19 @@ plt.show()
 # kernel_size: 9
 # ```
 #
-# Then declare the model by name and pass the same `config_dirs` to `Training`,
-# with the other arguments as above:
+# Then declare the model by name and pass the same `config_dirs` to `Training`. Keep
+# the other arguments as above, but give the recipe a new `output_dir`: section 7's
+# directory already holds a finished run's checkpoints.
 #
 # ```python
 # model = rr.Model("my_model", config_dirs=["configs"])
 # training = Training(model=model, data=data.split("fold"), task="mpra_regression",
-#                     config_dirs=["configs"], ...)
+#                     config_dirs=["configs"], output_dir=workdir / "cli-run", ...)
 # training.to_yaml("recipe.yaml")
 # ```
 #
-# The exported file records the data path, the model config and the search path for
-# `configs/`. Replay it from a shell with `my_models.py` importable:
+# The exported file records the data path, the output directory, the model config and
+# the search path for `configs/`. Replay it from a shell with `my_models.py` importable:
 #
 # ```bash
 # PYTHONPATH=. regrex-train --config-dir . --config-name recipe
