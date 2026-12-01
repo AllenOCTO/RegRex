@@ -183,6 +183,7 @@ nav:
           - "Attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
           - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
           - Predicting the effect of a single-base variant: generated/tutorials/variant_effect_prediction.ipynb
+          - "Variant effects against experiment: LDLR promoter substitutions": generated/tutorials/variant_effect_ldlr.ipynb
           - Enhancer cell types across Enformer layers: generated/tutorials/model_interpretation.ipynb
       - Sequence design:
           - Designing a sequence for one cell type: generated/tutorials/sequence_design.ipynb
@@ -259,6 +260,8 @@ extra:
       generated/tutorials/gradient_attribution.ipynb: [api]
       generated/tutorials/attribution_validation_ldlr.ipynb: [api]
       generated/tutorials/marginalization_analysis.ipynb: [api]
+      generated/tutorials/variant_effect_prediction.ipynb: [api]
+      generated/tutorials/variant_effect_ldlr.ipynb: [api]
       generated/tutorials/model_interpretation.ipynb: [api]
       generated/tutorials/sequence_design.ipynb: [api]
       generated/tutorials/genomic_region_visualization.ipynb: [api]

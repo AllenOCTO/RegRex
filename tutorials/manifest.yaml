@@ -104,6 +104,13 @@ tutorials:
     timeout_minutes: 10
     minimum_figures: 3
 
+  - name: variant_effect_ldlr
+    group: Interpretation
+    title: "Variant effects against experiment: LDLR promoter substitutions"
+    execution: gpu
+    gpu_count: 1
+    minimum_figures: 2
+
   - name: model_interpretation
     group: Interpretation
     minimum_figures: 2
