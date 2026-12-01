@@ -17,9 +17,12 @@
 #
 # **Question:** each enhancer in the Allen Institute enhancer AAV screen was tested in mouse
 # cortex and labels one target cell type, such as layer 5 extratelencephalic neurons or
-# astrocytes. Enformer's training tracks include bulk mouse brain and cortex, but none of these
-# cell types. Do its internal representations still separate the enhancers by the cell type
-# they label, and at which depth of the network?
+# astrocytes. Enformer never saw these AAV labeling results. Its mouse training tracks do include
+# single-cell chromatin accessibility of broad brain cell types: astrocytes, oligodendrocytes,
+# microglia, endothelial cells, and excitatory and inhibitory neurons. They do not include most
+# of the finer types here, such as Lamp5, Vip or Sst Chodl interneurons. Do its internal
+# representations separate the enhancers by the cell type they label, and at which depth of
+# the network?
 #
 # **Approach:** embed each enhancer at every layer of the pretrained Enformer, then ask how well
 # a linear classifier (a *probe*) recovers the target cell type from that layer alone.
@@ -203,7 +206,8 @@ plt.show()
 # %% [markdown]
 # At the stem the three classes overlap. At the best layer the non-neuronal enhancers (mostly
 # astrocyte and oligodendrocyte) form their own group, and glutamatergic and GABAergic
-# enhancers lean apart. The probe, which sees all embedding dimensions, separates them better
+# enhancers lean apart. Enformer was trained on astrocyte and oligodendrocyte accessibility,
+# which likely helps it separate the non-neuronal group. The probe, which sees all embedding dimensions, separates them better
 # than these two-dimensional maps show.
 #
 # ## Try next
