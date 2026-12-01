@@ -234,11 +234,14 @@ uv sync --group dev --extra notebooks
     uv sync --extra flash-attn
     ```
 
-    With pip, install RegRex first, then repeat the install with the extra and
-    `--no-build-isolation` so flash-attn builds against that PyTorch:
+    With pip, install RegRex first, then the build tools, then repeat the install with
+    the extra and `--no-build-isolation` so flash-attn builds against that PyTorch.
+    Without isolation, pip builds RegRex with the environment's own `hatchling`, and
+    flash-attn compiles in parallel only when `ninja` is already installed:
 
     ```bash
     pip install "regrex-bio @ git+https://github.com/AllenOCTO/RegRex.git@main"
+    pip install hatchling "ninja>=1.11.1"
     pip install --no-build-isolation "regrex-bio[flash-attn] @ git+https://github.com/AllenOCTO/RegRex.git@main"
     ```
 

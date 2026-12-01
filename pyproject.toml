@@ -84,7 +84,8 @@ flash-attn = [
     # the venv, and without ninja torch compiles serially, ignoring MAX_JOBS): first run
     # `uv sync --extra flash-attn --no-install-package flash-attn`. Set
     # FLASH_ATTENTION_FORCE_BUILD=TRUE so setup.py compiles instead of downloading a wheel.
-    # pip: install regrex-bio first, then reinstall it with this extra and --no-build-isolation.
+    # pip: install regrex-bio, then hatchling and ninja, then reinstall regrex-bio with this
+    # extra and --no-build-isolation (docs/getting-started/installation.md).
     "flash-attn",
     "ninja>=1.11.1",
 ]
