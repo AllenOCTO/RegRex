@@ -65,7 +65,12 @@ def run_variant_effects(
 
     # The scoring path regrex.score_variants uses too.
     effects = predict_variant_effects(
-        model, variant_data, tracks=target_indices, species=species, batch_size=batch_size
+        model,
+        variant_data,
+        tracks=target_indices,
+        species=species,
+        batch_size=batch_size,
+        variant_flank_bins=ve_cfg.get("variant_flank_bins"),
     )
     if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")

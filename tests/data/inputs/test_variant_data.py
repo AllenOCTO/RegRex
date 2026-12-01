@@ -1,5 +1,6 @@
 """VariantData built from paired DNA strings."""
 
+import pandas as pd
 import pytest
 import torch
 
@@ -100,3 +101,32 @@ def test_from_tsv_counts_skipped_rows_by_reason(tmp_path):
 
 def test_variant_data_built_in_memory_has_nothing_skipped():
     assert VariantData.from_sequences(["ACGT"], ["ACGA"]).skipped == {}
+
+
+def test_variant_offsets_come_from_the_loader_and_follow_a_selection(tmp_path):
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(">chrToy\n" + "ACGT" * 16 + "\n")
+    vcf = tmp_path / "toy.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chrToy,length=64>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrToy\t2\tstart\tC\tA\t.\tPASS\t.\n"  # the window is shifted to start at the chromosome start
+        "chrToy\t32\tmiddle\tT\tA\t.\tPASS\t.\n"
+        "chrToy\t63\tend\tG\tA\t.\tPASS\t.\n"  # the window is shifted to end at the chromosome end
+    )
+    variants = VariantData.from_vcf(vcf, fasta, input_length=32)
+
+    offsets = variants.variant_offsets()
+    assert offsets.tolist() == [1, 16, 30]
+    for row, offset in enumerate(offsets):
+        assert variants.wt_sequences[row, offset] != variants.alt_sequences[row, offset]
+    assert variants[[2, 0]].variant_offsets().tolist() == [30, 1]
+
+
+def test_variant_offsets_of_paired_windows_are_where_the_alleles_differ():
+    variants = VariantData.from_sequences(["ACGTACGT", "ACGTACGT"], ["ACGAACGT", "ACCCCCGT"])
+    assert variants.variant_offsets().tolist() == [3, 3]  # one base at 3; a block spanning 2..5
+
+    with pytest.raises(ValueError, match="one index in \\[0, 8\\) per variant"):
+        VariantData(variants.wt_sequences, variants.alt_sequences, pd.DataFrame(index=range(2)), variant_offsets=[3, 8])
