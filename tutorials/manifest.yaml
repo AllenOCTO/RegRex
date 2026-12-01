@@ -40,8 +40,9 @@ tutorials:
   - name: dilated_cnn_classification_finetuning
     group: Dilated CNN
     title: Dilated CNN classification finetuning
-    execution: blocked
-    reason: Requires a public replacement for the /s3_data benchmark table.
+    execution: cpu
+    timeout_minutes: 20
+    minimum_figures: 2
 
   - name: dilated_cnn_inference
     group: Dilated CNN

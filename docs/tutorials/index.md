@@ -74,9 +74,9 @@ Prepare the stores the training tutorials read.
 - [Finetuning](../generated/tutorials/dilated_cnn_finetuning.ipynb)
   — replace the output head and explore freezing. **Synthetic**, CPU-sized.
 - [Classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb)
-  — adapt a regression checkpoint into a sequence classifier.
-  **Not runnable from a fresh checkout:** its benchmark table and starting checkpoint
-  are not public yet.
+  — turn the pretrained accessibility model into a classifier of which cortical cell class
+  (glutamatergic, GABAergic or non-neuronal) a validated enhancer targets. **Real data**,
+  CPU-sized; downloads a public checkpoint and enhancer table.
 - [Inference](../generated/tutorials/dilated_cnn_inference.ipynb)
   — run the pretrained basal ganglia model on 1,000 held-out regions, compare its
   predictions with measured accessibility in 59 cell types, and check whether it finds
@@ -170,7 +170,7 @@ documentation build, because they need private data, long runs, or an external a
 | [Saving a sequence table](../generated/tutorials/supervised_table_export.ipynb) | CPU | Synthetic | |
 | [DilatedCNN training](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb) | Manual | Real | Prepared store, BF16 GPU, W&B |
 | [DilatedCNN finetuning](../generated/tutorials/dilated_cnn_finetuning.ipynb) | CPU | Synthetic | |
-| [DilatedCNN classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb) | Blocked | — | Benchmark table not public |
+| [DilatedCNN classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb) | CPU | Real | Pretrained weights, S3 inputs |
 | [DilatedCNN inference](../generated/tutorials/dilated_cnn_inference.ipynb) | CPU | Real | Public downloads only |
 | [Enformer training](../generated/tutorials/train_enformer.ipynb) | Manual | Real | Prepared store, BF16 GPU |
 | [AlphaGenome lentiMPRA finetuning](../generated/tutorials/alphagenome_mpra_finetuning.ipynb) | GPU | Real | Bounded preview by default |

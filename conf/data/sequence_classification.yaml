@@ -26,8 +26,8 @@ _target_: regrex.data.loading.sequence_classification.SequenceClassificationData
 mode: single-species
 species: Homo_sapiens      # inert for classification; read by train.py (cfg.data.species)
 table_path: ???            # path to the .csv/.tsv
-sequence_column: ???       # e.g. enhancer_sequence
-label_column: ???          # e.g. strength or specificity
+sequence_column: ???       # e.g. sequence
+label_column: ???          # e.g. cell_class
 input_length: 2114         # DilatedCNN (BG-human-dilatedCNN) input length
 splitter:
   _target_: regrex.data.preparation.splitters.KFoldSplitter
