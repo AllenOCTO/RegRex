@@ -20,6 +20,7 @@ from regrex.interpretation.tangermeme.wrappers import (
 )
 from regrex.interpretation.utils import concrete_base_mask
 from regrex.models.dilated_cnn import DilatedCNN
+from regrex.models.head_adapters import GenericHeadAdapter
 from regrex.models.lightning_module import BaseLightningModule
 from tests.interpretation.conftest import ConvScalarModel
 
@@ -329,6 +330,28 @@ class _CheckpointingConvModel(ConvScalarModel):
         return super()._forward_impl(x)
 
 
+class _TwoSwitchConvModel(ConvScalarModel):
+    """ConvScalarModel with two separately switched components, snapshotted by name."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.switches = {"encoder": True, "decoder": False}
+
+    @property
+    def gradient_checkpointing(self) -> bool:
+        return any(self.switches.values())
+
+    def set_gradient_checkpointing(self, enabled: bool) -> None:
+        self.switches = dict.fromkeys(self.switches, enabled)
+
+    def gradient_checkpointing_state(self) -> dict[str, bool]:
+        return dict(self.switches)
+
+    def restore_gradient_checkpointing(self, state: object) -> None:
+        assert isinstance(state, dict)
+        self.switches = dict(state)
+
+
 class TestScopedCheckpointing:
     """Attribution switches checkpointing off for its run only and restores the caller's setting."""
 
@@ -379,3 +402,40 @@ class TestScopedCheckpointing:
 
         marginalize(user_wrapper, acgt_onehot, motif="ACGT", device="cpu")
         assert model.gradient_checkpointing, "marginalize must leave checkpointing unchanged"
+
+    def test_adapter_switches_its_backbone_off_and_restores_it(self) -> None:
+        """A fine-tuning adapter has no switch of its own: the scope must reach the backbone it wraps."""
+        backbone = _CheckpointingConvModel(seq_len=16, num_tracks=3)
+        adapter = GenericHeadAdapter(backbone, num_tracks=2, head_attr_name="head")
+        assert adapter.gradient_checkpointing
+
+        with gradient_checkpointing_disabled(adapter):
+            assert not backbone.gradient_checkpointing, "the backbone kept checkpointing inside the scope"
+            assert not adapter.gradient_checkpointing
+        assert backbone.gradient_checkpointing and adapter.gradient_checkpointing
+
+        adapter.set_gradient_checkpointing(False)
+        assert not backbone.gradient_checkpointing
+
+    def test_adapter_restores_each_backbone_component(self) -> None:
+        """The backbone's own snapshot round-trips through the adapter, component by component."""
+        backbone = _TwoSwitchConvModel(seq_len=16, num_tracks=3)
+        adapter = GenericHeadAdapter(backbone, num_tracks=2, head_attr_name="head")
+        before = dict(backbone.switches)
+
+        with gradient_checkpointing_disabled(adapter):
+            assert backbone.switches == {"encoder": False, "decoder": False}
+        assert backbone.switches == before
+
+    def test_deep_lift_shap_through_an_adapter_runs_the_backbone_without_checkpointing(self, acgt_onehot) -> None:
+        from regrex.interpretation import deep_lift_shap
+
+        torch.manual_seed(0)
+        backbone = _CheckpointingConvModel(seq_len=acgt_onehot.shape[-1], num_tracks=3)
+        adapter = GenericHeadAdapter(backbone, num_tracks=2, head_attr_name="head").eval()
+
+        attributions = deep_lift_shap(adapter, acgt_onehot, target=1, n_shuffles=2, random_state=0, device="cpu")
+
+        assert attributions.shape == acgt_onehot.shape
+        assert backbone.states_seen and not any(backbone.states_seen), "the backbone ran with checkpointing on"
+        assert backbone.gradient_checkpointing, "checkpointing was not restored after attribution"

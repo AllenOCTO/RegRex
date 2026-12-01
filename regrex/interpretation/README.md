@@ -745,7 +745,8 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
   the model only for its run, through `gradient_checkpointing_disabled`, and restores the previous
   setting afterwards, so a model reused for training keeps its memory setting. The setting is
   restored as the model's `gradient_checkpointing_state()` recorded it, so AlphaGenome's encoder,
-  tower and decoder each keep their own flag. A wrapper you build
+  tower and decoder each keep their own flag. A fine-tuning adapter (`BorzoiAdapter`, for example)
+  passes the switch and its restoration on to the backbone it wraps. A wrapper you build
   yourself with `disable_checkpointing` set (the default) disables it permanently at construction;
   passing that wrapper to `deep_lift_shap` or `marginalize` does not disable it again, so a setting
   you re-enabled afterwards is kept.
