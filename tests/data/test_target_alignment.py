@@ -18,7 +18,7 @@ from regrex.data.targets.target_geometry import target_bounds
 from regrex.models.base import ModelConstraints
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.training.batch_utils import process_finetune_batch, process_multi_batch, process_single_batch
-from regrex.training.execution import _unmasked_targets
+from regrex.training.execution import _effective_targets
 from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.sequence_encoding import N_INDEX, PADDING_INDEX, reverse_complement
 
@@ -324,7 +324,10 @@ def test_full_and_precropped_stores_select_identical_supervision(signal_config, 
             result = tuple(values["human"] for values in result)
         else:
             result = process_single_batch(batch, model, loss_fn, torch.device("cpu"))
-            torch.testing.assert_close(_unmasked_targets(batch, model), result[2][result[3].all(dim=-1)])
+            # The run's preflight check sees the same cropped targets and mask as the loss.
+            preflight_target, preflight_mask = _effective_targets(batch, model)
+            torch.testing.assert_close(preflight_target, result[2])
+            torch.testing.assert_close(preflight_mask, result[3])
         results.append(result)
     for actual, expected in zip(*results, strict=True):
         torch.testing.assert_close(actual, expected)
@@ -345,7 +348,7 @@ def test_matching_shapes_with_shifted_bin_origins_are_rejected(signal_config, tm
         if path == "multi":
             process_multi_batch({"human": batch}, model, torch.nn.MSELoss(), torch.device("cpu"), ["human"])
         elif path == "preflight":
-            _unmasked_targets(batch, model)
+            _effective_targets(batch, model)
         elif path.startswith("finetune"):
             process_finetune_batch(batch, model, torch.nn.MSELoss(), torch.device("cpu"))
         else:

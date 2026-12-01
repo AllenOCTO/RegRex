@@ -1,10 +1,11 @@
-# Model-agnostic scalar readout head (issue #265).
+# Model-agnostic scalar readout head, as a standalone component config.
 #
 # Collapses a per-bin representation (B, input_bins, in_channels) to one scalar per
 # track (B, 1, C) — the readout for MPRA activity and classifier finetuning.
-# This is a component config, not a full model: attaching it onto an extracted
-# backbone is deferred to the #260 model-surgery work, so in_channels / num_tracks
-# are illustrative here and would be injected from the backbone + data module there.
+# This is neither a model nor a finetuning head config, so in_channels / num_tracks are
+# illustrative here. To attach the head to a backbone, use a head config under conf/head/
+# (for example conf/head/mpra.yaml); the head builder fills in_channels from the cut point
+# and num_tracks from the data.
 _target_: regrex.models.readout_head.ScalarReadoutHead
 
 in_channels: 1536   # backbone per-bin channel dim (e.g. AlphaGenome encoder = 1536)

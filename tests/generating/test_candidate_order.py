@@ -13,11 +13,11 @@ import pytest
 import torch
 
 from regrex.data.inputs.sequences import YamlSequenceProvider
+from regrex.generating._ledidi import ledidi_with_callback
 from regrex.generating.generator import (
     CANDIDATE_ORDER_RANK,
     CANDIDATE_ORDER_SAMPLE,
-    LedidiGenerator,
-    ledidi_with_callback,
+    SequenceGenerator,
 )
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.utils.generation_output_utils import parse_design_fasta
@@ -53,7 +53,7 @@ class _CountingDesigner:
         self.calls = 0
         self.best_weights_restored = False
 
-    def fit_transform(self, X, y_bar, edit_reference=None):
+    def fit_transform(self, X, y_bar, edit_reference=None, *, content_mask=None):
         self.best_weights_restored = True
         # Shaped like the real optimizer's retained batch, so no test can read a
         # singleton contract out of the fake.
@@ -112,7 +112,7 @@ def _one_hot(seq: str) -> torch.Tensor:
 def test_draw_count_is_ceiling_division(monkeypatch, n_samples, batch_size, expected_calls):
     designer = _CountingDesigner(batch_size)
     monkeypatch.setattr(
-        "regrex.generating.generator.LedidiWithCallback",
+        "regrex.generating._ledidi.LedidiWithCallback",
         lambda *args, **kwargs: designer,
     )
 
@@ -132,7 +132,7 @@ def test_draw_count_is_ceiling_division(monkeypatch, n_samples, batch_size, expe
 def test_samples_come_from_the_restored_best_distribution(monkeypatch):
     designer = _CountingDesigner(2)
     monkeypatch.setattr(
-        "regrex.generating.generator.LedidiWithCallback",
+        "regrex.generating._ledidi.LedidiWithCallback",
         lambda *args, **kwargs: designer,
     )
 
@@ -152,7 +152,7 @@ def test_repeats_multiply_the_candidates(monkeypatch):
     designers = [_CountingDesigner(2) for _ in range(3)]
     made = iter(designers)
     monkeypatch.setattr(
-        "regrex.generating.generator.LedidiWithCallback",
+        "regrex.generating._ledidi.LedidiWithCallback",
         lambda *args, **kwargs: next(made),
     )
 
@@ -173,7 +173,7 @@ def test_repeats_multiply_the_candidates(monkeypatch):
 def test_without_n_samples_no_fresh_draws_are_taken(monkeypatch):
     designer = _CountingDesigner(4)
     monkeypatch.setattr(
-        "regrex.generating.generator.LedidiWithCallback",
+        "regrex.generating._ledidi.LedidiWithCallback",
         lambda *args, **kwargs: designer,
     )
 
@@ -243,8 +243,8 @@ def test_invalid_sample_counts_are_rejected(n_samples):
 # ---------------------------------------------------------------------------
 # Naming and content of the saved candidates
 # ---------------------------------------------------------------------------
-def _generator(tmp_path: Path, objective) -> LedidiGenerator:
-    return LedidiGenerator(
+def _generator(tmp_path: Path, objective) -> SequenceGenerator:
+    return SequenceGenerator(
         models=[_DistinguishableOracle()],
         sequence_provider=_sequences("A" * _LENGTH),
         target_configs=[
@@ -256,17 +256,18 @@ def _generator(tmp_path: Path, objective) -> LedidiGenerator:
                 "reduce": "mean",
             }
         ],
-        ledidi_params={"batch_size": 3, "device": "cpu"},
+        device="cpu",
+        method_params={"batch_size": 3},
         output_path=str(tmp_path),
         generation_objective=objective,
     )
 
 
-def _run_with_candidates(monkeypatch, generator: LedidiGenerator, candidates: list[str]):
+def _run_with_candidates(monkeypatch, generator: SequenceGenerator, candidates: list[str]):
     """Run generate() with a fixed, distinguishable candidate batch."""
     stacked = torch.cat([_one_hot(seq) for seq in candidates], dim=0)
     monkeypatch.setattr(
-        "regrex.generating.generator.ledidi_with_callback",
+        "regrex.generating._ledidi.ledidi_with_callback",
         lambda *args, **kwargs: [stacked, None],
     )
     return generator.generate()

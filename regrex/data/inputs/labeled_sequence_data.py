@@ -1,11 +1,11 @@
 """Sequence container that also carries an aligned categorical label.
 
-:class:`LabeledSequenceData` extends :class:`~regrex.data.inputs.sequence_data.SequenceData`
-(and therefore :class:`~regrex.data.inputs.base.BaseSequenceData`) with a per-sequence class
+`LabeledSequenceData` extends [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData]
+(and therefore [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData]) with a per-sequence class
 index, so it reuses all encoding / crop-pad / validation and can be consumed anywhere a
-``BaseSequenceData`` is expected (e.g. ``iter_onehot_batches``). It adds the pieces a
-categorical classifier needs — ``class_names``, ``celltype_names``, and one-hot
-``(N, 1, C)`` targets — without duplicating any of ``SequenceData``'s logic.
+`BaseSequenceData` is expected (e.g. `iter_onehot_batches`). It adds the pieces a
+categorical classifier needs — `class_names`, `celltype_names`, and one-hot
+`(N, 1, C)` targets — without duplicating any of `SequenceData`'s logic.
 """
 
 from __future__ import annotations
@@ -24,13 +24,13 @@ logger = setup_logger(__name__)
 
 
 class LabeledSequenceData(SequenceData):
-    """A :class:`SequenceData` with an aligned integer class label per sequence.
+    """A `SequenceData` with an aligned integer class label per sequence.
 
-    Padding defaults to ``N`` (:data:`N_INDEX`) rather than ``SequenceData``'s ``-1``.
-    Masked pooling has since landed: a GAP model excludes fill from its pool via
-    ``content_mask`` (no dilution) and the loss-side bin mask keeps a single-bin sample
-    on any content (no drop), so the pad value no longer affects training. ``N`` padding
-    is retained only pending the follow-up flip to the pad-token.
+    Padding defaults to `N` (`N_INDEX`) rather than `SequenceData`'s `-1`.
+    The masks do not depend on the pad value: a GAP model excludes fill from its pool via
+    `content_mask` (no dilution) and the loss-side bin mask keeps a single-bin sample
+    on any content (no drop). The pad value can still change predictions and the loss,
+    because convolutions read fill next to content before the masked pool.
     """
 
     def __init__(
@@ -48,18 +48,18 @@ class LabeledSequenceData(SequenceData):
         """Initialize a labeled sequence batch.
 
         Args:
-            sequences: DNA strings (``A/C/G/T/N``).
-            labels: Integer class indices ``(N,)`` into ``class_names``.
-            class_names: Ordered class names; index ``i`` is class ``class_names[i]``.
+            sequences: DNA strings (`A/C/G/T/N`).
+            labels: Integer class indices `(N,)` into `class_names`.
+            class_names: Ordered class names; index `i` is class `class_names[i]`.
             input_length: Target length; sequences are centre cropped/padded to it.
             bin_size: Bin size used for padding alignment.
             device: Device one-hot batches are moved to.
             metadata_df: Optional per-sequence metadata (one row per sequence).
-            pad_value: Fill index for padded positions (default :data:`N_INDEX`).
+            pad_value: Fill index for padded positions (default `N_INDEX`).
 
         Raises:
-            ValueError: If ``labels`` length does not match ``sequences``, or any label
-                is out of ``[0, len(class_names))``.
+            ValueError: If `labels` length does not match `sequences`, or any label
+                is out of `[0, len(class_names))`.
         """
         super().__init__(
             sequences,
@@ -83,21 +83,21 @@ class LabeledSequenceData(SequenceData):
 
     @property
     def num_classes(self) -> int:
-        """Number of classes ``C``."""
+        """Number of classes `C`."""
         return len(self.class_names)
 
     @property
     def celltype_names(self) -> list[str]:
-        """Class names, ``C`` entries; the name ``train.py`` reads to size the head."""
+        """Class names, `C` entries; the name `train.py` reads to size the head."""
         return self.class_names
 
     @property
     def padding_mask(self) -> torch.Tensor:
-        """Boolean ``(N, L)`` mask, ``True`` at padded positions.
+        """Boolean `(N, L)` mask, `True` at padded positions.
 
-        Overrides the base (which infers padding from ``== PADDING_INDEX``) because
-        padding here uses ``N``, not ``-1``. Derived from the original sequence lengths
-        and centre alignment so it is correct for any ``pad_value``.
+        Overrides the base (which infers padding from `== PADDING_INDEX`) because
+        padding here uses `N`, not `-1`. Derived from the original sequence lengths
+        and centre alignment so it is correct for any `pad_value`.
         """
         length = self._input_length
         mask = torch.zeros(len(self), length, dtype=torch.bool)
@@ -110,18 +110,18 @@ class LabeledSequenceData(SequenceData):
         return mask
 
     def one_hot_targets(self) -> torch.Tensor:
-        """One-hot class targets, shape ``(N, 1, C)``, dtype ``float32``.
+        """One-hot class targets, shape `(N, 1, C)`, dtype `float32`.
 
         The singleton bin axis makes the target line up with a GAP model's
-        ``(B, 1, C)`` output in the ``CrossEntropyLoss`` (class-probability) path.
+        `(B, 1, C)` output in the `CrossEntropyLoss` (class-probability) path.
         """
         return torch.from_numpy(one_hot_targets(self.labels.numpy(), self.num_classes))
 
     def __getitem__(self, key: int | slice | list[int] | torch.Tensor) -> LabeledSequenceData:
-        """Return a new ``LabeledSequenceData`` with the selected rows and their labels.
+        """Return a new `LabeledSequenceData` with the selected rows and their labels.
 
-        Overrides ``SequenceData.__getitem__`` (which would return a label-less
-        ``SequenceData`` and silently drop the labels).
+        Overrides `SequenceData.__getitem__` (which would return a label-less
+        `SequenceData` and silently drop the labels).
         """
         indices = self._normalize_index(key)
         sub_meta = self._metadata_df.iloc[indices].copy() if self._metadata_df is not None else None

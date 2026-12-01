@@ -96,7 +96,7 @@ def _resolve_query(query: WindowQuery, chroms: dict[str, int]) -> WindowQuery | 
 def _validate_signal_records(bw: pybigtools.BBIRead, queries: list[WindowQuery]) -> None:
     """Reject nonfinite stored measurements in the queried biological spans.
 
-    ``values(missing=0)`` in pybigtools 0.2.5 erases stored NaNs, so check the
+    `values(missing=0)` in pybigtools 0.2.5 erases stored NaNs, so check the
     original records before either aggregation path. Merge overlapping queries
     within this construction batch to avoid repeatedly scanning their records.
     Stream records rather than allocating chromosome-sized arrays; gaps are valid.
@@ -126,7 +126,7 @@ def read_pybigtools_queries(
 ) -> np.ndarray:
     """Read exact float32 targets with construction-batched BED rows and bounded raw buffers.
 
-    Scalar targets use ``average_over_bed(mean0/sum)`` on the caller's batch,
+    Scalar targets use `average_over_bed(mean0/sum)` on the caller's batch,
     scattering results back to input order. Profiles use unbinned raw values,
     summed in float64 across bounded chunks even when one bin exceeds the cap.
     Missing bases contribute zero and means divide by the full bin width.

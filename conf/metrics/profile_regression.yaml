@@ -1,7 +1,10 @@
 # Metrics for multi-bin model outputs.
 # train_metrics: per-target Pearson r per step — correlates over the output_bins dimension,
 #   averages over samples in the batch, reports [C] per-target values.
-# val_metrics: full epoch-level metrics.
+# val_metrics: full epoch-level metrics. PooledTrackPearsonR2 pools each track over every
+#   valid position (Borzoi/baskerville TrackMetrics) and logs val__track_r, val__track_r2 and
+#   the selection statistic val__weighted_r_r2 = sum over species of
+#   (r_weight * track_r + r2_weight * track_r2); `training=borzoi_reference` monitors it.
 
 train_metrics:
   - _target_: regrex.training.metrics.PearsonCorrPerSequencePerTarget
@@ -11,3 +14,6 @@ val_metrics:
   - _target_: regrex.training.metrics.MaskedMeanSquaredError
   - _target_: regrex.training.metrics.MaskedCosineSimilarity
   - _target_: regrex.training.metrics.PearsonCorrPerSequencePerTarget
+  - _target_: regrex.training.metrics.PooledTrackPearsonR2
+    r_weight: 1.0
+    r2_weight: 0.25

@@ -131,7 +131,7 @@ dm = SequenceRegressionDataModule(
     input_length=2114,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=32,
 )
 report = dm.to_store("peaks.zarr", preparation="strict", id_column="peak_id", duplicate_sequence_policy="auto")
@@ -149,7 +149,7 @@ dm = SequenceRegressionDataModule(
     input_length=281,
     splitter=ColumnSplitter("partition"),
     species="Homo_sapiens",
-    seed=17,
+    seed=42,
     batch_size=32,
     drop_last=True,
 )
@@ -184,7 +184,7 @@ dm = SequenceRegressionDataModule(
     target_columns=["activity"],
     input_length=281,
     splitter=ColumnSplitter("partition"),
-    seed=17,
+    seed=42,
 )
 report = dm.to_store(
     "modified-constructs.zarr", preparation="configured", id_column="construct_id", duplicate_sequence_policy="allow"
@@ -204,7 +204,7 @@ dm = SequenceClassificationDataModule(
     class_names=["low", "mid", "high"],             # kept in this order; None resolves sorted labels
     input_length=2114,
     splitter=KFoldSplitter(n_splits=5, fold=2),     # stratified by class, from seed
-    seed=17,
+    seed=42,
 )
 report = dm.to_store("enhancers.zarr", preparation="configured", id_column="enhancer_id", duplicate_sequence_policy="reject")
 ```
@@ -230,7 +230,7 @@ report = prepare_table_store(
     sequence_length=281,
     target=ContinuousTargets(["activity"]),
     splitter=ColumnSplitter("partition"),
-    seed=17,
+    seed=42,
     preparation="configured",
     id_column="construct_id",
     duplicate_sequence_policy="allow",
@@ -248,6 +248,21 @@ uv run python scripts/mpra/prepare_lentimpra.py --cell-type HepG2 --out data/len
 uv run python scripts/mpra/prepare_lentimpra_store.py \
     --table data/lentimpra/HepG2_train.csv --out data/lentimpra/HepG2.zarr
 ```
+
+The first command downloads `datasets/original/HepG2.tsv` from
+[autosome-ru/human_legnet](https://github.com/autosome-ru/human_legnet) at a pinned commit and
+checks its SHA-256 and size before parsing it. A cached copy in `--data-dir` is checked the same
+way on every run; a mismatch stops the command instead of using the file. Next to the CSV it
+writes `HepG2_train.provenance.json`: the source repository, commit, path, license (the
+repository's MIT license) and checksum, and the CSV's checksum, row count and split sizes. The
+measurements are from Agarwal et al. ([Nature 2025](https://doi.org/10.1038/s41586-024-08430-9));
+cite them when using the data.
+
+The HepG2, K562 and WTC11 tables and stores prepared this way, keeping one orientation per
+element, are published as the
+[lentiMPRA tutorial bundle](https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/README.md).
+Its README records each step, the upstream checksums and the credit;
+`scripts/mpra/prepare_lentimpra_tutorial_data.py` rebuilds it.
 
 ```python
 import regrex
@@ -299,7 +314,7 @@ the selection before writing.
 ## In-memory table datamodules
 
 The Hydra presets `conf/data/lentimpra.yaml` and `conf/data/sequence_classification.yaml`
-still build in-memory datasets straight from the CSV for the CLI. Their `setup()` runs the
+build in-memory datasets straight from the CSV for the CLI. Their `setup()` runs the
 same `configured` preparation that `to_store(preparation="configured")` stores and serves the
 prepared arrays directly (each split's dataset is a materialized subset of them, in the splitter's order),
 so the datasets served and the store written agree row for row. The public `Training` API

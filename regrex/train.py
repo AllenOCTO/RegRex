@@ -3,32 +3,32 @@ Main training script using PyTorch Lightning and Hydra.
 
 This module provides a modular training pipeline that supports both training from scratch
 and finetuning pretrained models. The mode is determined automatically by the presence of
-a ``finetuning`` section in the config:
+a `finetuning` section in the config:
 
-* **Training from scratch** (default): uses ``conf/config_train.yaml``. Models are
-  instantiated via a factory function referenced by ``_target_`` in the model config.
-* **Finetuning**: pass ``--config-name config_finetune`` (or any config with a
-    ``finetuning`` section). The pretrained model is loaded, optionally adapted when its
+* **Training from scratch** (default): uses `conf/config_train.yaml`. Models are
+  instantiated via a factory function referenced by `_target_` in the model config.
+* **Finetuning**: pass `--config-name config_finetune` (or any config with a
+    `finetuning` section). The pretrained model is loaded, optionally adapted when its
     prediction interface changes, and selectively frozen according to the config.
 
 To add a new model for training from scratch:
 
-1. Create a factory function (e.g., ``create_my_model(target_names, ...)``)
-2. Create a config file in ``conf/model/my_model.yaml`` with ``_target_:`` pointing to the factory
-3. Use it: ``uv run python regrex/train.py model=my_model``
+1. Create a factory function (e.g., `create_my_model(target_names, ...)`)
+2. Create a config file in `conf/model/my_model.yaml` with `_target_:` pointing to the factory
+3. Use it: `uv run regrex-train model=my_model`
 
-To finetune a pretrained model::
+To finetune a pretrained model:
 
-    uv run python regrex/train.py --config-name config_finetune
-    uv run python regrex/train.py --config-name config_finetune_borzoi
+    uv run regrex-train --config-name config_finetune
+    uv run regrex-train --config-name config_finetune_borzoi
 
-**Two-stage finetuning** (optional): add a ``two_stage`` block to a finetuning config to
+**Two-stage finetuning** (optional): add a `two_stage` block to a finetuning config to
 run a frozen-backbone head probe (Stage 1) followed by a reload-best + unfreeze + continue
 pass (Stage 2), matching the lentiMPRA reference recipe. Stage 1 uses the normal
-``finetuning.freezing`` (e.g. ``unfreeze_groups: [head]``) and ``trainer.max_epochs``; then
-the best Stage-1 checkpoint is reloaded, ``unfreeze_groups`` are unfrozen, and the whole
-model is trained for ``second_stage_epochs`` at ``second_stage_lr`` (see
-:func:`regrex.training.two_stage.run_second_stage`)::
+`finetuning.freezing` (e.g. `unfreeze_groups: [head]`) and `trainer.max_epochs`; then
+the best Stage-1 checkpoint is reloaded, `unfreeze_groups` are unfrozen, and the whole
+model is trained for `second_stage_epochs` at `second_stage_lr` (see
+`regrex.training.two_stage.run_second_stage()`):
 
     two_stage:
       enabled: true
@@ -62,9 +62,9 @@ logger = setup_logger(__name__)
 
 
 def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> list:
-    """Instantiate callbacks from ``cfg.callbacks``.
+    """Instantiate callbacks from `cfg.callbacks`.
 
-    When ``ckpt_subdir`` is given, any callback exposing a ``dirpath`` (e.g.
+    When `ckpt_subdir` is given, any callback exposing a `dirpath` (e.g.
     ModelCheckpoint) is redirected to that subdirectory — used to keep Stage-2
     checkpoints separate from Stage 1 in two-stage finetuning.
     """
@@ -81,12 +81,12 @@ def _instantiate_callbacks(cfg: DictConfig, ckpt_subdir: str | None = None) -> l
 
 
 def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
-    """Preflight-validate the ``two_stage`` config so an invalid setup fails before Stage 1.
+    """Preflight-validate the `two_stage` config so an invalid setup fails before Stage 1.
 
-    Raises (before any ``trainer.fit``) when ``two_stage.enabled`` but the run cannot perform
-    Stage 2: not a finetuning config, or a missing ``second_stage_lr`` / ``second_stage_epochs``.
+    Raises (before any `trainer.fit`) when `two_stage.enabled` but the run cannot perform
+    Stage 2: not a finetuning config, or a missing `second_stage_lr` / `second_stage_epochs`.
     A no-op when two-stage is absent or disabled. (The best-Stage-1-checkpoint check can only
-    happen after Stage 1 and stays in ``run_second_stage``.)
+    happen after Stage 1 and stays in `run_second_stage`.)
     """
     two_stage = cfg.get("two_stage")
     if two_stage is None or not two_stage.get("enabled", False):
@@ -103,13 +103,13 @@ def _validate_two_stage_config(cfg: DictConfig, is_finetuning: bool) -> None:
 
 
 def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -> None:
-    """Run an in-loop test on the best checkpoint only if the model defines ``test_step``.
+    """Run an in-loop test on the best checkpoint only if the model defines `test_step`.
 
-    Held-out prediction/evaluation lives in ``regrex/inference.py``; the shared
-    :class:`~regrex.models.lightning_module.BaseLightningModule` has no ``test_step``, so for
+    Held-out prediction/evaluation lives in `regrex/inference.py`; the shared
+    [`BaseLightningModule`][regrex.models.lightning_module.BaseLightningModule] has no `test_step`, so for
     the common case this logs a pointer to that entrypoint and skips — avoiding a
-    ``MisconfigurationException`` when a datamodule exposes a test split (e.g. sequence
-    regression, whose fold-derived ``test`` split is a real dataloader).
+    `MisconfigurationException` when a datamodule exposes a test split (e.g. sequence
+    regression, whose fold-derived `test` split is a real dataloader).
     """
     if not hasattr(datamodule, "test_dataloader"):
         return
@@ -132,7 +132,7 @@ def _run_inloop_test(trainer: L.Trainer, model: L.LightningModule, datamodule) -
 
 @dataclass(frozen=True)
 class FitOutcome:
-    """What :func:`fit` trained: the final module (Stage 2's under two-stage), its trainer and data."""
+    """What `fit()` trained: the final module (Stage 2's under two-stage), its trainer and data."""
 
     module: BaseLightningModule
     trainer: L.Trainer
@@ -151,27 +151,50 @@ def fit(
     model_choice: str | None = None,
     provenance: Mapping[str, Any] | None = None,
 ) -> FitOutcome:
-    """Train and validate one composed training config; the core path behind the CLI and ``Training.run``.
+    """Train and validate one composed training config; the core path behind the CLI and `Training.run`.
+
+    `warm_start_from` strictly reloads a trusted architecture-declared checkpoint
+    through Lightning, then trains its network with fresh run components. The
+    checkpoint's architecture replaces `cfg.model` in the recorded run config.
+    A warm start rejects any resolved full-state resume checkpoint; pass
+    `resume=False` to explicitly disable resume.
 
     Args:
-        cfg: Composed ``config_train`` or ``config_finetune`` config.
+        cfg: Composed `config_train` or `config_finetune` config.
         run_dir: Run output directory, for auto-resume and the W&B run ID.
-        network: Live model to train instead of building one from ``cfg``; see
-            :class:`~regrex.models.lightning_module.BaseLightningModule`. A two-stage Stage 2
+        network: Live model to train instead of building one from `cfg`; see
+            [`BaseLightningModule`][regrex.models.lightning_module.BaseLightningModule]. A two-stage Stage 2
             reloads a new module from the Stage-1 checkpoint, so it does not train *network*.
-        resume: Resume from ``resume_from_checkpoint`` or ``<run_dir>/checkpoints/last.ckpt``
-            when present (:func:`resolve_ckpt_path`) and continue the W&B run whose ID
-            ``<run_dir>/wandb_run_id.txt`` saved; ``False`` starts a fresh run and a fresh W&B run.
+        resume: Resume from `resume_from_checkpoint` or `<run_dir>/checkpoints/last.ckpt`
+            when present (`resolve_ckpt_path()`) and continue the W&B run whose ID
+            `<run_dir>/wandb_run_id.txt` saved; `False` starts a fresh run and a fresh W&B run.
         callbacks: Callbacks added to the configured ones.
-        loss: Live loss to train with instead of instantiating ``cfg.loss``.
+        loss: Live loss to train with instead of instantiating `cfg.loss`.
         model_choice: Model preset name, for logging only.
         provenance: Caller-owned entries added to the provenance block that every written
-            checkpoint carries with the resolved run config (:class:`RunMetadata`).
+            checkpoint carries with the resolved run config (`RunMetadata`).
     """
     is_finetuning = cfg.get("finetuning") is not None
+    # A supplied network runs through the finetuning path but need not be pretrained, so logs say "training".
+    run_kind = "finetuning" if is_finetuning and network is None else "training"
+    warm_start_from = cfg.get("warm_start_from")
+    if warm_start_from and (network is not None or is_finetuning):
+        msg = "Use warm_start_from without a supplied network or finetuning config."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Preflight: reject an invalid two-stage config now, before Stage 1 spends any compute.
     _validate_two_stage_config(cfg, is_finetuning)
+
+    ckpt_path = resolve_ckpt_path(cfg, run_dir) if resume else None
+    if warm_start_from and ckpt_path is not None:
+        msg = (
+            f"warm_start_from cannot be combined with full-state resume from {ckpt_path}. "
+            "Remove warm_start_from to resume, or clear resume_from_checkpoint and use a fresh "
+            "checkpoint directory (or pass resume=False) for a weights-only warm start."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Print config for debugging
     logger.info("Configuration:")
@@ -199,6 +222,7 @@ def fit(
             target_names = datamodule.train_dataset.celltype_names
             input_length = datamodule.input_length
 
+        data_target_names = target_names
         # Use target_names from model config if explicitly set (training only)
         if not is_finetuning and cfg.model.get("target_names") is not None:
             target_names = cfg.model.target_names
@@ -208,10 +232,14 @@ def fit(
 
         if is_finetuning:
             logger.info(
-                f"Finetuning for {len(target_names)} tracks: {list(target_names)[:5]}{'...' if len(target_names) > 5 else ''}"
+                f"{run_kind.capitalize()} for {len(target_names)} tracks: "
+                f"{list(target_names)[:5]}{'...' if len(target_names) > 5 else ''}"
             )
-            logger.info("Initializing model for finetuning...")
-            logger.info("Finetuning configuration:")
+            if network is None:
+                logger.info("Initializing model for finetuning...")
+            else:
+                logger.info(f"Using the supplied {type(network).__name__}")
+            logger.info(f"{run_kind.capitalize()} configuration:")
             pretrained_cfg = cfg.finetuning.get("pretrained_model") or {}  # null: a supplied network
             for key, label in (
                 ("name", "Pretrained model"),
@@ -224,7 +252,11 @@ def fit(
             if cfg.finetuning.get("adapter"):
                 logger.info(f"  Head: {cfg.finetuning.adapter.get('_target_')}")
             else:
-                logger.info("  Adapter: none (pretrained model is used unchanged)")
+                logger.info(
+                    "  Adapter: none (pretrained model is used unchanged)"
+                    if network is None
+                    else "  Adapter: none (the supplied network trains as is)"
+                )
             freezing = cfg.finetuning.get("freezing") or {}  # null freezing: everything trains
             if "freeze_groups" in freezing:
                 logger.info(f"  Freeze groups: {freezing.get('freeze_groups')}")
@@ -234,6 +266,32 @@ def fit(
         else:
             logger.info(f"Initializing {model_choice} model in {cfg.mode} mode...")
             model_config = cfg.model
+
+        if warm_start_from:
+            source = BaseLightningModule.load_from_checkpoint(
+                warm_start_from, map_location="cpu", strict=True, weights_only=False
+            )
+            model_config = source.hparams["model_config"]
+            if not model_config or "_target_" not in model_config:
+                msg = "warm_start_from requires a declared model architecture; use finetuning for adapted models."
+                logger.error(msg)
+                raise ValueError(msg)
+            network = source.model
+            checkpoint_target_names = network.target_names
+            if isinstance(data_target_names, Mapping):
+                matches_data = isinstance(checkpoint_target_names, Mapping) and all(
+                    checkpoint_target_names.get(species) == list(names) for species, names in data_target_names.items()
+                )
+            else:
+                matches_data = checkpoint_target_names == list(data_target_names)
+            if not matches_data:
+                msg = "Warm-start checkpoint must preserve the data's ordered targets for every training species."
+                logger.error(msg)
+                raise ValueError(msg)
+            target_names = checkpoint_target_names
+            cfg = DictConfig(OmegaConf.to_container(cfg, resolve=False))
+            cfg.model = model_config
+            del source
 
         model = BaseLightningModule(
             mode=cfg.mode,
@@ -250,6 +308,7 @@ def fit(
             input_length=input_length,
             network=network,
             loss_fn=loss,
+            regularization_config=cfg.get("regularization"),
         )
 
         # Instantiate callbacks
@@ -270,7 +329,7 @@ def fit(
         )
 
         # Log configuration summary
-        logger.info(f"{'Finetuning' if is_finetuning else 'Training'} configuration:")
+        logger.info(f"{run_kind.capitalize()} configuration:")
         logger.info(f"  Max epochs: {trainer.max_epochs}")
         logger.info(f"  Devices: {trainer.num_devices}")
         logger.info(f"  Accelerator: {trainer.accelerator}")
@@ -283,14 +342,14 @@ def fit(
         logger.info(f"  Batch size: {cfg.data.batch_size}")
 
         # Fit (Stage 1 when two-stage finetuning is enabled)
-        logger.info(f"Starting {'finetuning' if is_finetuning else 'training'}...")
+        logger.info(f"Starting {run_kind}...")
         # Reseed after construction, so training draws the same stream whether the model was built
         # here, loaded, or supplied already built (Training.run builds it under its own seeded scope).
         L.seed_everything(cfg.seed, workers=True)
         trainer.fit(
             model=model,
             datamodule=datamodule,
-            ckpt_path=resolve_ckpt_path(cfg, run_dir) if resume else None,
+            ckpt_path=ckpt_path,
         )
 
         # Stage 2 (two-stage finetuning): reload the best Stage-1 checkpoint, unfreeze the
@@ -321,7 +380,7 @@ def fit(
         # model defines a test_step (BaseLightningModule does not).
         _run_inloop_test(trainer, model, datamodule)
 
-        logger.info(f"{'Finetuning' if is_finetuning else 'Training'} complete!")
+        logger.info(f"{run_kind.capitalize()} complete!")
 
         # Log final checkpoint paths
         if trainer.checkpoint_callback:

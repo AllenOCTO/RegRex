@@ -4,17 +4,17 @@ Producing a sequence and judging it are different jobs. The generation objective
 cannot leave the generator — it *is* the loss Ledidi optimizes — but everything
 that happens to candidates once optimization has stopped belongs here:
 
-* :func:`score_candidates` measures each finished candidate. Only the generator
+* `score_candidates()` measures each finished candidate. Only the generator
   holds the prepared objective and the predictions at that moment, so it is the
   generator that calls this; the numbers are evidence of the run and go into its
   record either way.
-* :func:`rank_candidates` turns those numbers into an order. That is a decision,
+* `rank_candidates()` turns those numbers into an order. That is a decision,
   not a measurement, and it is separable: the same scores support a different
   order whenever the comparison changes.
-* :func:`reorder` applies one permutation to everything that is per-candidate,
-  in one place. Scattering ``index_select`` calls through the generator is what
+* `reorder()` applies one permutation to everything that is per-candidate,
+  in one place. Scattering `index_select` calls through the generator is what
   previously lost the draw each candidate came from.
-* :func:`predict_designs` runs an oracle over finished designs the way generation
+* `predict_designs()` runs an oracle over finished designs the way generation
   ran it, so a re-prediction is comparable with what the run recorded.
 
 Ordering *across* runs is deliberately absent. Two runs' objective losses are
@@ -39,19 +39,17 @@ from regrex.utils.sequence_encoding import PADDING_INDEX, one_hot_to_indices, se
 
 logger = setup_logger(__name__)
 
-#: Keys of the composed-loss breakdown, in the order they are reported.
-_CONTRIBUTION_NAMES = (
-    "edit_fraction",
-    "normalized_output_loss",
-    "normalized_input_loss",
-    "weighted_output_contribution",
-    "weighted_input_contribution",
-    "total_loss",
-)
+#: How the returned candidates are ordered. ``"rank"`` means a generation objective
+#: scored every candidate and they are sorted best first. ``"sample"`` means nothing
+#: scored them, so they keep the order they were produced in — draws from the fitted
+#: distribution under ``n_samples``, or one optimized result per ``n_repeats`` restart.
+#: Candidate 1 is then simply the first, not the best.
+CANDIDATE_ORDER_RANK = "rank"
+CANDIDATE_ORDER_SAMPLE = "sample"
 
 
 class ScorableObjective(Protocol):
-    """What :func:`score_candidates` needs of a prepared generation objective.
+    """What `score_candidates()` needs of a prepared generation objective.
 
     Stated as a protocol rather than the concrete class so the split is real: this
     module depends on two calls, not on how the generator prepares them.
@@ -68,13 +66,13 @@ class ScorableObjective(Protocol):
 class CandidateScores:
     """What a run measured about each finished candidate.
 
-    ``objective_losses`` is the generation objective's loss per candidate and
-    ``component_losses`` its named parts, so a candidate's score can be read
-    back as the sum of what drove it. ``contributions`` is present only when a
-    :class:`~regrex.generating.loss_composition.NormalizedLossComposition`
+    `objective_losses` is the generation objective's loss per candidate and
+    `component_losses` its named parts, so a candidate's score can be read
+    back as the sum of what drove it. `contributions` is present only when a
+    `NormalizedLossComposition`
     blended the objective with edit cost, and holds that blend's terms.
 
-    ``ranking_loss`` is the single number an ordering would sort by: the
+    `ranking_loss` is the single number an ordering would sort by: the
     objective loss alone, or the composed total when edits are priced in. It is
     stated rather than re-derived so that what was ranked is never in doubt.
 
@@ -102,12 +100,12 @@ def score_candidates(
 
     Args:
         objective_loss: The prepared generation objective, which answers
-            ``per_sequence_loss`` and ``component_per_sequence_losses``.
-        predictions: Oracle predictions for the candidates, ``(N, ...)``.
+            `per_sequence_loss` and `component_per_sequence_losses`.
+        predictions: Oracle predictions for the candidates, `(N, ...)`.
         targets: Ledidi's targets, passed through unchanged; a threshold-free
             objective ignores them.
         loss_balance: Blends the objective with edit cost when given, which then
-            decides ``ranking_loss``.
+            decides `ranking_loss`.
         edit_fractions: Fraction of the design each candidate changed, required
             by *loss_balance* and ignored without it.
 
@@ -209,7 +207,7 @@ def reorder(
 def _reorder_budget(budget: HardEditBudget, order: torch.Tensor) -> HardEditBudget:
     """Keep the budget's per-candidate facts aligned with the candidates.
 
-    ``fraction`` and ``allowance`` describe the run, not a candidate, so they are
+    `fraction` and `allowance` describe the run, not a candidate, so they are
     carried over unchanged.
     """
     return replace(
@@ -251,18 +249,18 @@ def predict_designs(
     predictions of one design agree, and the module is the caller's.
 
     Designs are encoded at their own length and handed to
-    ``BaseModel.predict_on_design``, which is the call generation makes: it fills
+    `BaseModel.predict_on_design`, which is the call generation makes: it fills
     the flanks out to the oracle's window itself, under the run's fill strategy.
 
     Padding the designs out first — as building a container does — produces a
     different input, so the predictions drift from the ones the run recorded for
     the very same sequences. They have to go in at design length.
 
-    *fill_template* is the ``(1, input_length, 4)`` window a run recorded, which
+    *fill_template* is the `(1, input_length, 4)` window a run recorded, which
     makes this a replay: the designs are placed back into the very context the
     oracle saw, and any fill reproduces the run's numbers exactly. Without it,
     how closely this reproduces a run depends on the fill — a deterministic
-    strategy (``n``, ``pad_token``) gives the numbers back exactly, while a
+    strategy (`n`, `pad_token`) gives the numbers back exactly, while a
     stochastic one draws new flanks even when seeded, since the run drew its own
     once and did not record them, making the result a re-measurement under the
     same strategy rather than a replay.
@@ -332,13 +330,13 @@ def place_designs_in_window(
 
     Integer-encoded rather than spelled back out as bases, because a fill is not
     always a base. The project's encoding already distinguishes the two things a
-    fill leaves behind — an all-zero column is ``N``, a uniform column is padding —
+    fill leaves behind — an all-zero column is `N`, a uniform column is padding —
     and reading the window as text collapses both onto real nucleotides, turning a
-    ``pad_token`` flank into a run of adenines and presenting invented context as
+    `pad_token` flank into a run of adenines and presenting invented context as
     biological content.
 
-    Returns ``(encoded, content_mask)``. The mask is the one
-    :func:`fill_design_to_length` computed while placing the design, not one
+    Returns `(encoded, content_mask)`. The mask is the one
+    `fill_design_to_length()` computed while placing the design, not one
     re-derived from the result: a random fill is made of ordinary bases, so nothing
     in the encoding distinguishes a drawn flank from a designed position, and a
     32 bp design in a 64 bp window came back with all 64 positions marked as

@@ -1,6 +1,6 @@
 site_name: RegRex
-site_description: Decoding the regex of regulatory DNA - train and evaluate sequence-to-function models, interpret their predictions, design synthetic cell-type-specific enhancers, and predict non-coding variant effects
-site_url: !ENV [DOCS_SITE_URL, https://reimagined-lamp-kznyv6q.pages.github.io/]
+site_description: "RegRex: regulatory regex, nature’s own regular expression. Train and evaluate sequence-to-function models, interpret predictions, and design candidate regulatory sequences."
+site_url: !ENV [DOCS_SITE_URL, https://allenocto.github.io/RegRex/]
 repo_url: https://github.com/AllenOCTO/RegRex
 repo_name: AllenOCTO/RegRex
 edit_uri: !ENV [DOCS_EDIT_URI, edit/main/docs/]
@@ -11,18 +11,18 @@ theme:
   logo: assets/regrex-logo.png
   favicon: assets/favicon.png
   palette:
-    - scheme: slate
-      primary: deep purple
-      accent: purple
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
     - scheme: default
-      primary: deep purple
-      accent: purple
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
   features:
     - navigation.tabs
     - navigation.sections
@@ -44,11 +44,42 @@ theme:
   icon:
     repo: fontawesome/brands/github
 
+# `mkdocs serve` watches docs/ and mkdocs.yml only. The API reference is built
+# from the package source by a script, so both have to be watched too or the
+# preview silently serves a stale reference.
+watch:
+  - regrex
+  - scripts/gen_api_pages.py
+
+# Fail the build on links that point at a page or heading that does not exist,
+# so moved anchors cannot rot silently.
+validation:
+  links:
+    not_found: warn
+    anchors: warn
+  # Symbol pages are reached from the summary tables on the API pages, not from
+  # the sidebar, so their absence from `nav` is deliberate rather than an
+  # oversight worth logging 240-odd times.
+  nav:
+    omitted_files: info
+not_in_nav: |
+  api/reference/**
+
 plugins:
   - search
   - mkdocs-jupyter:
       execute: false
       include_source: true
+      # Let the grouped `nav` titles label the sidebar instead of each notebook's H1.
+      ignore_h1_titles: true
+      remove_tag_config:
+        remove_input_tags: ["hide-input"]
+  # Generates one reference page per public API symbol and expands the
+  # `<!-- autosummary: -->` markers in docs/api/*.md into summary tables.
+  # Must run before mkdocstrings, which renders the pages it writes.
+  - gen-files:
+      scripts:
+        - scripts/gen_api_pages.py
   - mkdocstrings:
       handlers:
         python:
@@ -60,6 +91,16 @@ plugins:
             show_symbol_type_toc: true
             members_order: source
             heading_level: 2
+            # Signature in its own code block under the heading, with resolved
+            # annotations linking to the types they name.
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            line_length: 80
+            # Parameters as a field list (name, type, description) rather than
+            # a table, which reads better for long descriptions.
+            docstring_section_style: list
+            merge_init_into_class: true
   - git-committers:
       enabled: !ENV [ENABLE_GIT_COMMITTERS, true]
       repository: AllenOCTO/RegRex
@@ -91,7 +132,13 @@ markdown_extensions:
       line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      # Resolve snippet paths against the repo root rather than the working
+      # directory, so `mkdocs serve -f path/to/mkdocs.yml` from elsewhere still
+      # finds them. `check_paths` turns a missing snippet into a build error
+      # instead of a silently empty code block.
+      base_path: [!relative $config_dir]
+      check_paths: true
   - pymdownx.tabbed:
       alternate_style: true
   - def_list
@@ -100,6 +147,7 @@ markdown_extensions:
   - md_in_html
   - toc:
       permalink: true
+      title: On this page
   - pymdownx.arithmatex:
       generic: true
   - pymdownx.emoji:
@@ -109,26 +157,42 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Getting Started:
+      - getting-started/index.md
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
   - Tutorials:
-      - Saving a sequence table as a dataset store: generated/tutorials/supervised_table_export.ipynb
-      - Building a peak-regression dataset store: generated/tutorials/build_zarr_peak_regression.ipynb
-      - Training a Dilated CNN for peak regression: generated/tutorials/train_dilated_cnn_peak_regression.ipynb
-      - Dilated CNN finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
-      - AlphaGenome lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
-      - Implement a new model: generated/tutorials/implement_new_model.ipynb
-      - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
-      - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
-      - "Enformer attribution at a promoter, by cell type": generated/tutorials/gradient_attribution.ipynb
-      - "Enformer attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
-      - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
-      - Model interpretation: generated/tutorials/model_interpretation.ipynb
-      - Designing sequences from Python: generated/tutorials/sequence_design.ipynb
-      - Dilated CNN inference: generated/tutorials/dilated_cnn_inference.ipynb
-      - Dilated CNN classification finetuning: generated/tutorials/dilated_cnn_classification_finetuning.ipynb
-      - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
+      - tutorials/index.md
+      - Start here:
+          - "Python quick start: from DNA to a plot": generated/tutorials/api_quick_start.ipynb
+      - Datasets:
+          - Building a peak-regression dataset store: generated/tutorials/build_zarr_peak_regression.ipynb
+          - Saving a sequence table as a dataset store: generated/tutorials/supervised_table_export.ipynb
+      - Dilated CNN:
+          - Training for peak regression: generated/tutorials/train_dilated_cnn_peak_regression.ipynb
+          - Finetuning: generated/tutorials/dilated_cnn_finetuning.ipynb
+          - Classification finetuning: generated/tutorials/dilated_cnn_classification_finetuning.ipynb
+          - Inference: generated/tutorials/dilated_cnn_inference.ipynb
+      - Enformer:
+          - Training from scratch: generated/tutorials/train_enformer.ipynb
+      - AlphaGenome:
+          - lentiMPRA finetuning: generated/tutorials/alphagenome_mpra_finetuning.ipynb
+      - Custom model:
+          - Implement a new model: generated/tutorials/implement_new_model.ipynb
+      - Interpretation:
+          - "Attribution at a promoter, by cell type": generated/tutorials/gradient_attribution.ipynb
+          - "Attribution against experiment: LDLR saturation mutagenesis": generated/tutorials/attribution_validation_ldlr.ipynb
+          - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
+          - Enhancer cell types across Enformer layers: generated/tutorials/model_interpretation.ipynb
+      - Sequence design:
+          - Designing a sequence for one cell type: generated/tutorials/sequence_design.ipynb
+      - Plotting:
+          - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
+      - Inference and padding:
+          - Inference fill strategies: generated/tutorials/inference_fill_strategies.ipynb
+      - Hugging Face Hub:
+          - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
   - Guides:
+      - guides/index.md
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
@@ -150,20 +214,69 @@ nav:
       - Beaker: infrastructure/beaker.md
       - CodeOcean: infrastructure/code-ocean.md
   - Contributing:
+      - contributing/index.md
       - Development: contributing/development.md
       - Editing Docs: contributing/editing-docs.md
+      - Training Acceptance Tests: contributing/training-acceptance.md
   - API Reference:
       - api/index.md
-      - Python API Contracts (Contract-only): api/python-contracts.md
+      - Python API Contracts: api/python-contracts.md
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md
       - Evaluation: api/evaluation.md
       - Generating: api/generating.md
       - Interpretation: api/interpretation.md
+      - Plotting: api/plotting.md
       - Utils: api/utils.md
 
 extra:
+  # Interface badges rendered beside sidebar entries by javascripts/nav-badges.js.
+  # `hydra` means the page drives RegRex through Hydra configuration or a Hydra CLI
+  # entry point; `api` means it drives RegRex from Python. A page may be both.
+  interface_badges:
+    # Badges render in the order these labels are declared, not the order each
+    # page lists them in.
+    labels:
+      api:
+        text: API
+        title: Uses the Python API
+      hydra:
+        text: Hydra
+        title: Uses Hydra configuration or a Hydra CLI entry point
+    pages:
+      generated/tutorials/api_quick_start.ipynb: [api]
+      generated/tutorials/build_zarr_peak_regression.ipynb: [api]
+      generated/tutorials/supervised_table_export.ipynb: [api]
+      generated/tutorials/train_dilated_cnn_peak_regression.ipynb: [api]
+      generated/tutorials/dilated_cnn_finetuning.ipynb: [api, hydra]
+      generated/tutorials/dilated_cnn_classification_finetuning.ipynb: [api, hydra]
+      generated/tutorials/dilated_cnn_inference.ipynb: [api]
+      generated/tutorials/train_enformer.ipynb: [api, hydra]
+      generated/tutorials/alphagenome_mpra_finetuning.ipynb: [api, hydra]
+      generated/tutorials/implement_new_model.ipynb: [api, hydra]
+      generated/tutorials/gradient_attribution.ipynb: [api]
+      generated/tutorials/attribution_validation_ldlr.ipynb: [api]
+      generated/tutorials/marginalization_analysis.ipynb: [api]
+      generated/tutorials/model_interpretation.ipynb: [api]
+      generated/tutorials/sequence_design.ipynb: [api]
+      generated/tutorials/genomic_region_visualization.ipynb: [api]
+      generated/tutorials/inference_fill_strategies.ipynb: [api]
+      generated/tutorials/push_model_to_hub.ipynb: [api]
+
+      guides/training.md: [hydra]
+      guides/finetuning.md: [hydra]
+      guides/inference.md: [api, hydra]
+      guides/evaluation.md: [hydra]
+      guides/validated_enhancers.md: [api, hydra]
+      guides/generation.md: [api, hydra]
+      guides/huggingface-hub.md: [api, hydra]
+      guides/sequence-containers.md: [api]
+      guides/datasets.md: [api]
+      guides/data-preparation/overview.md: [api, hydra]
+      guides/data-preparation/single-species.md: [api, hydra]
+      guides/data-preparation/multi-species.md: [api, hydra]
+      guides/data-preparation/tables.md: [api]
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/AllenOCTO/RegRex
@@ -173,9 +286,13 @@ extra:
     alias: true
 
 extra_css:
-  - stylesheets/extra.css
+  # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
+  - stylesheets/extra.css?v=e147290db6c4
 
 extra_javascript:
-  - javascripts/tutorial-code.js
+  # Versioned for the same reason as the stylesheet: without it a reader keeps
+  # running a cached script against freshly built pages.
+  - javascripts/tutorial-code.js?v=88f15e207f87
+  - javascripts/nav-badges.js?v=91e78913dadc
 
-copyright: Copyright &copy; 2025 Allen Institute
+copyright: Copyright &copy; 2025-2026 Allen Institute

@@ -28,9 +28,9 @@ that centralise this logic:
 
 | Class | Source of sequences | Typical use |
 | --- | --- | --- |
-| [`BaseSequenceData`](../api/data.md#regrex.data.inputs.base) | abstract | Type-hint for functions that accept either concrete container |
-| [`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
-| [`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
+| [`BaseSequenceData`](../api/reference/regrex.data.inputs.base.BaseSequenceData.md) | abstract | Type-hint for functions that accept either concrete container |
+| [`SequenceData`](../api/reference/regrex.data.inputs.sequence_data.SequenceData.md) | raw DNA strings or pre-encoded integer tensors | Custom / synthetic / generated sequences |
+| [`GenomicData`](../api/reference/regrex.data.inputs.genomic_data.GenomicData.md) | genomic coordinates + FASTA | Real genomic regions, single- or multi-genome |
 
 All containers share a common, read-only interface — see
 [Common interface](#common-interface) below.
@@ -112,14 +112,71 @@ gd = GenomicData.from_model(
 )
 ```
 
-Rows whose assembly is missing from the dict are skipped with a warning;
-unparseable coordinates and regions longer than `model.input_length` are
-also skipped.
+Regions longer than `model.input_length` are centre-cropped; shorter regions are
+extended with flanking genome, and windows at a chromosome end are shifted inside
+the chromosome (see `window_start` in `metadata()`).
+
+### Unfetchable rows raise
+
+`GenomicData` never drops rows: `len(gd)`, `names` and row order always match
+the regions you passed, so predictions stay aligned with your table. A row that
+cannot be fetched makes construction raise `GenomicRegionError` (a `ValueError`
+from `regrex.data.inputs.genomic_data`) that lists every failing row with its
+position, index label, region and cause:
+
+- assembly not in the `genome_path` dict;
+- coordinates that do not parse, or an inverted/empty interval such as `chr1:20-10`;
+- chromosome missing from the FASTA, or shorter than `input_length`;
+- region starting at or beyond the chromosome end.
+
+Rows are checked before any sequence is read, so a request with bad rows fails
+fast and no partial container is built. A failed or short read of the FASTA
+itself raises the same error for that row. Correct or remove the listed rows and
+construct again.
+
+The error's `failures` attribute holds the same rows as `(position, reason)`
+pairs, positions counted from 0 over the rows you passed. If your workflow
+records and removes bad rows under its own policy, catch the error, record the
+rows it names, remove them by position and construct again. For the multi-genome
+table above:
+
+```python
+import numpy as np
+
+from regrex.data.inputs.genomic_data import GenomicData, GenomicRegionError
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+genome_paths = {"hg38": "/data/genomes/hg38.fa", "mm10": "/data/genomes/mm10.fa"}
+
+while True:
+    try:
+        gd = GenomicData.from_model(df, genome_path=genome_paths, model=model, assembly_column="Species")
+        break
+    except GenomicRegionError as exc:
+        for _position, reason in exc.failures:
+            logger.warning(reason)
+        keep = np.ones(len(df), dtype=bool)
+        keep[[position for position, _ in exc.failures]] = False
+        df = df.iloc[keep]
+```
+
+Remove rows by position, as above, not by label: `df.drop(index=...)` removes
+every row sharing a label, so duplicate labels would silently drop valid rows.
+To check a table before a long run without reading any sequence, call
+`unfetchable_rows(df, genome_paths, input_length=model.input_length, assembly_column="Species")`
+from the same module; it returns the same pairs for every failure except a
+failed or short FASTA read, which only the constructor can detect.
+
+The validated-enhancer evaluation uses this pattern to report `fetch_failed` rows.
+Earlier releases skipped such rows with a warning and returned a shorter
+container; code that compared `len(gd)` with the input length to detect
+drops can remove that check.
 
 ## Common interface
 
 Both `SequenceData` and `GenomicData` expose the same read-only API
-inherited from [`BaseSequenceData`](../api/data.md#regrex.data.inputs.base).
+inherited from [`BaseSequenceData`](../api/reference/regrex.data.inputs.base.BaseSequenceData.md).
 Type-hint against the base class so functions accept either container.
 
 ### Encoded views
@@ -133,7 +190,7 @@ Type-hint against the base class so functions accept either container.
 | `iter_onehot_batches(batch_size, desc=None, requires_grad=False)` | yields `(start, end, batch)` | Memory-bounded; never materialises the full tensor on GPU. |
 
 `L` always equals `input_length` after construction — sequences shorter than
-`input_length` are centre-padded with `N`; sequences longer than
+`input_length` are centre-padded with `PADDING_INDEX` (`-1`); sequences longer than
 `input_length` are centre-cropped.
 
 ### Geometry & device
@@ -228,19 +285,18 @@ scores over the input region instead of the full padded window.
 Complete worked examples live in the
 [tutorials](https://github.com/AllenOCTO/RegRex/tree/main/tutorials):
 
-- `tutorials/dilated_cnn_inference.py` — `GenomicData.from_model` driving
-  batched inference of a brain-cell-type DilatedCNN over ~1k regions, with
+- `tutorials/dilated_cnn/dilated_cnn_inference.py` — `SequenceData.from_model` driving
+  batched inference of a brain-cell-type DilatedCNN over 1,000 held-out regions, with
   per-cell-type correlation analysis.
-- `tutorials/model_interpretation.py` — `GenomicData.from_model` with a
-  multi-genome dict, then layer-embedding extraction and contribution
-  scoring on Enformer.
+- `tutorials/interpretation/model_interpretation.py` — `SequenceData.from_model` over
+  synthetic motif sequences, then layer-embedding extraction on Enformer.
 
 To run them as notebooks:
 
 ```bash
-uv sync --group notebooks
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/04_dilated_cnn_inference.ipynb
 ```
 
 ## See also

@@ -1,10 +1,10 @@
 """lentiMPRA recipe over the shared table preparation.
 
-The input is the prepared lentiMPRA CSV written by ``scripts/mpra/prepare_lentimpra.py``: one
+The input is the prepared lentiMPRA CSV written by `scripts/mpra/prepare_lentimpra.py`: one
 row per 281 bp construct (CRE + minimal promoter + barcode, assembled once there), the scalar
-``mean_value`` activity, the ``train``/``val``/``test`` split and the source cross-validation
-``fold``. This module adds only the assay's defaults and policies on top of
-:func:`regrex.data.preparation.table_export.prepare_table_store`: the expected construct length, the
+`mean_value` activity, the `train`/`val`/`test` split and the source cross-validation
+`fold`. This module adds only the assay's defaults and policies on top of
+[`regrex.data.preparation.table_export.prepare_table_store()`][regrex.data.preparation.table_export.prepare_table_store]: the expected construct length, the
 fold-to-split mapping (fold 10 test, fold 1 val, others train) that every row's supplied split
 must agree with, the duplicate policy (constructs are retained as distinct observations and
 cross-split duplicates are reported) and the assay provenance. Constructs, order, splits and
@@ -91,36 +91,36 @@ def prepare_mpra_store(
     construct_length: int = LENTIMPRA_CONSTRUCT_LENGTH,
     preparation: TablePreparationMode = "strict",
 ) -> TablePreparation:
-    """Write a prepared lentiMPRA CSV to a new single-species store for ``regrex.Data(output_path)``.
+    """Write a prepared lentiMPRA CSV to a new single-species store for `regrex.Data(output_path)`.
 
-    One continuous track named ``target_column``; ``target`` is ``float32`` ``(N, 1, 1)`` and any
+    One continuous track named `target_column`; `target` is `float32` `(N, 1, 1)` and any
     finite activity, including a negative one, is valid. Constructs must be exactly
-    ``construct_length`` bp: a construct that already holds the promoter and barcode is never
-    extended again. The supplied split column is stored as is and, when ``fold_column`` is given,
+    `construct_length` bp: a construct that already holds the promoter and barcode is never
+    extended again. The supplied split column is stored as is and, when `fold_column` is given,
     checked against the fold mapping; the fold is stored as an integer annotation. Duplicate
-    constructs stay distinct observations (policy ``allow``) and cross-split duplicates are
-    reported. Everything else follows :func:`~regrex.data.preparation.table_export.prepare_table_store`.
+    constructs stay distinct observations (policy `allow`) and cross-split duplicates are
+    reported. Everything else follows [`prepare_table_store()`][regrex.data.preparation.table_export.prepare_table_store].
 
     Args:
         table_path: Comma-separated table with a header row.
         output_path: New local store path; must not exist.
-        species: Species group name, for example ``"Homo_sapiens"``.
+        species: Species group name, for example `"Homo_sapiens"`.
         sequence_column: Full construct sequences.
         target_column: Scalar activity.
-        split_column: ``train``, ``val`` or ``test`` per row.
-        fold_column: Source cross-validation fold; ``None`` for a table without folds.
-        test_folds: Folds whose rows must be ``test``.
-        val_folds: Folds whose rows must be ``val``.
-        id_column: Unique construct IDs; ``None`` generates row IDs.
+        split_column: `train`, `val` or `test` per row.
+        fold_column: Source cross-validation fold; `None` for a table without folds.
+        test_folds: Folds whose rows must be `test`.
+        val_folds: Folds whose rows must be `val`.
+        id_column: Unique construct IDs; `None` generates row IDs.
         construct_length: Required length of every construct (bp).
-        preparation: ``"strict"`` (the assay default: constructs are stored exactly) or
-            ``"configured"`` (the table datamodules' cleaning and centre crop/pad to
-            ``construct_length``); see :data:`~regrex.data.preparation.table_preparation.PREPARATION_MODES`.
+        preparation: `"strict"` (the assay default: constructs are stored exactly) or
+            `"configured"` (the table datamodules' cleaning and centre crop/pad to
+            `construct_length`); see `PREPARATION_MODES`.
 
     Raises:
-        FileExistsError: ``output_path`` already exists.
-        FileNotFoundError: ``table_path`` does not exist.
-        ValueError: Invalid table content; see :func:`check_fold_mapping` and the shared operation.
+        FileExistsError: `output_path` already exists.
+        FileNotFoundError: `table_path` does not exist.
+        ValueError: Invalid table content; see `check_fold_mapping()` and the shared operation.
     """
     source = read_table(table_path)
     annotations: dict[str, AnnotationColumn] = {}

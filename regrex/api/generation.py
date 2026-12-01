@@ -6,7 +6,7 @@ composed from, its candidates at full precision, and its loss history — so a r
 reopened a year later says what it was, without the notebook that launched it.
 
 Nothing here scores, ranks across runs, or decides which candidate is best:
-``candidates`` is a ``DataFrame``, and selecting from it is the researcher's.
+`candidates` is a `DataFrame`, and selecting from it is the researcher's.
 """
 
 from __future__ import annotations
@@ -69,16 +69,16 @@ _RUN_DIR_COLUMN = "run_dir"
 
 
 def _as_module(model: Model | BaseModel) -> BaseModel:
-    """Return the live module, whether given a ``regrex.Model`` or a module."""
+    """Return the live module, whether given a `regrex.Model` or a module."""
     from .model import Model as PublicModel
 
     return model.module if isinstance(model, PublicModel) else model
 
 
 def _read_original(data: bytes) -> str | None:
-    """Read the starting sequence out of ``original_sequence.txt``.
+    """Read the starting sequence out of `original_sequence.txt`.
 
-    The file leads with a ``#`` comment carrying the original prediction, which
+    The file leads with a `#` comment carrying the original prediction, which
     is prose and is not parsed: only the sequence lines are returned.
     """
     lines = [line.strip() for line in data.decode("utf-8").splitlines()]
@@ -94,11 +94,11 @@ def _track_columns(candidates: pd.DataFrame) -> list[str]:
 class GenerationResult:
     """One generation run, as it was recorded.
 
-    ``candidates`` is one row per retained candidate at full precision, in the
-    order the run stored them, which its ``candidate_order`` column names:
-    ``"rank"`` means a generation objective sorted them best first, ``"sample"``
-    means nothing scored them. ``config`` is what the run was composed from.
-    ``artifacts`` maps a name to a path that exists; a missing key means the run
+    `candidates` is one row per retained candidate at full precision, in the
+    order the run stored them, which its `candidate_order` column names:
+    `"rank"` means a generation objective sorted them best first, `"sample"`
+    means nothing scored them. `config` is what the run was composed from.
+    `artifacts` maps a name to a path that exists; a missing key means the run
     wrote no such file.
 
     The record describes one execution. It does not claim the run is
@@ -183,7 +183,7 @@ class GenerationResult:
         """What the oracle predicted *during the run*, one row per candidate.
 
         These are the recorded values, not a fresh forward pass; use
-        :meth:`predict` to run a model over the candidates now.
+        `predict()` to run a model over the candidates now.
         """
         frame = self.candidates[_track_columns(self.candidates)].copy()
         frame.columns = self.track_names
@@ -200,12 +200,12 @@ class GenerationResult:
 
     @property
     def off_target(self) -> Any:
-        """What competed with the design: ``"all"``, ``"none"``, or the tracks named."""
+        """What competed with the design: `"all"`, `"none"`, or the tracks named."""
         return self._settings.get("off_target")
 
     @property
     def objective(self) -> str | Mapping[str, Any] | None:
-        """The generation objective that ranked the candidates, or ``None``."""
+        """The generation objective that ranked the candidates, or `None`."""
         objective = self._settings.get("objective")
         if isinstance(objective, Mapping):
             return _ReadOnlyMapping(objective)
@@ -224,7 +224,7 @@ class GenerationResult:
 
     @property
     def original(self) -> str | None:
-        """The starting sequence, or ``None`` if the run recorded none."""
+        """The starting sequence, or `None` if the run recorded none."""
         data = self._artifact_payloads(("original_sequence.txt",)).get("original_sequence.txt")
         return None if data is None else _read_original(data)
 
@@ -234,9 +234,9 @@ class GenerationResult:
         return self.wandb.get("url") if isinstance(self.wandb, Mapping) else None
 
     def trajectory(self) -> dict[str, np.ndarray] | None:
-        """Per-position optimization trajectory, or ``None`` when not captured.
+        """Per-position optimization trajectory, or `None` when not captured.
 
-        Trajectory capture is opt-in (``trajectory`` on ``Generation``) because it
+        Trajectory capture is opt-in (`trajectory` on `Generation`) because it
         writes one array per captured iteration. Keys are the archive's own; a
         run that captured several optimizations prefixes them with its index.
         """
@@ -258,13 +258,13 @@ class GenerationResult:
     def to_sequence_data(self, *, model: Model | BaseModel, include_original: bool = False) -> SequenceData:
         """Return the candidates as a container the rest of RegRex already takes.
 
-        The container is built to *model*'s geometry, and ``metadata_df`` is this
+        The container is built to *model*'s geometry, and `metadata_df` is this
         record's candidate table, so every row keeps its id, run and predictions.
-        ``include_original`` prepends the starting sequence, marked by
-        ``is_original`` in the metadata.
+        `include_original` prepends the starting sequence, marked by
+        `is_original` in the metadata.
 
-        The result goes straight into ``regrex.interpretation.contribution_scores``
-        and ``extract_layer_embeddings``, which take a ``BaseSequenceData``.
+        The result goes straight into `regrex.interpretation.contribution_scores`
+        and `extract_layer_embeddings`, which take a `BaseSequenceData`.
         """
         rows = self.candidates.copy()
         rows["is_original"] = False
@@ -298,7 +298,7 @@ class GenerationResult:
     def _placement(self, model: Model | BaseModel) -> dict[str, Any]:
         """How this run placed its designs in *model*'s window, for rebuilding them.
 
-        Checking the oracle here as well as in :meth:`predict` is deliberate: a
+        Checking the oracle here as well as in `predict()` is deliberate: a
         container feeds attribution and embeddings, which are read as statements
         about this run's designs just as its predictions are.
         """
@@ -312,21 +312,21 @@ class GenerationResult:
     def predict(self, model: Model | BaseModel, *, batch_size: int = 32) -> pd.DataFrame:
         """Run *model* over the candidates now and return one row per candidate.
 
-        Named apart from :attr:`predictions` because it answers a different
+        Named apart from `predictions` because it answers a different
         question: what this model says today, which is not what the run recorded
         unless the model and the settings are the same.
 
         The call reproduces how generation queried its oracle, at the design's own
         length and under the fill the run recorded, so a re-prediction with the
-        run's own oracle is comparable with :attr:`predictions`.
+        run's own oracle is comparable with `predictions`.
 
         A design shorter than the oracle's window has its flanks filled, and how
         exactly this reproduces the run depends on what the run left behind:
 
-        * It recorded its flanks (``record_fill_context=True``, see
-          :attr:`fill_context`) — they are replayed, and any fill reproduces the
+        * It recorded its flanks (`record_fill_context=True`, see
+          `fill_context`) — they are replayed, and any fill reproduces the
           run's numbers exactly.
-        * It did not, and filled deterministically (``n``, ``pad_token``) — the
+        * It did not, and filled deterministically (`n`, `pad_token`) — the
           same flanks are rebuilt, and the numbers match exactly.
         * It did not, and filled stochastically — new flanks are drawn, and the
           result is a re-measurement under the same strategy, not a replay.
@@ -366,13 +366,13 @@ class GenerationResult:
         )
 
     def fill_context(self) -> dict[str, np.ndarray] | None:
-        """The flanks the run filled its oracles' windows with, or ``None``.
+        """The flanks the run filled its oracles' windows with, or `None`.
 
-        One ``(1|n_candidates, input_length, 4)`` array per oracle, keyed by the
-        oracle's position in the run. ``None`` unless the run was asked to record
-        them (``Generation(record_fill_context=True)``, or
-        ``generator.record_fill_context=true`` from the command line), which is
-        what makes :meth:`predict` a replay rather than a re-measurement.
+        One `(1|n_candidates, input_length, 4)` array per oracle, keyed by the
+        oracle's position in the run. `None` unless the run was asked to record
+        them (`Generation(record_fill_context=True)`, or
+        `generator.record_fill_context=true` from the command line), which is
+        what makes `predict()` a replay rather than a re-measurement.
         """
         from regrex.generating._record import _decode_fill_context
 
@@ -391,7 +391,7 @@ class GenerationResult:
         return [entry for entry in oracles if isinstance(entry, Mapping)]
 
     def _oracle_index(self, module: BaseModel) -> int | None:
-        """Which of the run's oracles *module* is, or ``None`` if the run named none.
+        """Which of the run's oracles *module* is, or `None` if the run named none.
 
         Matched on the whole contract — window, bin size and ordered tracks — not
         on the window alone. A model that merely takes the same number of bases
@@ -518,7 +518,7 @@ def _sequence_data(
 def _check_designs_fit(placed: torch.Tensor, module: BaseModel) -> None:
     """Refuse to build a container the designs do not actually fill.
 
-    ``SequenceData.from_model`` centre-pads or crops to the model's input length.
+    `SequenceData.from_model` centre-pads or crops to the model's input length.
     Reached with designs that are still short — a run that recorded no fill to
     place them under — it would quietly return padded sequences that are no longer
     what the run produced, and every downstream score would describe something else.
@@ -569,9 +569,9 @@ def _selected_rows(candidates: pd.DataFrame, candidate_ids: Iterable[str], owner
 class GenerationCollection:
     """Every generation run found under one root, read back together.
 
-    This is what replaces globbing for ``sequences.fasta`` and recovering run
+    This is what replaces globbing for `sequences.fasta` and recovering run
     settings from directory names: each run carries its own configuration, so
-    :attr:`candidates` can join those settings onto every candidate.
+    `candidates` can join those settings onto every candidate.
 
     The collection reads; it does not rank across runs. Two runs' objective
     losses are comparable only if they were scored against the same objective,
@@ -605,7 +605,7 @@ class GenerationCollection:
         return iter(self.runs)
 
     def __getitem__(self, key: int | str) -> GenerationResult:
-        """Index by position, or look a run up by its ``run_id``."""
+        """Index by position, or look a run up by its `run_id`."""
         if isinstance(key, int):
             return self.runs[key]
         for run in self.runs:
@@ -618,7 +618,7 @@ class GenerationCollection:
     def summary(self) -> pd.DataFrame:
         """One row per run: identity, location, candidate count and flat settings.
 
-        Settings are flattened to ``config.<path>`` columns, so runs that differ
+        Settings are flattened to `config.<path>` columns, so runs that differ
         in one setting differ in one column. A run that recorded a setting the
         others did not leaves them empty rather than inventing a value.
         """
@@ -628,12 +628,12 @@ class GenerationCollection:
     def candidates(self) -> pd.DataFrame:
         """Every candidate from every run, with that run's settings joined on.
 
-        Runs that recorded different tracks keep their own ``opt_`` columns, so a
+        Runs that recorded different tracks keep their own `opt_` columns, so a
         value is empty where that run has no such track — never zero, which would
         read as a prediction.
 
         Each run's settings are attached to its own candidates before the runs are
-        concatenated, rather than joined on afterwards. ``run_id`` deliberately
+        concatenated, rather than joined on afterwards. `run_id` deliberately
         ignores where a run wrote, so one configuration run twice shares an id, and
         a join on it would pair every candidate with both runs' settings.
         """
@@ -641,20 +641,22 @@ class GenerationCollection:
             return pd.DataFrame()
         frames = []
         for run in self.runs:
-            rows = run.candidates.copy()
-            for column, value in _run_settings(run).items():
-                # Assigned per row: a setting can be a list, which pandas would
-                # otherwise try to spread across the rows.
-                rows[column] = [value] * len(rows)
-            frames.append(rows)
+            settings = _run_settings(run)
+            rows = run.candidates.drop(columns=[column for column in settings if column in run.candidates])
+            # Repeated per row: a setting can be a list, which pandas would otherwise try to spread
+            # across the rows. Joined in one step so the frame is not built column by column.
+            columns = pd.DataFrame(
+                {column: [value] * len(rows) for column, value in settings.items()}, index=rows.index
+            )
+            frames.append(pd.concat([rows, columns], axis=1))
         return pd.concat(frames, ignore_index=True)
 
     def to_sequence_data(self, *, model: Model | BaseModel, include_originals: bool = False) -> SequenceData:
         """Return every candidate as one container, built to *model*'s geometry.
 
-        ``include_originals`` prepends each run's starting sequence, de-duplicated
+        `include_originals` prepends each run's starting sequence, de-duplicated
         across runs: the same original repeats in every run that designed from it,
-        and one container should hold it once. Those rows are marked ``is_original``.
+        and one container should hold it once. Those rows are marked `is_original`.
         """
         rows = self.candidates
         if rows.empty:
@@ -701,16 +703,14 @@ class GenerationCollection:
         """Build one container, placing each row through the run that produced it.
 
         A collection holds runs that designed at different lengths and under
-        different fills, so there is no one placement for all of them. Taking the
-        rows as plain strings skipped both the placement and the per-run oracle
-        check: a short design was refused although its own run recorded a fill for
-        it, and a full-window design was accepted against an oracle predicting
-        other tracks, which the single-run API refuses.
+        different fills, so there is no one placement for all of them. Each row is
+        placed with its own run's recorded fill and checked against that run's
+        oracle, as the single-run API does; plain strings would bypass both.
 
-        Rows are matched to their execution by ``run_dir``, not by ``run_id``: the id
+        Rows are matched to their execution by `run_dir`, not by `run_id`: the id
         is deliberately independent of where the output landed, so two executions of
-        one configuration share it. Keyed by id, the second execution replaced the
-        first in the lookup and its flanks were used for the first run's candidates.
+        one configuration share it, and keying by id would give one run's candidates
+        another run's flanks.
         """
         from regrex.data.inputs.sequence_data import SequenceData
         from regrex.generating.evaluation import place_designs_in_window
@@ -745,8 +745,8 @@ class GenerationCollection:
 def _run_settings(run: GenerationResult) -> dict[str, Any]:
     """Identity, location and flattened settings for one run.
 
-    ``run_dir`` is what actually distinguishes two executions of one configuration,
-    since ``run_id`` is deliberately independent of where the output landed.
+    `run_dir` is what actually distinguishes two executions of one configuration,
+    since `run_id` is deliberately independent of where the output landed.
     """
     return {
         _RUN_ID_COLUMN: run.run_id,
@@ -757,7 +757,7 @@ def _run_settings(run: GenerationResult) -> dict[str, Any]:
 
 
 def _flatten(config: Mapping[str, Any], prefix: str) -> dict[str, Any]:
-    """Flatten nested settings to ``prefix.path`` keys, leaving lists whole."""
+    """Flatten nested settings to `prefix.path` keys, leaving lists whole."""
     flat: dict[str, Any] = {}
     for key, value in config.items():
         path = f"{prefix}.{key}"

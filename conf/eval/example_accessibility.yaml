@@ -1,0 +1,40 @@
+# Per-model peak accessibility report on top of an ordinary Stage 1 entry.
+#
+# The report compares predicted and measured accessibility at the same held-out
+# peaks: a measured/predicted cell-type correlation heatmap, pooled and per-track
+# measured-versus-predicted scatters, and per-track Pearson/Spearman/MAE/MSE
+# tables. It needs the model's original measured target matrix: the dataset must
+# name the checkpoint's tracks in the checkpoint's order, which every Stage 1
+# entry is checked for before inference. See docs/guides/evaluation.md.
+#
+# Run on the demo store:
+#   uv run regrex-evaluate eval=example_accessibility \
+#       eval.manifest.entries.0.model=/path/to/checkpoint.ckpt
+#
+# Point the same entry at your own store with `data_overrides` (merged into the
+# composed data config, so keep its tracks in the checkpoint's order):
+#   uv run regrex-evaluate eval=example_accessibility \
+#       eval.manifest.entries.0.model=/path/to/checkpoint.ckpt \
+#       '+eval.manifest.entries.0.data_overrides={zarr_root: /path/to/dataset.zarr, num_workers: 0}'
+
+manifest:
+  entries:
+    - name: peak_model
+      model: ${oc.env:EVAL_CHECKPOINT,./checkpoints/toy_model.ckpt}
+      dataset: demo/single_species
+      datamodule: demo/default
+      splits: [test]
+      metrics:                    # per-target metrics across peaks suit one-bin peak models
+        - pearson_across_batch
+        - spearman_per_target
+        - mae
+        - mse
+      accessibility:
+        correlation_method: pearson   # or spearman; sets the heatmap statistic
+        log_transform: true           # log1p of bin-averaged values, after any inverse_transform
+        vmin: 0                       # -1 shows negative correlations
+        vmax: 1
+        density_indication: true      # hexagonal counts of plotted pairs instead of markers
+        scatter_per_track: false      # true adds one PDF page per cell type
+        max_scatter_points: 50000     # plotting cap only; statistics use every retained peak
+        # tracks: [celltype_A, celltype_B]  # optional ordered subset of the model's tracks

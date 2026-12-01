@@ -179,14 +179,14 @@ def read_bigwig_for_windows(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Read exact bigWig signal with bounded pybigtools queries in conceptual coordinates.
 
-    Each window has a conceptual genomic interval of length ``L`` divided into ``T``
-    equal bins of ``bin_size = L // T`` bp each.  When padding is present (``left_pads``
-    or ``right_pads`` > 0) the real genomic span is shorter than ``L``: bins that fall
-    partly or fully outside the real span are marked invalid (``target_mask=False``) and
+    Each window has a conceptual genomic interval of length `L` divided into `T`
+    equal bins of `bin_size = L // T` bp each.  When padding is present (`left_pads`
+    or `right_pads` > 0) the real genomic span is shorter than `L`: bins that fall
+    partly or fully outside the real span are marked invalid (`target_mask=False`) and
     their signal is set to zero.  Bins fully inside the real span are queried at their correct
-    ``bin_size``-wide genomic coordinates — not compressed into a shorter span.
+    `bin_size`-wide genomic coordinates — not compressed into a shorter span.
 
-    A technical bigwig query exception raises ``RuntimeError`` rather than silently
+    A technical bigwig query exception raises `RuntimeError` rather than silently
     producing a zero row, so corrupt-data failures are detectable.  Successfully
     queried uncovered regions remain zero as intended.
 
@@ -195,20 +195,20 @@ def read_bigwig_for_windows(
         chroms: Chromosome name per window.
         starts: Real genomic start (0-based) per window (after chromosome clamping).
         ends: Real genomic end (exclusive) per window.
-        left_pads: Bp of synthetic left padding per window (``starts[k] - conceptual_start``).
-        right_pads: Bp of synthetic right padding per window (``conceptual_end - ends[k]``).
+        left_pads: Bp of synthetic left padding per window (`starts[k] - conceptual_start`).
+        right_pads: Bp of synthetic right padding per window (`conceptual_end - ends[k]`).
         T: Number of target bins.
-        L: Conceptual target-window length in bp; must equal ``T * bin_size``.
-        agg_name: Aggregation method (``"mean"`` or ``"sum"``).
+        L: Conceptual target-window length in bp; must equal `T * bin_size`.
+        agg_name: Aggregation method (`"mean"` or `"sum"`).
 
     Returns:
-        Tuple of ``(targets, target_mask)``. ``targets`` is a ``float32`` array of shape
-        ``(n_windows, T)`` with invalid bins set to 0. ``target_mask`` is a ``bool`` array
-        of the same shape; ``True`` = valid observation, ``False`` = bin is partly or fully
+        Tuple of `(targets, target_mask)`. `targets` is a `float32` array of shape
+        `(n_windows, T)` with invalid bins set to 0. `target_mask` is a `bool` array
+        of the same shape; `True` = valid observation, `False` = bin is partly or fully
         synthetic padding (query failures raise instead of returning False).
 
     Raises:
-        ValueError: If ``L`` is not divisible by ``T``.
+        ValueError: If `L` is not divisible by `T`.
         RuntimeError: On a bigwig query exception for any window.
     """
     queries, target_mask = prepare_window_queries(chroms, starts, ends, left_pads, right_pads, T, L)
@@ -324,7 +324,7 @@ def _prepare_windows(
     """Vectorize the scalar adjustment/clip contracts for validated region rows.
 
     Direct FASTA names win over chr/nochr aliases. Equal-length intervals deliberately
-    bypass central clipping, as in ``adjust_sequence_to_length``; wide clipping still
+    bypass central clipping, as in `adjust_sequence_to_length`; wide clipping still
     applies and raises for non-overlapping windows. Filtering never changes row order.
     """
     resolved = {}
@@ -430,11 +430,11 @@ def write_species(
 ) -> None:
     """Build one species, preserving absent declarations as unknown with a warning.
 
-    ``target_metadata`` declares the ``target`` array using the shared metadata schema.
-    ``track_strands`` maps every bigWig track ID to ``+``, ``-``, or ``.`` (unstranded).
+    `target_metadata` declares the `target` array using the shared metadata schema.
+    `track_strands` maps every bigWig track ID to `+`, `-`, or `.` (unstranded).
     Neither target kind nor strandedness is inferred from values or storage dtype.
     Run with exclusive store access. Resolved declarations must agree with an existing build.
-    ``bed_path`` also accepts a coordinate-only DataFrame with chromosome/start/end columns.
+    `bed_path` also accepts a coordinate-only DataFrame with chromosome/start/end columns.
     Signal extraction always uses exact, bounded pybigtools reads.
     """
     for field, value in {
@@ -473,7 +473,7 @@ def write_species(
     #      accessibility over each original BED region as a single bin (T=1).
     #      The stored sequence is still the full L window.
     #   2. bin_size given, target_length omitted -> central full-window binning
-    #      (target_length defaults to L), unchanged from before.
+    #      (target_length defaults to L).
     #   3. both given -> central target_length sub-window binned at bin_size.
     bed_region_mode = bin_size is None and target_length is None
     if target_alignment not in ("bin_grid", "bp_centered"):

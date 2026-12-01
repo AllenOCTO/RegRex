@@ -1,5 +1,6 @@
 """Training-setup presets and their selection by the top-level training configs."""
 
+import re
 from pathlib import Path
 from shutil import copytree
 
@@ -10,6 +11,20 @@ from omegaconf import DictConfig, OmegaConf
 
 CONF = Path(__file__).resolve().parents[1] / "conf"
 SETUPS = {
+    "borzoi_reference": {
+        "optimizer": "adam",
+        "scheduler": "warmup",
+        "learning_rate": 6e-5,
+        "precision": "highest",
+        "callbacks": ["learning_rate_monitor", "model_checkpoint", "early_stopping"],
+    },
+    "crested": {
+        "optimizer": "adam",
+        "scheduler": "warmup",
+        "learning_rate": 1e-4,
+        "precision": "highest",
+        "callbacks": ["learning_rate_monitor", "model_checkpoint", "early_stopping"],
+    },
     "default": {
         "optimizer": "adamw",
         "scheduler": "warmup",
@@ -74,7 +89,7 @@ def test_setup_discovery_and_contents(setup: str) -> None:
     }
     assert list(cfg.callbacks) == expected["callbacks"]
     assert "task" not in cfg and "loss" not in cfg
-    if setup == "default":
+    if setup in ("default", "crested", "borzoi_reference"):
         assert "finetuning" not in cfg
     else:
         assert cfg.finetuning == {"freezing": {"unfreeze_groups": ["head"]}}
@@ -92,6 +107,55 @@ def test_setup_discovery_and_contents(setup: str) -> None:
         }
     else:
         assert "two_stage" not in cfg
+    if setup == "crested":
+        assert cfg.regularization.l2.kernels == 1e-5
+        assert cfg.optimizer.weight_decay == 0
+    elif setup == "borzoi_reference":
+        assert cfg.regularization.l2 == {"kernels": 2e-8, "transformer": 1e-8}
+    else:
+        assert not any(cfg.regularization.l2.values())
+
+
+def test_borzoi_reference_resolves_optimizer_schedule_clipping_and_l2() -> None:
+    cfg = _compose("config_train", ["model=borzoi", "training=borzoi_reference"])
+    assert cfg.optimizer._target_ == "torch.optim.Adam"
+    assert cfg.optimizer.lr == 6e-5
+    assert cfg.optimizer.weight_decay == 0
+    assert cfg.scheduler._target_ == "torch.optim.lr_scheduler.LinearLR"
+    assert cfg.scheduler.total_iters == 20_000
+    assert cfg.trainer.gradient_clip_algorithm == "norm"
+    assert cfg.trainer.gradient_clip_val == 0.15
+    assert cfg.regularization.l2 == {"kernels": 2e-8, "transformer": 1e-8}
+    # Reference model selection: see tests/training/test_borzoi_selection_preset.py for stop parity.
+    assert cfg.callbacks.early_stopping._target_ == "regrex.training.callbacks.MinEpochsEarlyStopping"
+    assert cfg.callbacks.model_checkpoint._target_ == "regrex.training.callbacks.FiniteScoreModelCheckpoint"
+    assert cfg.callbacks.early_stopping.patience == 31
+    for name in ("model_checkpoint", "early_stopping"):
+        assert (cfg.callbacks[name].monitor, cfg.callbacks[name].mode) == ("val__weighted_r_r2", "max")
+    assert (cfg.trainer.min_epochs, cfg.trainer.max_epochs, cfg.trainer.sync_batchnorm) == (130, 180, True)
+    assert cfg.hydra.runtime.choices.loss == "poisson"
+    assert cfg.data.augmentations == ["reverse_complement"]
+
+
+def test_borzoi_model_defaults_to_kernel_l2_without_switching_training_setup() -> None:
+    cfg = _compose("config_train", ["model=borzoi"])
+    assert cfg.optimizer._target_ == "torch.optim.AdamW"
+    assert OmegaConf.to_container(cfg.regularization.l2, resolve=True) == {"kernels": 2e-8, "transformer": 1e-8}
+
+    overridden = _compose("config_train", ["model=borzoi", "regularization.l2.transformer=0"])
+    assert overridden.regularization.l2.kernels == 2e-8
+    assert overridden.regularization.l2.transformer == 0
+
+
+def test_crested_model_defaults_to_kernel_l2_without_switching_training_setup() -> None:
+    cfg = _compose("config_train", ["model=crested", "task=peak_regression_poisson"])
+    assert cfg.optimizer._target_ == "torch.optim.AdamW"
+    assert cfg.regularization.l2.kernels == 1e-5
+    assert cfg.model_regularization.l2 == {"kernels": 1e-5}
+    assert "model_regularization" not in cfg.model
+
+    overridden = _compose("config_train", ["model=crested", "regularization.l2.kernels=0"])
+    assert overridden.regularization.l2.kernels == 0
 
 
 @pytest.mark.parametrize(("config_name", "setup"), CALLERS.items())
@@ -240,3 +304,53 @@ def test_downstream_yaml_precedence(
     assert cfg.learning_rate == learning_rate
     assert cfg.matmul_precision.precision == precision
     assert cfg.finetuning.freezing.unfreeze_groups == unfreeze_groups
+
+
+@pytest.mark.parametrize("devices", [1, 2])
+@pytest.mark.parametrize(
+    ("config_name", "species", "distributed_strategy"),
+    [
+        ("enformer_phase1", ["human", "mouse"], "ddp"),
+        ("enformer_phase2", ["human"], "ddp_find_unused_parameters_true"),
+    ],
+)
+def test_enformer_tutorial_training_configs(
+    tmp_path: Path,
+    devices: int,
+    config_name: str,
+    species: list[str],
+    distributed_strategy: str,
+) -> None:
+    source = (CONF.parent / "tutorials" / "enformer" / "train_enformer.py").read_text()
+    yaml_blocks = re.findall(r"^# ```yaml\n(.*?)^# ```$", source, flags=re.MULTILINE | re.DOTALL)
+    assert len(yaml_blocks) == 2
+    config_dir = tmp_path / "configs"
+    config_dir.mkdir()
+    for phase, block in enumerate(yaml_blocks, start=1):
+        yaml = "\n".join(line[2:] if line.startswith("# ") else "" for line in block.splitlines())
+        (config_dir / f"enformer_phase{phase}.yaml").write_text(yaml + "\n")
+
+    strategy = "auto" if devices == 1 else distributed_strategy
+    overrides = [
+        f"hydra.searchpath=[file://{CONF}]",
+        f"data.zarr_root={tmp_path / 'dataset.zarr'}",
+        f"trainer.devices={devices}",
+        f"trainer.strategy={strategy}",
+    ]
+    warm_start = tmp_path / "phase1" / "checkpoints" / "last.ckpt"
+    if config_name == "enformer_phase2":
+        overrides.append(f"warm_start_from={warm_start}")
+    with initialize_config_dir(config_dir=str(config_dir), version_base=None):
+        cfg = compose(config_name=config_name, overrides=overrides)
+
+    assert cfg.data.species == species
+    assert cfg.trainer.max_epochs == 1
+    assert cfg.trainer.devices == devices
+    assert cfg.trainer.strategy == strategy
+    assert cfg.data.batch_size == 1
+    assert cfg.trainer.accumulate_grad_batches == 1
+    assert cfg.callbacks.model_checkpoint.save_last is True
+    assert cfg.callbacks.model_checkpoint.every_n_epochs == 1
+    if config_name == "enformer_phase2":
+        assert cfg.warm_start_from == str(warm_start)
+        assert cfg.scheduler.start_factor == cfg.scheduler.end_factor == 1.0

@@ -8,7 +8,7 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2137
+seed: 42
 
 mode: ${data.mode}
 name: ???

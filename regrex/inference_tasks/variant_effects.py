@@ -10,7 +10,7 @@ from omegaconf import DictConfig
 from tqdm import tqdm
 
 from regrex.inference_tasks._common import sanitize_track_name
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -23,9 +23,9 @@ def run_variant_effects(
 ) -> None:
     """Compute predicted effect of SNPs on model output.
 
-    Accepts VCF/BCF/GVCF (set ``variant_effects.vcf_file``) or GWAS
-    Catalog TSV (set ``variant_effects.gwas_file``).  For each variant a
-    reference-genome window of ``model.input_length`` bp is centred on the
+    Accepts VCF/BCF/GVCF (set `variant_effects.vcf_file`) or GWAS
+    Catalog TSV (set `variant_effects.gwas_file`).  For each variant a
+    reference-genome window of `model.input_length` bp is centred on the
     variant position.  WT and ALT sequences are run through the model and
     the per-bin delta (ALT - WT) is summed and reported per requested
     target track.
@@ -403,28 +403,31 @@ def _plot_track_distribution(
     deltas = result_df[delta_col].values
     abs_deltas = np.abs(deltas)
 
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    from regrex.plotting import SIGNAL_COLORS, publication_style
 
-    ax = axes[0]
-    ax.hist(deltas, bins=60, color="steelblue", edgecolor="none", alpha=0.85)
-    ax.axvline(0, color="black", linewidth=1.0, linestyle="--", label="Zero")
-    ax.set_xlabel(f"Δ prediction ({track_name})", fontsize=11)
-    ax.set_ylabel("Number of variants", fontsize=11)
-    ax.set_title(f"Signed effect distribution — {track_name}", fontsize=12)
-    ax.legend(frameon=False)
+    with publication_style():  # stays active while drawing, so every font matches
+        fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.6))
 
-    ax = axes[1]
-    ax.hist(abs_deltas, bins=60, color="coral", edgecolor="none", alpha=0.85)
-    ax.axvline(threshold, color="red", linewidth=2.0, linestyle="-", label=f"Threshold = {threshold:.4f}")
-    n_above = (abs_deltas >= threshold).sum()
-    ax.set_xlabel(f"|Δ| prediction ({track_name})", fontsize=11)
-    ax.set_ylabel("Number of variants", fontsize=11)
-    ax.set_title(f"Absolute effect with threshold — {track_name}\n({n_above} variants selected)", fontsize=12)
-    ax.legend(frameon=False)
+        ax = axes[0]
+        ax.hist(deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
+        ax.axvline(0, color="black", linewidth=0.8, linestyle="--", label="Zero")
+        ax.set_xlabel(f"Δ prediction ({track_name})")
+        ax.set_ylabel("Number of variants")
+        ax.set_title(f"Signed effect distribution — {track_name}")
+        ax.legend()
 
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
+        ax = axes[1]
+        ax.hist(abs_deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
+        ax.axvline(threshold, color=SIGNAL_COLORS["highlight"], linewidth=1.2, label=f"Threshold = {threshold:.4f}")
+        n_above = (abs_deltas >= threshold).sum()
+        ax.set_xlabel(f"|Δ| prediction ({track_name})")
+        ax.set_ylabel("Number of variants")
+        ax.set_title(f"Absolute effect with threshold — {track_name}\n({n_above} variants selected)")
+        ax.legend()
+
+        fig.tight_layout()
+        fig.savefig(output_path, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
 
 
 def _generate_plots(
@@ -510,17 +513,20 @@ def _generate_plots(
 
 def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir, *, dpi: int) -> None:
     """Save distribution histogram for one track."""
-    fig, ax = plt.subplots(figsize=(7, 4))
-    deltas = result_df[delta_col].dropna().to_numpy()
-    ax.hist(deltas, bins=60, color="steelblue", edgecolor="none", alpha=0.85)
-    ax.axvline(0, color="black", linewidth=1.0, linestyle="--")
-    ax.set_xlabel(f"Δ prediction ({tname})", fontsize=12)
-    ax.set_ylabel("Number of variants", fontsize=12)
-    ax.set_title(f"SAD distribution — {tname}", fontsize=13)
-    fig.tight_layout()
-    hist_path = output_dir / f"variant_effects_histogram_{safe_tname}.png"
-    fig.savefig(hist_path, dpi=dpi, bbox_inches="tight")
-    plt.close(fig)
+    from regrex.plotting import SIGNAL_COLORS, publication_style
+
+    with publication_style():  # stays active while drawing, so every font matches
+        fig, ax = plt.subplots(figsize=(3.5, 2.4))
+        deltas = result_df[delta_col].dropna().to_numpy()
+        ax.hist(deltas, bins=60, color=SIGNAL_COLORS["neutral"], edgecolor="none", alpha=0.85)
+        ax.axvline(0, color="black", linewidth=0.8, linestyle="--")
+        ax.set_xlabel(f"Δ prediction ({tname})")
+        ax.set_ylabel("Number of variants")
+        ax.set_title(f"SAD distribution — {tname}")
+        fig.tight_layout()
+        hist_path = output_dir / f"variant_effects_histogram_{safe_tname}.png"
+        fig.savefig(hist_path, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
     logger.info(f"Saved histogram to {hist_path}")
 
 
@@ -550,6 +556,7 @@ def _plot_top_hits(
     plot_variant_effect,
 ) -> None:
     """Generate top-N annotated WT vs ALT plots for one track."""
+    output_geometry = model_output_geometry(model)
     top_rows = result_df.reindex(result_df[delta_col].abs().nlargest(plot_top_n).index)
     logger.info(f"Generating top-{plot_top_n} hit plots for {tname}")
 
@@ -588,7 +595,8 @@ def _plot_top_hits(
         alt_bins = both_out[1, :, ti].cpu().numpy()
 
         n_input_bins = input_length // model_bin_size
-        bin_size = max(1, input_length // len(wt_bins))
+        # A pooled scalar output summarises the whole input, so its one bin spans the window.
+        track_bin_size = input_length if output_geometry == "scalar" else model_bin_size
 
         # Genomic annotations
         genes = load_genes_from_gtf(ve_cfg.gtf_file, chrom, window_start, window_end) if ve_cfg.get("gtf_file") else []
@@ -639,7 +647,7 @@ def _plot_top_hits(
             alt_allele=alt_allele,
             wt_bins=wt_bins,
             alt_bins=alt_bins,
-            bin_size=bin_size,
+            bin_size=track_bin_size,
             model_bin_size=model_bin_size,
             title=plot_title,
             genes=genes or None,

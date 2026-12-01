@@ -1,14 +1,14 @@
 """Metric registry for evaluation.
 
 Provides a unified interface to compute metrics from both the training-time
-``torchmetrics`` classes and additional NumPy-based metrics (Spearman, R², etc.).
+`torchmetrics` classes and additional NumPy-based metrics (Spearman, R², etc.).
 
-Each :class:`MetricSpec` declares:
-- ``engine``: ``"torchmetrics"`` (instantiate existing class) or ``"numpy"`` (pure function).
-- ``input_view``: Which data view the metric operates on —
-  ``"per_bin_masked"`` for ``(B, L, C)`` + mask, or ``"collapsed_scalar"`` for ``(N, C)``.
-- ``higher_is_better``: For reporting / sorting.
-- ``is_per_target``: Whether the metric returns ``(C,)`` per-target values.
+Each `MetricSpec` declares:
+- `engine`: `"torchmetrics"` (instantiate existing class) or `"numpy"` (pure function).
+- `input_view`: Which data view the metric operates on —
+  `"per_bin_masked"` for `(B, L, C)` + mask, or `"collapsed_scalar"` for `(N, C)`.
+- `higher_is_better`: For reporting / sorting.
+- `is_per_target`: Whether the metric returns `(C,)` per-target values.
 """
 
 from collections.abc import Callable
@@ -45,12 +45,12 @@ class MetricSpec:
     """Specification for a metric in the registry.
 
     Args:
-        engine: ``"torchmetrics"`` or ``"numpy"``.
-        input_view: ``"per_bin_masked"`` or ``"collapsed_scalar"``.
+        engine: `"torchmetrics"` or `"numpy"`.
+        input_view: `"per_bin_masked"` or `"collapsed_scalar"`.
         higher_is_better: Whether higher values indicate better performance.
-        is_per_target: Whether compute returns ``(C,)`` per-target or scalar.
-        torchmetrics_class: Class to instantiate (for ``engine="torchmetrics"``).
-        numpy_fn: Callable ``(preds, targets) -> float | np.ndarray`` (for ``engine="numpy"``).
+        is_per_target: Whether compute returns `(C,)` per-target or scalar.
+        torchmetrics_class: Class to instantiate (for `engine="torchmetrics"`).
+        numpy_fn: Callable `(preds, targets) -> float | np.ndarray` (for `engine="numpy"`).
         kwargs: Extra kwargs passed to the torchmetrics class constructor.
     """
 
@@ -72,11 +72,11 @@ def _spearman_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Spearman rank correlation per target across sequences.
 
     Args:
-        preds: ``(N, C)`` predictions.
-        targets: ``(N, C)`` targets.
+        preds: `(N, C)` predictions.
+        targets: `(N, C)` targets.
 
     Returns:
-        ``(C,)`` Spearman correlations.
+        `(C,)` Spearman correlations.
     """
     from scipy.stats import spearmanr
 
@@ -92,11 +92,11 @@ def _r2_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """R² (coefficient of determination) per target across sequences.
 
     Args:
-        preds: ``(N, C)`` predictions.
-        targets: ``(N, C)`` targets.
+        preds: `(N, C)` predictions.
+        targets: `(N, C)` targets.
 
     Returns:
-        ``(C,)`` R² values.
+        `(C,)` R² values.
     """
     from sklearn.metrics import r2_score
 
@@ -107,11 +107,11 @@ def _log_mse_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     """Log-MSE per target (MSE in log1p space).
 
     Args:
-        preds: ``(N, C)`` predictions (non-negative expected).
-        targets: ``(N, C)`` targets (non-negative expected).
+        preds: `(N, C)` predictions (non-negative expected).
+        targets: `(N, C)` targets (non-negative expected).
 
     Returns:
-        ``(C,)`` log-MSE values.
+        `(C,)` log-MSE values.
     """
     log_preds = np.log1p(np.clip(preds, 0.0, None))
     log_targets = np.log1p(np.clip(targets, 0.0, None))
@@ -124,11 +124,11 @@ def _pearson_per_locus(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     Correlates across the C dimension for each sequence, then returns per-sequence values.
 
     Args:
-        preds: ``(N, C)`` predictions.
-        targets: ``(N, C)`` targets.
+        preds: `(N, C)` predictions.
+        targets: `(N, C)` targets.
 
     Returns:
-        ``(N,)`` per-locus Pearson correlations.
+        `(N,)` per-locus Pearson correlations.
     """
     # Center across targets
     preds_c = preds - preds.mean(axis=1, keepdims=True)
@@ -143,18 +143,18 @@ def _pearson_per_locus(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
     return np.nan_to_num(corr, nan=0.0)
 
 
-def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
-    """Quantile-normalized centered Pearson correlation per target.
+def _pearson_normal_scores_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Normal-score Pearson correlation per target, without specificity centering.
 
     Rank-transforms both predictions and targets per target, maps to normal
     quantiles, then computes Pearson r.
 
     Args:
-        preds: ``(N, C)`` predictions.
-        targets: ``(N, C)`` targets.
+        preds: `(N, C)` predictions.
+        targets: `(N, C)` targets.
 
     Returns:
-        ``(C,)`` QN-centered Pearson correlations.
+        `(C,)` normal-score Pearson correlations.
     """
     from scipy.stats import norm, rankdata
 
@@ -179,6 +179,148 @@ def _pearson_qn_centered_per_target(preds: np.ndarray, targets: np.ndarray) -> n
         correlations[c] = cov / denom if denom > 1e-8 else 0.0
 
     return np.nan_to_num(correlations, nan=0.0)
+
+
+def _quantile_normalize_columns(values: np.ndarray) -> np.ndarray:
+    """Match target-column distributions using mean sorted values and average ties."""
+    reference = np.sort(values, axis=0).mean(axis=1)
+    normalized = np.empty_like(values)
+    for c in range(values.shape[1]):
+        _, inverse, counts = np.unique(values[:, c], return_inverse=True, return_counts=True)
+        starts = np.concatenate(([0], np.cumsum(counts[:-1])))
+        normalized[:, c] = (np.add.reduceat(reference, starts) / counts)[inverse]
+    return normalized
+
+
+def _pearson_specificity_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Borzoi-style specificity Pearson per target across sequences.
+
+    Independently log2(x + 1)-transform predictions and measurements, quantile
+    normalize their target columns, then subtract each sequence's across-target
+    mean before computing Pearson across sequences. This follows
+    `calico/borzoi`'s `borzoi_test_genes.py` gene-level evaluation.
+
+    Args:
+        preds: Finite, non-negative `(N, C)` predictions, N >= 2 and C >= 2.
+        targets: Finite, non-negative `(N, C)` measurements in the same units.
+
+    Returns:
+        `(C,)` specificity correlations; zero (with a warning) when either
+        residual column is constant and Pearson is undefined.
+    """
+    if preds.ndim != 2 or targets.shape != preds.shape or min(preds.shape) < 2:
+        msg = "Specificity requires matching (N, C) arrays with at least two sequences and two targets"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    residuals = []
+    nonconstant = []
+    for name, values in (("predictions", preds), ("targets", targets)):
+        if not np.all(np.isfinite(values)) or np.any(values < 0):
+            msg = f"Specificity requires finite, non-negative {name}; provide coverage-scale values"
+            logger.error(msg)
+            raise ValueError(msg)
+        normalized = _quantile_normalize_columns(np.log1p(values.astype(np.float64)) / np.log(2.0))
+        difference_scale = np.max(np.ptp(normalized, axis=1))
+        # Removing a common reference first makes identical target profiles exactly zero.
+        normalized -= normalized[:, :1].copy()
+        normalized -= normalized.mean(axis=1, keepdims=True)
+        normalized -= normalized.mean(axis=0, keepdims=True)
+        column_scale = np.max(np.abs(normalized), axis=0)
+        relative_spread = np.divide(
+            column_scale, difference_scale, out=np.zeros_like(column_scale), where=difference_scale > 0
+        )
+        # Centering can leave a few rounding-error ULPs in a mathematically constant column.
+        nonconstant.append(relative_spread > 8 * np.finfo(np.float64).eps)
+        residuals.append(normalized)
+
+    pred_c, target_c = residuals
+    valid = nonconstant[0] & nonconstant[1]
+    if not valid.all():
+        logger.warning(
+            "Specificity Pearson is undefined for %d targets with constant residuals; returning zero for those targets",
+            np.count_nonzero(~valid),
+        )
+    pred_scale = np.max(np.abs(pred_c), axis=0)
+    target_scale = np.max(np.abs(target_c), axis=0)
+    pred_unit = np.divide(pred_c, pred_scale, out=np.zeros_like(pred_c), where=valid)
+    target_unit = np.divide(target_c, target_scale, out=np.zeros_like(target_c), where=valid)
+    denom = np.sqrt(np.sum(pred_unit**2, axis=0)) * np.sqrt(np.sum(target_unit**2, axis=0))
+    correlations = np.divide(np.sum(pred_unit * target_unit, axis=0), denom, out=np.zeros(preds.shape[1]), where=valid)
+    return np.clip(correlations, -1.0, 1.0)
+
+
+def _pearson_proportion_per_target(preds: np.ndarray, targets: np.ndarray) -> np.ndarray:
+    """Correlate each target's share of total activity across sequences.
+
+    Independently divide predictions and measurements by their across-target
+    row totals, then compute Pearson across sequences for each target.
+
+    Args:
+        preds: Finite, non-negative `(N, C)` predictions, N >= 2 and C >= 2.
+        targets: Matching measurements with comparable units across the C targets.
+
+    Returns:
+        `(C,)` correlations; zero (with a warning) when either share column
+        is constant and Pearson is undefined.
+
+    Raises:
+        ValueError: If inputs are invalid or fewer than two sequences remain
+            after excluding rows with zero prediction OR target totals.
+            Exclusions use a common mask and their count is logged as a warning.
+    """
+    if preds.ndim != 2 or targets.shape != preds.shape or min(preds.shape) < 2:
+        msg = "Proportion requires matching (N, C) arrays with at least two sequences and two targets"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    for name, values in (("predictions", preds), ("targets", targets)):
+        if not np.all(np.isfinite(values)) or np.any(values < 0):
+            msg = f"Proportion requires finite, non-negative {name}; provide coverage-scale values"
+            logger.error(msg)
+            raise ValueError(msg)
+
+    # For non-negative activities, a positive maximum also means a positive total.
+    valid_rows = (preds.max(axis=1) > 0) & (targets.max(axis=1) > 0)
+    if not valid_rows.all():
+        logger.warning(
+            "Proportion excludes %d sequences with zero prediction or target totals",
+            np.count_nonzero(~valid_rows),
+        )
+    if np.count_nonzero(valid_rows) < 2:
+        msg = "Proportion requires at least two valid sequences after excluding zero-total rows"
+        logger.error(msg)
+        raise ValueError(msg)
+
+    centered_shares = []
+    for values in (preds, targets):
+        shares = values[valid_rows].astype(np.float64)
+        # Scaling cancels in the ratio and prevents overflow in the row total.
+        shares /= shares.max(axis=1, keepdims=True)
+        shares /= shares.sum(axis=1, keepdims=True)
+        # Compare each column's range to its own peak: row normalization can
+        # make a constant share differ by a few floating-point rounding steps.
+        peak = shares.max(axis=0)
+        shares -= shares.min(axis=0)
+        span = shares.max(axis=0)
+        varying = span > (4 * np.finfo(shares.dtype).eps) * peak
+        # Pearson is scale-invariant. Rescale before centering and squaring so
+        # even shares of order 1e-200 retain their relative variation.
+        np.divide(shares, span, out=shares, where=varying)
+        shares[:, ~varying] = 0
+        shares -= shares.mean(axis=0, keepdims=True)
+        centered_shares.append(shares)
+
+    pred_c, target_c = centered_shares
+    denom = np.sqrt(np.sum(pred_c**2, axis=0)) * np.sqrt(np.sum(target_c**2, axis=0))
+    valid = denom > 0
+    if not valid.all():
+        logger.warning(
+            "Proportion Pearson is undefined for %d targets with constant shares; returning zero for those targets",
+            np.count_nonzero(~valid),
+        )
+    correlations = np.divide(np.sum(pred_c * target_c, axis=0), denom, out=np.zeros(preds.shape[1]), where=valid)
+    return np.clip(correlations, -1.0, 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -265,12 +407,26 @@ METRIC_REGISTRY: dict[str, MetricSpec] = {
         is_per_target=False,
         numpy_fn=_pearson_per_locus,
     ),
-    "pearson_qn_centered": MetricSpec(
+    "pearson_normal_scores": MetricSpec(
         engine="numpy",
         input_view="collapsed_scalar",
         higher_is_better=True,
         is_per_target=True,
-        numpy_fn=_pearson_qn_centered_per_target,
+        numpy_fn=_pearson_normal_scores_per_target,
+    ),
+    "pearson_specificity": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=True,
+        numpy_fn=_pearson_specificity_per_target,
+    ),
+    "pearson_proportion": MetricSpec(
+        engine="numpy",
+        input_view="collapsed_scalar",
+        higher_is_better=True,
+        is_per_target=True,
+        numpy_fn=_pearson_proportion_per_target,
     ),
     # --- Classification (torchmetrics) — num_classes inferred from C at compute time.
     # Fed the (N, 1, C) logits view; the wrappers squeeze and activate internally.
@@ -342,18 +498,18 @@ def compute_torchmetrics_metric(
 ) -> torch.Tensor:
     """Instantiate a torchmetrics metric and compute it on full prediction/target arrays.
 
-    Feeds data in chunks of ``batch_size`` sequences to bound peak memory on large
+    Feeds data in chunks of `batch_size` sequences to bound peak memory on large
     datasets; smaller values trade speed for lower memory (relevant for big models).
 
     Args:
         spec: Metric specification from the registry.
-        preds: Full predictions ``(N, L, C)``.
-        targets: Full targets ``(N, L, C)``.
-        mask: Optional mask ``(N, L, C)``.
+        preds: Full predictions `(N, L, C)`.
+        targets: Full targets `(N, L, C)`.
+        mask: Optional mask `(N, L, C)`.
         batch_size: Number of sequences fed to the metric per update step.
 
     Returns:
-        Computed metric value (scalar or ``(C,)``).
+        Computed metric value (scalar or `(C,)`).
     """
     metric = spec.torchmetrics_class(**spec.kwargs).to(preds.device)
     n_seqs = preds.shape[0]
@@ -375,11 +531,11 @@ def compute_numpy_metric(
 
     Args:
         spec: Metric specification from the registry.
-        preds: ``(N, C)`` collapsed predictions.
-        targets: ``(N, C)`` collapsed targets.
+        preds: `(N, C)` collapsed predictions.
+        targets: `(N, C)` collapsed targets.
 
     Returns:
-        Metric result — ``(C,)`` array or scalar float.
+        Metric result — `(C,)` array or scalar float.
     """
     return spec.numpy_fn(preds, targets)
 
@@ -414,12 +570,12 @@ def _best_target_scores(scores: torch.Tensor, target_mask: torch.Tensor) -> torc
 
 @dataclass
 class ValidatedEnhancerPerRow:
-    """Per-row quantities derived once from a ``(N, C)`` score matrix + target mask.
+    """Per-row quantities derived once from a `(N, C)` score matrix + target mask.
 
     Every validated-enhancer metric is an aggregate of these tensors, so they are
     computed in a single pass and shared by both the summary aggregation and the
-    per-row results table. All tensors are 1-D ``(N,)``: ``top1_hit`` / ``topk_hit``
-    are bool, ``pred_top1`` / ``target_rank`` are long, the rest are float.
+    per-row results table. All tensors are 1-D `(N,)`: `top1_hit` / `topk_hit`
+    are bool, `pred_top1` / `target_rank` are long, the rest are float.
     """
 
     pred_top1: torch.Tensor
@@ -444,9 +600,9 @@ def compute_validated_enhancer_per_row(
     targets get a specificity ratio of 1.0 (no off-target tracks to contrast).
 
     Args:
-        scores: ``(N, C)`` predicted score matrix.
-        target_mask: ``(N, C)`` bool mask, true where a column is a target track.
-        topk: ``k`` for the top-k hit flag.
+        scores: `(N, C)` predicted score matrix.
+        target_mask: `(N, C)` bool mask, true where a column is a target track.
+        topk: `k` for the top-k hit flag.
     """
     scores, target_mask = _validate_score_inputs(scores, target_mask)
     n_rows, n_tracks = scores.shape
@@ -528,10 +684,10 @@ def validated_enhancer_top1_top2_gap(per_row: ValidatedEnhancerPerRow) -> dict[s
 
 @dataclass
 class ValidatedEnhancerMetricSpec:
-    """Specification for a validated-enhancer metric, mirroring :class:`MetricSpec`.
+    """Specification for a validated-enhancer metric, mirroring `MetricSpec`.
 
     Args:
-        fn: Aggregator mapping per-row quantities to ``{metric_key: value}``.
+        fn: Aggregator mapping per-row quantities to `{metric_key: value}`.
         higher_is_better: Whether higher values indicate better performance
             (for reporting / sorting).
     """
@@ -553,14 +709,14 @@ def compute_validated_enhancer_metric(metric_name: str, per_row: ValidatedEnhanc
     """Aggregate one validated-enhancer metric from precomputed per-row quantities.
 
     Args:
-        metric_name: One of the ``validated_enhancer_*`` metric names.
-        per_row: Per-row quantities from :func:`compute_validated_enhancer_per_row`.
+        metric_name: One of the `validated_enhancer_*` metric names.
+        per_row: Per-row quantities from `compute_validated_enhancer_per_row()`.
 
     Returns:
         Dict mapping metric key(s) to float values.
 
     Raises:
-        ValueError: If ``metric_name`` is not a known validated-enhancer metric.
+        ValueError: If `metric_name` is not a known validated-enhancer metric.
     """
     if metric_name not in _VALIDATED_ENHANCER_METRICS:
         available = sorted(_VALIDATED_ENHANCER_METRICS)

@@ -1,24 +1,28 @@
 """Compose a generation run from explicit arguments.
 
-The settings block a run is recorded with lives in :mod:`regrex.generating._settings`,
+The settings block a run is recorded with lives in `regrex.generating._settings`,
 which the generator writes from either path; this module only composes the run.
 
 The Python API supplies its own oracle and starting sequence, so nothing is
-inherited from a ``generator/`` preset: a preset the caller never named would
-otherwise decide scientific settings such as ``sparsity_mode`` for them. Only
-*named* presets are looked up here — the objective and the Ledidi losses — and
-they go through the same config locator the CLI uses.
+inherited from a `generator/` preset: a preset the caller never named would
+otherwise decide scientific settings such as `sparsity_mode` for them. Method
+defaults are composed separately from `generator/method/`. Named objectives and losses go through the same config locator the CLI uses.
 """
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping, Sequence
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
 from typing import Any, Literal
 
 import hydra
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _compose_config, _ConfigContext, _group_options
+from regrex.generating._methods import method_adapter
 from regrex.generating._settings import (
     _SPARSITY_FOR_OFF_TARGET,
     OFF_TARGET_ALL,
@@ -39,7 +43,7 @@ _GENERATION_CONFIG = "config_generate"
 #: CLI's own paths rather than a guess from the group name.
 _PRESET_TARGETS = {
     "generation_objective": "generator.generation_objective",
-    "loss": "generator.ledidi_params.input_loss",
+    "loss": "generator.method_params.input_loss",
     "fill": "fill",
 }
 
@@ -48,7 +52,7 @@ def resolve_preset(group: str, name: str, *, context: _ConfigContext | None = No
     """Instantiate one named option of a config *group*.
 
     Uses the generation config's own composition, so a Python caller and the CLI
-    resolve ``generation_objective=composite_specificity`` identically.
+    resolve `generation_objective=composite_specificity` identically.
 
     Raises:
         ValueError: If *group* has no declared path, or *name* is not one of its
@@ -90,7 +94,7 @@ def resolve_objective(
 
 
 def resolve_loss(loss: str | object | None, *, context: _ConfigContext | None = None) -> object | None:
-    """Return a Ledidi loss, resolving a ``loss/`` preset name."""
+    """Return a Ledidi loss, resolving a `loss/` preset name."""
     if loss is None or not isinstance(loss, str):
         return loss
     return resolve_preset("loss", loss, context=context)
@@ -108,23 +112,12 @@ def build_target_config(
 ) -> dict[str, Any]:
     """Build the oracle's target configuration from explicitly named tracks.
 
-    ``off_target`` says what competes with the design, and must be stated rather
-    than inherited. The engine treats *every* track that is visible to the
-    objective and not on-target as an off-target, so only two outcomes exist:
-
-    ``"all"``
-        Every track the oracle predicts competes (``sparsity_mode="zero"``).
-    ``"none"``
-        Only the on-target tracks enter the objective (``sparsity_mode="ignore"``).
-
-    A list is accepted and checked: it must name exactly the tracks that would in
-    fact compete, which is every oracle track that is not on-target. Naming a
-    subset is rejected rather than silently penalising the tracks left out.
+    `"all"` makes every other oracle track compete; `"none"` selects only
+    on-targets. An explicit list selects exactly those competitors. Unlisted
+    outputs are excluded from the objective and its prediction axis.
 
     Raises:
-        ValueError: If a named track is unknown to the oracle, if *on_target* is
-            empty or repeats a track, or if a listed *off_target* is not exactly
-            the competing set.
+        ValueError: Unknown, repeated or overlapping on/off-target names.
     """
     known = list(track_names)
     unique_on = list(dict.fromkeys(on_target))
@@ -142,19 +135,11 @@ def build_target_config(
             )
         sparsity_mode = _SPARSITY_FOR_OFF_TARGET[off_target]
     else:
-        listed = list(dict.fromkeys(off_target))
-        _require_known(listed, known, "off_target")
-        competing = [name for name in known if name not in set(unique_on)]
-        if set(listed) != set(competing):
-            _fail(
-                "off_target must name exactly the tracks that compete, which is every oracle track that "
-                f"is not on-target: {competing}. Got {listed}. The objective penalises all of them, so a "
-                f"subset cannot be selected; pass {OFF_TARGET_NONE!r} to leave them out of the objective "
-                f"entirely, or {OFF_TARGET_ALL!r} for the same effect as naming them."
-            )
-        sparsity_mode = _SPARSITY_FOR_OFF_TARGET[OFF_TARGET_NONE if not listed else OFF_TARGET_ALL]
+        listed = _named_competitors(on_target, off_target, known)
+        sparsity_mode = _SPARSITY_FOR_OFF_TARGET[OFF_TARGET_ALL]
 
     return {
+        **({"off_target_names": listed} if not isinstance(off_target, str) else {}),
         "target_names": unique_on,
         "sparsity_mode": sparsity_mode,
         "fuzzy_match": False,
@@ -163,6 +148,18 @@ def build_target_config(
         "padding_mode": padding_mode,
         "fill": fill,
     }
+
+
+def _named_competitors(on_target: Sequence[str], off_target: Sequence[str], tracks: Sequence[str]) -> list[str]:
+    """Validate an explicit competitor set without changing its order."""
+    listed = list(off_target)
+    _require_known(listed, tracks, "off_target")
+    if len(listed) != len(set(listed)):
+        _fail(f"off_target repeats a track: {listed}.")
+    overlap = set(on_target) & set(listed)
+    if overlap:
+        _fail(f"on_target and off_target must be disjoint; overlapping tracks: {sorted(overlap)}.")
+    return listed
 
 
 def build_target_configs(
@@ -184,17 +181,16 @@ def build_target_configs(
     the order the caller gave them.
 
     Every oracle must predict at least one on-target track. The engine requires a
-    non-empty ``target_names`` per oracle, and an oracle contributing only
+    non-empty `target_names` per oracle, and an oracle contributing only
     off-targets would otherwise be a silent scientific choice made here.
 
-    A listed ``off_target`` is resolved once, against every track the oracles
-    predict together, and then applies to all of them: it is a statement about the
-    run, not about one oracle.
+    A listed `off_target` is resolved once, against every track the oracles
+    predict together, then narrowed to the names each oracle predicts.
 
     Raises:
         ValueError: An on-target or off-target name no oracle predicts, an
-            ``off_target`` list that is not exactly the competing set, or an
-            oracle with no on-target track of its own.
+            repeated or overlapping competitors, or an oracle with no on-target
+            track of its own.
     """
     per_oracle = [list(tracks) for tracks in oracle_tracks]
     if not per_oracle:
@@ -203,23 +199,7 @@ def build_target_configs(
     everything = [name for tracks in per_oracle for name in tracks]
     _require_known(list(dict.fromkeys(on_target)), everything, "on_target")
     if not isinstance(off_target, str):
-        _require_known(list(dict.fromkeys(off_target)), everything, "off_target")
-        # The scope is one scientific statement about the whole run, so it is
-        # checked once against every track the oracles predict and then becomes the
-        # same policy for all of them. Narrowing it per oracle made an oracle whose
-        # competitors were all named elsewhere ask for "ignore" while another asked
-        # for "zero", and the engine refuses that mixture — although naming exactly
-        # those tracks is what off_target="all" means, and that run succeeds.
-        competing = [name for name in everything if name not in set(dict.fromkeys(on_target))]
-        listed = list(dict.fromkeys(off_target))
-        if set(listed) != set(competing):
-            _fail(
-                "off_target must name exactly the tracks that compete, which is every oracle track that "
-                f"is not on-target: {competing}. Got {listed}. The objective penalises all of them, so a "
-                f"subset cannot be selected; pass {OFF_TARGET_NONE!r} to leave them out of the objective "
-                f"entirely, or {OFF_TARGET_ALL!r} for the same effect as naming them."
-            )
-        off_target = OFF_TARGET_NONE if not competing else OFF_TARGET_ALL
+        off_target = _named_competitors(on_target, off_target, everything)
 
     configs = []
     for index, tracks in enumerate(per_oracle):
@@ -233,7 +213,9 @@ def build_target_configs(
         configs.append(
             build_target_config(
                 on_target=mine,
-                off_target=off_target,
+                off_target=off_target
+                if isinstance(off_target, str)
+                else [name for name in off_target if name in tracks],
                 track_names=tracks,
                 species=species,
                 fill=fill,
@@ -244,62 +226,36 @@ def build_target_configs(
     return configs
 
 
-def build_ledidi_params(
+def build_method_params(
     *,
+    method: str = "ledidi",
     design_window: tuple[int, int] | None,
     design_length: int,
     n_candidates: int | None,
     trajectory: int | None,
     input_loss: Any,
     output_loss: Any,
-    device: str | None,
     extra: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """Build Ledidi's parameters, translating the API's names into its own.
+    """Build the selected method's parameters from the common design arguments.
 
-    ``design_window`` is inclusive on both ends and names the region that may be
-    edited, which is the opposite of Ledidi's ``input_mask``: that freezes the
-    positions it lists, so the window is inverted here.
-
-    Ledidi's own ``l`` defaults to a nonzero edit penalty, and RegRex does not
-    use it: the generation configs ship ``l: 0`` and bound edits with
-    ``hard_edit_budget_fraction`` and ``loss_balance`` instead. Inheriting
-    Ledidi's default here would make the same settings design differently from
-    Python than from the command line — in practice, make no edits at all — so
-    the shipped value is the default and a caller may still set it.
+    `design_window` is inclusive on both ends and names the region that may be
+    edited; the method records its complement as the positions it freezes. Each
+    method's adapter owns its defaults and refusals.
 
     Raises:
-        ValueError: If the window is malformed or outside the design.
+        ValueError: The method is unknown, the window is malformed or outside the
+            design, or an argument the method does not take was supplied.
     """
-    params: dict[str, Any] = {"l": 0}
-    params.update(extra or {})
-    params["input_loss"] = input_loss
-    params["output_loss"] = output_loss
-    params["n_samples"] = n_candidates
-    params["return_history"] = True
-    if trajectory is not None:
-        params["trajectory_interval"] = trajectory
-    if device is not None:
-        params["device"] = device
-
-    if design_window is not None:
-        params["input_mask"] = _frozen_positions(design_window, design_length)
-    return params
-
-
-def _frozen_positions(design_window: tuple[int, int], design_length: int) -> list[int]:
-    """Return the positions outside *design_window*, which Ledidi must not edit."""
-    if len(design_window) != 2:
-        _fail(f"design_window must be (start, end), got {design_window!r}.")
-    start, end = (int(value) for value in design_window)
-    if start > end:
-        _fail(f"design_window start {start} is after end {end}.")
-    if start < 0 or end >= design_length:
-        _fail(f"design_window {(start, end)} falls outside a design of {design_length} positions.")
-    frozen = [position for position in range(design_length) if not start <= position <= end]
-    if not frozen:
-        logger.info("design_window covers the whole design, so no position is frozen.")
-    return frozen
+    return method_adapter(method).compose_parameters(
+        design_window=design_window,
+        design_length=design_length,
+        n_candidates=n_candidates,
+        trajectory=trajectory,
+        input_loss=input_loss,
+        output_loss=output_loss,
+        extra=extra,
+    )
 
 
 def _require_known(names: Sequence[str], known: Sequence[str], argument: str) -> None:
@@ -310,8 +266,12 @@ def _require_known(names: Sequence[str], known: Sequence[str], argument: str) ->
 
 def generation_config(
     *,
+    method: str = "ledidi",
+    max_iter: int,
+    device: str | None,
+    max_edits: int | None = None,
     target_configs: Sequence[Mapping[str, Any]],
-    ledidi_params: Mapping[str, Any],
+    method_params: Mapping[str, Any],
     objective: str | None,
     stated: Mapping[str, Any],
     on_target: Sequence[str],
@@ -323,22 +283,30 @@ def generation_config(
 ) -> dict[str, Any]:
     """Return the replayable record of what this run was composed from.
 
-    ``stated`` keeps the arguments as the caller gave them, for the pieces the
+    `stated` keeps the arguments as the caller gave them, for the pieces the
     composed values cannot be read back into: a loss preset becomes a live
     module, which a record stores as a type descriptor, and a design window
     becomes the complementary frozen mask. Recording what was said is what makes
     the settings replayable.
 
-    ``model_context`` is the canonical settings block from :func:`composed_settings`,
-    stored under :data:`SETTINGS_KEY` — the same place and the same shape a CLI run
+    `model_context` is the canonical settings block from `composed_settings()`,
+    stored under `SETTINGS_KEY` — the same place and the same shape a CLI run
     records, so one reader describes a run from either path.
     """
+    from regrex.generating.edit_policy import validate_edit_budget
+
+    # Validate mutual exclusion and integer type before optimization.
+    validate_edit_budget(max_edits=max_edits, max_edit_fraction=max_edit_fraction)
     return {
+        "method": method,
+        "max_iter": max_iter,
+        "device": device,
+        "max_edits": max_edits,
         "seed": seed,
         "output_path": output_dir,
         "stated": {name: value for name, value in stated.items() if value is not None},
         "target_configs": [dict(config) for config in target_configs],
-        "ledidi_params": dict(ledidi_params),
+        "method_params": dict(method_params),
         "hard_edit_budget_fraction": max_edit_fraction,
         "composed_by": "regrex.experiments.Generation",
         SETTINGS_KEY: dict(model_context),
@@ -350,7 +318,7 @@ def composed_preview(config: Mapping[str, Any]) -> DictConfig:
 
     Canonicalised first, as the run record canonicalises it: a composed run
     holds live objects such as loss modules, which a config node rejects and
-    whose ``repr`` would embed a memory address. A preview therefore shows the
+    whose `repr` would embed a memory address. A preview therefore shows the
     same descriptors the record will store, not something only it can read.
     """
     from regrex.generating._record import canonical_config
@@ -367,7 +335,12 @@ def validate_objective_scope(
     from regrex.generating.objectives import MinGap, QuietOff
 
     has_off_targets = any(
-        config["sparsity_mode"] != "ignore" and set(tracks) - set(config["target_names"])
+        config["sparsity_mode"] != "ignore"
+        and (
+            set(config["off_target_names"])
+            if "off_target_names" in config
+            else set(tracks) - set(config["target_names"])
+        )
         for config, tracks in zip(target_configs, oracle_tracks, strict=True)
     )
     if not has_off_targets and any(
@@ -376,8 +349,13 @@ def validate_objective_scope(
         _fail("This objective requires off-target outputs. Select competing tracks or use an on-target-only objective.")
 
 
-def validate_replay_queries(settings: Mapping[str, Any], targets: Sequence[Mapping[str, Any]]) -> None:
-    """Refuse CLI query settings the public constructor cannot express."""
+def validate_replay_queries(
+    settings: Mapping[str, Any],
+    targets: Sequence[Mapping[str, Any]],
+    *,
+    oracle_tracks: Sequence[Sequence[str]] | None = None,
+) -> list[str]:
+    """Validate replay scopes and return a global order preserving every local query."""
     queries = [oracle.get("settings", {}) for oracle in settings.get("oracles", [])] or list(targets)
     for query in queries:
         if query.get("reduce", "mean") != "mean" or query.get("padding_mode", "random") != "random":
@@ -385,3 +363,144 @@ def validate_replay_queries(settings: Mapping[str, Any], targets: Sequence[Mappi
     for field in ("fill", "species"):
         if queries and any(query.get(field) != queries[0].get(field) for query in queries[1:]):
             _fail(f"Per-oracle {field} settings cannot be represented by Generation. Replay this job through the CLI.")
+
+    # Recorded on_target is a flattened union, not the caller's global order.
+    # Local orders constrain that order: A,C and B,A require B,A,C, not A,C,B.
+    # A topological ordering satisfies those constraints without changing any
+    # oracle's targets; the scope checks below still verify inventory narrowing.
+    global_on = settings.get("on_target") or targets[0].get("target_names") or []
+    order = TopologicalSorter[str]({name: [] for name in global_on})
+    for query in queries:
+        names = query.get("target_names") or []
+        for name in names:
+            order.add(name)
+        for before, after in zip(names, names[1:], strict=False):
+            order.add(after, before)
+    try:
+        global_on = list(order.static_order())
+    except CycleError:
+        _fail(
+            "Per-oracle target orders conflict and cannot be represented by Generation. Replay this job through the CLI."
+        )
+
+    if oracle_tracks is None:
+        return global_on
+    if len(queries) != len(oracle_tracks):
+        _fail("Per-oracle query count differs from the supplied models. Replay this job through the CLI.")
+    global_off = settings.get("off_target")
+    records = settings.get("oracles", [])
+
+    def selection(on: list[str], off: Any, inventory: Sequence[str]) -> tuple[list[str], list[int]]:
+        if not set(on).issubset(inventory):
+            _fail(
+                "Per-oracle target/competitor scopes require names absent from the model. Replay this job through the CLI."
+            )
+        # An explicit subset follows model order; on-only queries follow declaration order.
+        selected = (
+            list(on)
+            if off == "none"
+            else list(inventory)
+            if off == "all"
+            else [name for name in inventory if name in set(on) | set(off or [])]
+        )
+        return selected, [selected.index(name) for name in on]
+
+    for index, (query, tracks) in enumerate(zip(queries, oracle_tracks, strict=True)):
+        local_on = list(query.get("target_names") or [])
+        narrowed_on = [name for name in global_on if name in tracks]
+        local_off = query.get("off_target", query.get("off_target_names", "none"))
+
+        recorded_tracks = records[index].get("tracks", tracks) if records else tracks
+        if "target_tracks" in query:
+            # Executed records store original model indices separately from
+            # positions within the selected prediction tensor.
+            expected = (
+                [recorded_tracks[position] for position in query["target_tracks"]],
+                list(query["on_target_prediction_indices"]),
+            )
+        else:
+            expected = selection(local_on, local_off, recorded_tracks)
+        actual = selection(narrowed_on, global_off, tracks)
+        if global_off is None or local_on != narrowed_on or expected != actual:
+            _fail(
+                f"Per-oracle target/competitor scopes differ at oracle {index} and cannot be represented "
+                "by Generation's global on_target/off_target declaration. Replay this job through the CLI."
+            )
+    return global_on
+
+
+def replayable_setting(label: str, value: Any, path: str | Path) -> Any:
+    """Return a recorded setting as the value it was, or refuse to invent one.
+
+    A record describes what it cannot store: a live loss module becomes a type
+    descriptor and a tensor becomes a digest of its contents. Reading either back as
+    the string it is spelled with handed the optimizer a name where it expected a
+    module or a tensor, so the replay ran under settings the original run never used.
+    """
+    if isinstance(value, Mapping) and "_target_" in value:
+        if "state" in value:
+            _fail(
+                f"{path} records {label} as a module carrying weights, which the record stores as digests "
+                "rather than values; rebuilding it from the file would give the same class with different "
+                "numbers. Pass it to Generation(...) yourself."
+            )
+        return hydra.utils.instantiate(OmegaConf.create(dict(value)))
+    if isinstance(value, str) and value.startswith("<") and value.endswith(">"):
+        _fail(
+            f"{path} records {label} as {value}, which describes what the setting was rather than "
+            "holding it: the run was given a live object or a tensor there, and a file cannot carry "
+            "one. Pass it to Generation(...) yourself, or re-run the design with a preset name."
+        )
+    return value
+
+
+def executed_module_recipe(descriptor: Mapping[str, Any], path: str | Path) -> dict[str, Any]:
+    """Rebuild constructor settings only when they reproduce the executed module.
+
+    Module descriptors also contain derived attributes (such as component names)
+    and ModuleList children. They are evidence, not Hydra constructor recipes.
+    Verifying the reconstructed structure prevents silently dropping semantics.
+    """
+    from regrex.generating._record import module_structure
+
+    def recipe(value: Any) -> Any:
+        if not isinstance(value, Mapping) or "_target_" not in value:
+            return value
+        if "state" in value:
+            _fail(f"{path} records module weights as digests; supply the original module explicitly.")
+        cls = hydra.utils.get_class(value["_target_"])
+        if cls is torch.nn.ModuleList:
+            return [recipe(value[str(index)]) for index in range(len(value) - 1)]
+        parameters = inspect.signature(cls).parameters
+        return {
+            "_target_": value["_target_"],
+            **{key: recipe(item) for key, item in value.items() if key in parameters and key != "self"},
+        }
+
+    config = recipe(descriptor)
+    rebuilt = replayable_setting("executed module", config, path)
+    if not isinstance(rebuilt, torch.nn.Module) or module_structure(rebuilt) != dict(descriptor):
+        _fail(
+            f"{path} cannot reconstruct the executed module from its recorded constructor settings; supply it explicitly."
+        )
+    return config
+
+
+def replayable_objective(recorded: Any, path: str | Path) -> str | None:
+    """Return the objective preset a settings file names, refusing a described one.
+
+    A run composed with a live objective records what that objective computes, not
+    a name that could rebuild it. Composing from such a file used to drop it
+    silently, producing a run scored by nothing at all.
+
+    Raises:
+        ValueError: The file describes a live objective instead of naming a preset.
+    """
+    if recorded is None or isinstance(recorded, str):
+        return recorded
+    _fail(
+        f"{path} records an objective that was given as a live object, so this file cannot compose "
+        "the run it came from. Re-run the design with a generation_objective/ preset name, or build "
+        "the objective yourself and pass it to Generation(...)."
+    )
+    raise AssertionError("unreachable")  # pragma: no cover - _fail always raises

@@ -29,7 +29,7 @@ def parse_region(region: str) -> tuple[str, int, int]:
     Parameters
     ----------
     region
-        Genomic region in ``chrX:start-end`` format (0-based, half-open).
+        Genomic region in `chrX:start-end` format (0-based, half-open).
         Commas in coordinates are stripped automatically.
 
     Returns
@@ -57,7 +57,7 @@ def fetch_sequence(
     Parameters
     ----------
     genome
-        Open ``pyfaidx.Fasta`` handle.
+        Open `pyfaidx.Fasta` handle.
     chrom
         Chromosome name (must exist in the FASTA).
     start
@@ -68,7 +68,7 @@ def fetch_sequence(
     Returns
     -------
     numpy.ndarray
-        Integer-encoded sequence of shape ``(end - start,)`` with dtype ``int8``.
+        Integer-encoded sequence of shape `(end - start,)` with dtype `int8`.
         Encoding: A=0, C=1, G=2, T=3, N=4.
     """
     seq_str = str(genome[chrom][start:end].seq).upper()
@@ -176,26 +176,26 @@ def genomic_flank_onehot(
     chrom_length: int | None = None,
     pad_char: str = ".",
 ) -> np.ndarray:
-    """Fetch ``pad_len`` genomic bases flanking ``coord`` and return them one-hot.
+    """Fetch `pad_len` genomic bases flanking `coord` and return them one-hot.
 
-    Shared by :func:`pad_sequence` (genomic mode) and the ``genomic`` fill strategy
-    so the flank-fetching logic lives in one place. (``quiet_locus`` fetches a single
+    Shared by `pad_sequence()` (genomic mode) and the `genomic` fill strategy
+    so the flank-fetching logic lives in one place. (`quiet_locus` fetches a single
     contiguous block from a background region instead of per-side flanks.)
 
     Args:
-        genome: Open ``pyfaidx.Fasta`` handle.
+        genome: Open `pyfaidx.Fasta` handle.
         chrom: Chromosome name.
-        coord: Anchor coordinate (0-based). For ``side='left'`` the flank is the
-            ``pad_len`` bases immediately upstream, ``[coord - pad_len, coord)``; for
-            ``side='right'`` it is the ``pad_len`` bases downstream, ``[coord, coord + pad_len)``.
-        pad_len: Number of flank bases to fetch. ``<= 0`` returns an empty ``(0, 4)`` array.
-        side: ``'left'`` (upstream) or ``'right'`` (downstream).
+        coord: Anchor coordinate (0-based). For `side='left'` the flank is the
+            `pad_len` bases immediately upstream, `[coord - pad_len, coord)`; for
+            `side='right'` it is the `pad_len` bases downstream, `[coord, coord + pad_len)`.
+        pad_len: Number of flank bases to fetch. `<= 0` returns an empty `(0, 4)` array.
+        side: `'left'` (upstream) or `'right'` (downstream).
         chrom_length: Chromosome length, used to clamp the right flank at the end.
         pad_char: Character used to fill positions beyond a chromosome boundary.
 
     Returns:
-        One-hot array of shape ``(pad_len, 4)`` (``ONEHOT_*`` conventions via
-        :func:`~regrex.utils.sequence_encoding.to_one_hot`).
+        One-hot array of shape `(pad_len, 4)` (`ONEHOT_*` conventions via
+        [`to_one_hot()`][regrex.utils.sequence_encoding.to_one_hot]).
     """
     from regrex.utils.sequence_encoding import NUM_BASES, seq_to_indices, to_one_hot
 
@@ -237,8 +237,8 @@ def pad_sequence(
     Pad a sequence tensor to a target length.
 
     N and padding encoding use the canonical constants from
-    :mod:`regrex.utils.sequence_encoding` (``ONEHOT_N``,
-    ``ONEHOT_PAD``, ``NUM_BASES``) so that a single change there
+    `regrex.utils.sequence_encoding` (`ONEHOT_N`,
+    `ONEHOT_PAD`, `NUM_BASES`) so that a single change there
     propagates here automatically.
 
     Args:
@@ -333,14 +333,14 @@ def adjust_sequence_to_length(
         target_length: Required length
         chrom_length: Total chromosome length
 
-    The window is centred with the shared convention of :mod:`regrex.utils.crop_geometry`
-    (:func:`~regrex.utils.crop_geometry.centered_window_start`): it starts at
-    ``start + (current_length - target_length) // 2`` when cropping and at
-    ``start - (target_length - current_length) // 2`` when extending, so the extra position of an
-    odd difference is always on the right. ``chr1:0-16`` cropped to 7 bp is ``[4, 11)``, the same
-    positions :func:`center_pad_or_crop` keeps from the fetched sequence. Chromosome ends never
+    The window is centred with the shared convention of `regrex.utils.crop_geometry`
+    (`centered_window_start()`): it starts at
+    `start + (current_length - target_length) // 2` when cropping and at
+    `start - (target_length - current_length) // 2` when extending, so the extra position of an
+    odd difference is always on the right. `chr1:0-16` cropped to 7 bp is `[4, 11)`, the same
+    positions `center_pad_or_crop()` keeps from the fetched sequence. Chromosome ends never
     shift the window; the overhang is reported as padding
-    (:func:`~regrex.utils.crop_geometry.clip_window_to_chromosome`).
+    (`clip_window_to_chromosome()`).
 
     Returns:
         Tuple of (new_start, new_end, left_pad, right_pad, success)
@@ -379,15 +379,15 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int |
     pad_value
         Integer used to fill padded positions when the sequence is shorter than
         *target_length*.  Defaults to
-        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX` (``-1``), which
-        :func:`~regrex.utils.sequence_encoding.indices_to_onehot` renders as
-        ``ONEHOT_PAD`` and downstream masking treats as padding.  Pass
-        :data:`~regrex.utils.sequence_encoding.N_INDEX` to fill with ``N`` instead
+        `PADDING_INDEX` (`-1`), which
+        [`indices_to_onehot()`][regrex.utils.sequence_encoding.indices_to_onehot] renders as
+        `ONEHOT_PAD` and downstream masking treats as padding.  Pass
+        `N_INDEX` to fill with `N` instead
         (e.g. so a single-bin GAP output is not masked away for short sequences).
 
     Returns
     -------
-    1-D ``int64`` array of length *target_length*.
+    1-D `int64` array of length *target_length*.
 
     Raises
     ------
@@ -426,18 +426,18 @@ def center_pad_or_crop(indices: np.ndarray, target_length: int, pad_value: int |
 
 
 def content_mask_for_length(original_length: int, target_length: int) -> np.ndarray:
-    """Build a bp-resolution content mask aligned with :func:`center_pad_or_crop`.
+    """Build a bp-resolution content mask aligned with `center_pad_or_crop()`.
 
-    Polarity (see :mod:`regrex.utils.sequence_encoding`): ``True`` marks a real
-    biological base, ``False`` marks a fill/padding position.
+    Polarity (see `regrex.utils.sequence_encoding`): `True` marks a real
+    biological base, `False` marks a fill/padding position.
 
-    The content span is :func:`~regrex.utils.crop_geometry.center_crop_bounds` of the
+    The content span is `center_crop_bounds()` of the
     target (centre pad and centre crop are inverses), the same arithmetic
-    :func:`center_pad_or_crop` uses to place the sequence, so the mask stays aligned with
-    the padded sequence for any ``pad_value``.  In particular it
-    is correct for ``N`` fill, where ``seq != pad_value`` would wrongly flag real ``N``
-    bases as padding.  There is deliberately no ``pad_value`` parameter: the mask fill is
-    *always* ``False`` regardless of the sequence's pad value, which is exactly the
+    `center_pad_or_crop()` uses to place the sequence, so the mask stays aligned with
+    the padded sequence for any `pad_value`.  In particular it
+    is correct for `N` fill, where `seq != pad_value` would wrongly flag real `N`
+    bases as padding.  There is deliberately no `pad_value` parameter: the mask fill is
+    *always* `False` regardless of the sequence's pad value, which is exactly the
     decoupling this helper provides.
 
     Args:
@@ -445,7 +445,7 @@ def content_mask_for_length(original_length: int, target_length: int) -> np.ndar
         target_length: Target length the sequence is padded/cropped to.
 
     Returns:
-        1-D boolean array of length ``target_length``; ``True`` at content positions.
+        1-D boolean array of length `target_length`; `True` at content positions.
     """
     start, end = center_crop_bounds(target_length, min(original_length, target_length))
     mask = np.zeros(target_length, dtype=bool)
@@ -456,21 +456,21 @@ def content_mask_for_length(original_length: int, target_length: int) -> np.ndar
 def content_mask_for_padding(left_pad: np.ndarray, right_pad: np.ndarray, length: int) -> np.ndarray:
     """Build per-row content masks from stored fill lengths at either end of a window.
 
-    This is the geometry of the ``left_pad``/``right_pad`` sequence variables
-    (:data:`~regrex.data.storage.annotations.PADDING_VARIABLES`): row *i* is fill on
-    ``[0, left_pad[i])`` and ``[length - right_pad[i], length)`` and content in between,
+    This is the geometry of the `left_pad`/`right_pad` sequence variables
+    (`PADDING_VARIABLES`): row *i* is fill on
+    `[0, left_pad[i])` and `[length - right_pad[i], length)` and content in between,
     whatever nucleotide values the fill holds.
 
     Args:
-        left_pad: Fill length at the start of each row, shape ``(N,)``.
-        right_pad: Fill length at the end of each row, shape ``(N,)``.
-        length: Window length ``L``.
+        left_pad: Fill length at the start of each row, shape `(N,)`.
+        right_pad: Fill length at the end of each row, shape `(N,)`.
+        length: Window length `L`.
 
     Returns:
-        Boolean array ``(N, L)``; ``True`` at content positions.
+        Boolean array `(N, L)`; `True` at content positions.
 
     Raises:
-        ValueError: A fill length is negative, or a row's fill exceeds ``length``.
+        ValueError: A fill length is negative, or a row's fill exceeds `length`.
     """
     left = np.asarray(left_pad, dtype=np.int64)
     right = np.asarray(right_pad, dtype=np.int64)
@@ -618,4 +618,35 @@ def compute_output_bin_mapping(
         "design_bp_end": left_pad + original_length,
         "total_bins": model_output_bins,
         "bin_size": bin_size,
+    }
+
+
+def compute_sequence_stats(x: torch.Tensor) -> dict[str, float]:
+    """Compute GC content and nucleotide composition from a one-hot tensor.
+
+    Args:
+        x (torch.Tensor): One-hot encoded sequence tensor of shape `(4, L)` or `(B, 4, L)`.
+            Channels are ordered A, C, G, T.
+            If batched, stats are computed for the first sequence only.
+
+    Returns:
+        Dict with keys `gc_content`, `frac_A`, `frac_C`, `frac_G`, `frac_T`.
+        All values are fractions in [0, 1].
+    """
+    if x.dim() == 3:
+        x = x[0]
+    # x: (4, L) — channels are A=0, C=1, G=2, T=3
+    indices = x.argmax(dim=0)  # (L,)
+    length = indices.shape[0]
+    counts_A = (indices == 0).sum().item()
+    counts_C = (indices == 1).sum().item()
+    counts_G = (indices == 2).sum().item()
+    counts_T = (indices == 3).sum().item()
+    gc = (counts_G + counts_C) / length if length > 0 else 0.0
+    return {
+        "gc_content": gc,
+        "frac_A": counts_A / length if length > 0 else 0.0,
+        "frac_C": counts_C / length if length > 0 else 0.0,
+        "frac_G": counts_G / length if length > 0 else 0.0,
+        "frac_T": counts_T / length if length > 0 else 0.0,
     }

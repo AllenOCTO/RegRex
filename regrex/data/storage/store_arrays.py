@@ -13,22 +13,25 @@ import zarr
 from regrex.data.storage import dataset_store as store
 from regrex.data.storage.annotations import InvalidAnnotationError
 from regrex.data.storage.validation import invalidate_validation
+from regrex.utils.logger import setup_logger
 from regrex.utils.memory import require_memory
 from regrex.utils.sequence_encoding import NUC_TO_IDX, NUM_BASES, PADDING_INDEX, one_hot_to_indices
+
+logger = setup_logger(__name__)
 
 
 def validate_species_arrays(group: zarr.Group, *, label: str) -> tuple[int, int, int]:
     """Validate one species' core arrays using metadata only.
 
-    The accepted sequence representations are integer indices ``(N, L)`` and channels-last
-    one-hot values ``(N, L, 4)``. Targets use ``(N, output_bins, C)`` and IDs use ``(N,)``.
+    The accepted sequence representations are integer indices `(N, L)` and channels-last
+    one-hot values `(N, L, 4)`. Targets use `(N, output_bins, C)` and IDs use `(N,)`.
 
     Returns:
-        ``(N, output_bins, C)`` from the validated target shape.
+        `(N, output_bins, C)` from the validated target shape.
 
     Raises:
         InvalidAnnotationError: A core node is missing, is not an array, has an invalid shape or
-            dtype, or the arrays disagree on ``N``.
+            dtype, or the arrays disagree on `N`.
     """
     seq, target, ids = (_species_array(group, name, label=label) for name in ("seq", "target", "id"))
     seq_shape = tuple(int(value) for value in seq.shape)
@@ -65,13 +68,13 @@ Rows = npt.NDArray[np.intp] | slice
 
 
 def stored_shift_pad(seq: zarr.Array, *, label: str) -> int:
-    """The validated ``shift_pad`` flank stored on each side of the model-input window.
+    """The validated `shift_pad` flank stored on each side of the model-input window.
 
     Stores built before stochastic shift lack the attr; their stored window is exactly the
-    model input, so absence means ``0``.
+    model input, so absence means `0`.
 
     Raises:
-        InvalidAnnotationError: ``shift_pad`` is not a non-negative integer leaving a positive length.
+        InvalidAnnotationError: `shift_pad` is not a non-negative integer leaving a positive length.
     """
     width = int(seq.shape[1])
     shift_pad = seq.attrs.get("shift_pad", 0)
@@ -85,7 +88,7 @@ def stored_shift_pad(seq: zarr.Array, *, label: str) -> int:
 
 
 def model_input_length(seq: zarr.Array, *, label: str) -> int:
-    """Model-input length ``L``: stored ``seq`` width minus the ``shift_pad`` flank on each side."""
+    """Model-input length `L`: stored `seq` width minus the `shift_pad` flank on each side."""
     return int(seq.shape[1]) - 2 * stored_shift_pad(seq, label=label)
 
 
@@ -102,14 +105,14 @@ def _n_selected(rows: Rows, size: int) -> int:
 
 
 def read_seq(group: zarr.Group, rows: Rows, *, label: str) -> npt.NDArray[np.int64]:
-    """Read the model-input window of the selected ``seq`` rows as canonical integer DNA ``(B, L)``.
+    """Read the model-input window of the selected `seq` rows as canonical integer DNA `(B, L)`.
 
-    Only the selected rows and the window inside the ``shift_pad`` flanks are read. Integer and
-    one-hot storage both decode to ``int64``, keeping N and padding. The estimated peak array
+    Only the selected rows and the window inside the `shift_pad` flanks are read. Integer and
+    one-hot storage both decode to `int64`, keeping N and padding. The estimated peak array
     allocation is checked against available memory before materializing values.
 
     Raises:
-        InvalidAnnotationError: ``seq`` is missing or its ``shift_pad`` is invalid.
+        InvalidAnnotationError: `seq` is missing or its `shift_pad` is invalid.
         MemoryError: The estimated array allocation exceeds detected available memory.
     """
     seq = _species_array(group, "seq", label=label)
@@ -140,25 +143,25 @@ _TARGET_PREFIX = "target__"
 
 
 def is_target_array_name(name: object) -> bool:
-    """Whether ``name`` is ``"target"`` or a non-empty ``"target__<name>"``."""
+    """Whether `name` is `"target"` or a non-empty `"target__<name>"`."""
     return isinstance(name, str) and (
         name == "target" or (name.startswith(_TARGET_PREFIX) and len(name) > len(_TARGET_PREFIX))
     )
 
 
 def target_array_names(group: zarr.Group) -> tuple[str, ...]:
-    """Sorted names of the stored target arrays (see :func:`is_target_array_name`), from metadata only."""
+    """Sorted names of the stored target arrays (see `is_target_array_name()`), from metadata only."""
     return tuple(name for name in sorted(group.array_keys()) if is_target_array_name(name))
 
 
 def target_array(group: zarr.Group, name: str, *, label: str) -> zarr.Array:
-    """The stored target array ``name``, checked from metadata to align with ``target`` on ``N`` and ``C``.
+    """The stored target array `name`, checked from metadata to align with `target` on `N` and `C`.
 
-    ``name`` may have its own ``output_bins``; axes are never remapped or broadcast.
+    `name` may have its own `output_bins`; axes are never remapped or broadcast.
 
     Raises:
-        KeyError: ``name`` is not a stored target array.
-        ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
+        KeyError: `name` is not a stored target array.
+        ValueError: `name` is not aligned with `target` on `N` and `C`.
     """
     available = target_array_names(group)
     if name not in available:
@@ -176,16 +179,16 @@ def target_array(group: zarr.Group, name: str, *, label: str) -> zarr.Array:
 
 
 def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label: str) -> npt.NDArray[np.generic]:
-    """Read ``(B, output_bins, C)`` values of target array ``name`` for the selected rows and tracks.
+    """Read `(B, output_bins, C)` values of target array `name` for the selected rows and tracks.
 
-    ``name`` may have its own ``output_bins`` but must match ``target`` on ``N`` and ``C``; axes are
+    `name` may have its own `output_bins` but must match `target` on `N` and `C`; axes are
     never remapped or broadcast. The stored dtype is kept, and the result's size is checked against
     available memory before anything is read. Materialization records are not consulted here; see
-    :func:`regrex.data.storage.target_storage.verify_materialization`.
+    `regrex.data.storage.target_storage.verify_materialization()`.
 
     Raises:
-        KeyError: ``name`` is not a stored target array.
-        ValueError: ``name`` is not aligned with ``target`` on ``N`` and ``C``.
+        KeyError: `name` is not a stored target array.
+        ValueError: `name` is not aligned with `target` on `N` and `C`.
         MemoryError: The estimated array allocation exceeds detected available memory.
     """
     target = target_array(group, name, label=label)
@@ -199,6 +202,50 @@ def read_target(group: zarr.Group, name: str, rows: Rows, tracks: Rows, *, label
     return np.asarray(target.oindex[rows, :, tracks])
 
 
+class SelectedTrackReader:
+    """Read one row's selected tracks, decoding only the track chunks that hold them.
+
+    For a single track chunk, orthogonal indexing returns only the selected columns, though
+    decoding the full chunk is unavoidable. For track-chunked or sharded layouts, this reader
+    groups sorted positions into basic slices that skip untouched chunks, then restores the
+    selection order.
+
+    Args:
+        target: Target array of shape `(N, output_bins, C)`.
+        tracks: Selected track positions on the `C` axis, unique and in selection order.
+    """
+
+    def __init__(self, target: zarr.Array, tracks: Sequence[int]) -> None:
+        positions = np.asarray(tracks, dtype=np.intp)
+        ordered = np.unique(positions)
+        if positions.ndim != 1 or not positions.size or ordered.size != positions.size:
+            message = "Selected track positions must be a non-empty sequence of unique integers."
+            logger.error(message)
+            raise ValueError(message)
+        n_tracks = int(target.shape[-1])
+        if ordered[0] < 0 or ordered[-1] >= n_tracks:
+            message = f"Selected track positions must lie in [0, {n_tracks})."
+            logger.error(message)
+            raise IndexError(message)
+        chunk = int(target.chunks[-1])
+        runs = np.split(ordered, np.flatnonzero(np.diff(ordered // chunk) > 1) + 1)
+        self.target = target
+        self.single_chunk_tracks = positions if chunk >= n_tracks else None
+        self.slices = tuple(slice(int(run[0]), int(run[-1]) + 1) for run in runs)
+        starts = np.array([part.start for part in self.slices], dtype=np.intp)
+        offsets = np.cumsum([0, *(part.stop - part.start for part in self.slices[:-1])])
+        run = np.searchsorted(starts, positions, side="right") - 1
+        self.columns = offsets[run] + positions - starts[run]
+
+    def __call__(self, row: int) -> npt.NDArray[np.generic]:
+        """Return `(output_bins, len(tracks))` values for `row` in selection order."""
+        if self.single_chunk_tracks is not None:
+            return np.asarray(self.target.oindex[row, :, self.single_chunk_tracks])
+        parts = [np.asarray(self.target[row, :, part]) for part in self.slices]
+        values = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=-1)
+        return values[:, self.columns]
+
+
 _CANONICAL_DNA = np.array(sorted({*NUC_TO_IDX.values(), PADDING_INDEX}), dtype=np.int8)
 
 
@@ -208,7 +255,7 @@ def validate_sequence_input(
     ids: Sequence[str],
     label: str,
 ) -> int:
-    """Validate canonical integer DNA ``(N, L)`` and ID count without writing; return N."""
+    """Validate canonical integer DNA `(N, L)` and ID count without writing; return N."""
     if seq.dtype.kind not in "iu":
         store._fail(
             TypeError,
@@ -255,7 +302,7 @@ def validate_target_inputs(
     n_rows: int,
     label: str,
 ) -> int:
-    """Validate named targets ``(N, output_bins, C)`` without writing; return C."""
+    """Validate named targets `(N, output_bins, C)` without writing; return C."""
     names = list(targets)
     bad_names = [name for name in names if not is_target_array_name(name)]
     if bad_names or "target" not in names:
@@ -283,26 +330,26 @@ def write_species_arrays(
 ) -> None:
     """Create one new species group's core arrays, stamping the current schema on a new store.
 
-    DNA is stored as ``int8`` canonical indices ``(N, L)``; targets keep their dtype. Annotations
-    are published separately (:func:`regrex.data.storage.annotation_storage.publish`). Run as the only writer
+    DNA is stored as `int8` canonical indices `(N, L)`; targets keep their dtype. Annotations
+    are published separately ([`regrex.data.storage.annotation_storage.publish()`][regrex.data.storage.annotation_storage.publish]). Run as the only writer
     while no process reads the store.
 
     Args:
         store_path: Dataset store; created when absent.
         species: New species group name.
-        seq: Canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1), shape ``(N, L)``.
-        targets: Arrays named ``target`` (required) or ``target__<name>``, each integer or float
-            with shape ``(N, output_bins, C)`` and the same ``C``; ``output_bins`` may differ.
-        ids: The ``N`` sequence IDs, in row order.
-        array_attrs: Attrs to set per array name (``"seq"`` or a target name), for example the
-            ``shift_pad`` flank that marks the model-input window inside a wider stored row. The
-            ``seq`` attrs are validated as the loader reads them (:func:`stored_shift_pad`).
+        seq: Canonical integer DNA (A=0, C=1, G=2, T=3, N=4, padding=-1), shape `(N, L)`.
+        targets: Arrays named `target` (required) or `target__<name>`, each integer or float
+            with shape `(N, output_bins, C)` and the same `C`; `output_bins` may differ.
+        ids: The `N` sequence IDs, in row order.
+        array_attrs: Attrs to set per array name (`"seq"` or a target name), for example the
+            `shift_pad` flank that marks the model-input window inside a wider stored row. The
+            `seq` attrs are validated as the loader reads them (`stored_shift_pad()`).
 
     Raises:
-        TypeError: ``seq`` is not integer, or a target is not integer or float.
-        ValueError: ``species`` already exists, a shape, name or DNA value is invalid, or
-            ``array_attrs`` names an array that is not written.
-        InvalidAnnotationError: The ``seq`` attrs declare an invalid ``shift_pad``.
+        TypeError: `seq` is not integer, or a target is not integer or float.
+        ValueError: `species` already exists, a shape, name or DNA value is invalid, or
+            `array_attrs` names an array that is not written.
+        InvalidAnnotationError: The `seq` attrs declare an invalid `shift_pad`.
     """
     label = f"[{species}]"
     n_rows = validate_sequence_input(seq, ids=ids, label=label)

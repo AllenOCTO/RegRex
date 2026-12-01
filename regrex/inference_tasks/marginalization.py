@@ -27,7 +27,7 @@ def run_marginalization(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying the encoded sequences.
-        cfg: Full config with marginalization parameters in ``method``.
+        cfg: Full config with marginalization parameters in `method`.
         device: Torch device string.
         output_dir: Directory for saved outputs.
     """

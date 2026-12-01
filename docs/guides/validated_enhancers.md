@@ -20,14 +20,15 @@
     # 3. Edit conf/eval/motor_cortex.manifest.yaml: set `model` and replace each
     #    `null` in target_to_track with the matching track name (or a list, or
     #    leave null to skip). To compare several models, add more `entries:` (or a
-    #    shared `model:` list) by hand — see below.
+    #    shared `model:` list) and give them one `cohort` by hand — see below.
     # 4. Run evaluation.
-    uv run python regrex/evaluate.py eval=motor_cortex.manifest output_dir=eval_output
+    uv run regrex-evaluate eval=motor_cortex.manifest output_dir=eval_output
     ```
 
     The CLI scaffolds a single-entry stub. To compare multiple models, hand-edit
     the manifest (copy the example in `conf/eval/`) or build it programmatically
-    with the library functions. See
+    with the library functions, and declare a `cohort` so the models are scored
+    on one matched population. See
     [Comparing multiple models](#comparing-multiple-models-on-the-same-table).
 
 This mode scores models on user-supplied validated natural enhancers with an explicit, user-managed label-to-track map.
@@ -163,11 +164,22 @@ manifest:
 Shared fields live directly under `manifest:`; the `entries:` list holds one
 entry per model. Each entry typically only needs `model` and a
 model-specific `target_to_track`, and may override any shared field; an
-optional `name` labels it (defaulting to `model`). Tables
+optional `name` labels it (defaulting to `model`) and must be unique across
+the validated-enhancer entries. Tables
 are combined across models (each row carries a ``model`` column), while
-plots are namespaced under ``plots/<model_slug>/`` and an extra overlay
-ROC at ``plots/roc_overall.png`` lets the models be compared on a single
-figure (see [Outputs](#outputs) below).
+plots are namespaced under ``plots/<model_slug>/``. Comparison figures
+that overlay models are drawn per cohort under ``plots/_cohorts/<cohort>/``,
+because only a cohort's members are scored on one matched population (see
+[Outputs](#outputs) below).
+
+Declare a `cohort` to make the comparison head-to-head: every entry with the
+same `cohort` name is scored only on the enhancer IDs retained by **all** of
+them (a row one model cannot score, for example a fetch failure or a label it
+has no track for, is dropped from the others as `not_shared_enhancer`), so the
+metrics describe one matched population. Entries without a `cohort` are
+independent jobs: each keeps its own rows, even when another entry in the same
+manifest uses the same table. See [Independent jobs and matched
+cohorts](#independent-jobs-and-matched-cohorts-cohort) below.
 
 ```yaml
 # conf/eval/motor_cortex_enhancers.manifest.yaml
@@ -181,6 +193,7 @@ manifest:
   fasta: { hg38: /path/to/hg38.fa, mm10: /path/to/mm10.fa }
   class_column: Class
   positive_class_prefixes: [On_Target, Mixed_Target]
+  cohort: motor_cortex_models   # one matched population across the entries below
 
   entries:
     - model: BG-human-dilatedCNN
@@ -201,7 +214,8 @@ entry that sets it replaces any shared mapping wholesale rather than
 merging key-by-key.
 
 When several checkpoints share the same `target_to_track` mapping, pass a
-list as `model:` and the entry expands into one evaluation per checkpoint:
+list as `model:` and the entry expands into one evaluation per checkpoint. The
+expanded entries inherit the item's `cohort`, so one declaration matches them:
 
 ```yaml
   entries:
@@ -209,6 +223,7 @@ list as `model:` and the entry expands into one evaluation per checkpoint:
         - /data/checkpoints/finetune_seed0.ckpt
         - /data/checkpoints/finetune_seed1.ckpt
         - /data/checkpoints/finetune_seed2.ckpt
+      cohort: seeds
       target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb, Vip: Vip }
 ```
 
@@ -218,8 +233,8 @@ A single manifest can request **both** evaluation modes — there is no need to
 split them across files. Each entry carries its own `entry_type`; the evaluator
 dispatches per entry and writes whichever artifact sets the entries produce
 (Stage 1 → `summary.*`; validated-enhancer → `validated_enhancers__*` + plots).
-`entry_type` defaults to `stage1` when omitted, so existing Stage 1 manifests
-keep working unchanged.
+`entry_type` defaults to `stage1` when omitted, so a Stage 1 entry needs no
+`entry_type`.
 
 Because the model is the thing you usually vary, put it **once** at the shared
 `manifest` level. A shared `model` (string or list) is merged into every entry,
@@ -240,7 +255,7 @@ manifest:
       splits: [test]
 
     - entry_type: validated_enhancer_eval     # rank metrics on validated enhancers
-      name: motor_cortex
+      cohort: motor_cortex                    # compare both models on one matched population
       enhancer_table: data/enhancers/motor_cortex_enhancers.csv
       target_column: Primary TCP
       sequence_column: enhancer_sequence
@@ -251,6 +266,8 @@ The example above expands to four evaluations: each of the two models against
 both the Stage 1 benchmark and the validated-enhancer table. (A shared
 `target_to_track` must be valid for every shared model — list multiple models
 this way when they share a track vocabulary; otherwise give each its own entry.)
+Leave `name` off a fanned-out validated-enhancer entry: the expanded entries
+are named after their model reference, and names must be unique.
 
 Write such a file by hand (the structure above is the whole contract), or build
 it programmatically with the library functions, which seed `target_to_track`
@@ -272,7 +289,6 @@ entries = [
         csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
         target_column="Primary TCP",
         fasta_map={"hg38": "/path/to/hg38.fa"},
-        name="motor_cortex",
     ),
 ]
 # A shared `model` (string or list) is merged into every entry; a list fans each
@@ -282,6 +298,7 @@ prepare_evaluation_manifest(
     output_yaml=Path("conf/eval/combined.manifest.yaml"),
     shared={
         "model": ["BG-human-dilatedCNN", "/data/checkpoints/my_finetune.ckpt"],
+        "cohort": "motor_cortex",
         "restrict_to_shared_targets": True,
     },
 )
@@ -305,6 +322,7 @@ manifest:
       enhancer_table: data/enhancers/motor_cortex_enhancers.csv
       target_column: Primary TCP
       sequence_column: enhancer_sequence
+      cohort: motor_cortex
       model_groups:
         - models: [enformer_a, enformer_b]
           target_to_track: { L5_ET: ENF_X, Pvalb: ENF_Y }
@@ -329,26 +347,70 @@ entry = build_validated_enhancer_entry(
     csv_path=Path("data/enhancers/motor_cortex_enhancers.csv"),
     target_column="Primary TCP",
     fasta_map={"hg38": "/path/to/hg38.fa"},
-    name="motor_cortex",
+    cohort="motor_cortex",
     model_groups=[["enformer_a", "enformer_b"], ["dilatedcnn_1", "dilatedcnn_2"]],
 )
 prepare_evaluation_manifest([entry], output_yaml=Path("conf/eval/grouped.manifest.yaml"))
 ```
+
+#### Independent jobs and matched cohorts (`cohort`)
+
+A manifest often holds several validated-enhancer entries that are **not** one
+comparison: the same model on two tables, a human and a mouse table with their
+own filters, or a bigWig oracle next to a checkpoint. Such entries are
+independent by default. Each is scored on its own rows and nothing in one entry
+changes the population of another, even when their enhancer IDs happen to
+overlap.
+
+To compare models head-to-head, give the entries the same `cohort` name. Within a
+cohort the evaluator keeps only the enhancer IDs retained by every member, so a
+row that one model skips (`fetch_failed`, `unmapped_target`, ...) is removed from
+the other members too, with `drop_reason="not_shared_enhancer"`. The members
+must evaluate the same rows: they share `enhancer_table`, `enhancer_id_column`,
+`target_column` and `restrict_to_shared_targets`, otherwise the manifest is
+rejected before any model loads. The cohort's table must identify every row
+once: a missing or repeated `enhancer_id_column` value is rejected before any
+model loads, because two input rows with one ID cannot be matched as the same
+enhancer, whichever of them a member's filters keep. An empty intersection is an
+error naming the cohort and its entries. A manifest may declare several cohorts;
+they do not interact.
+
+```yaml
+manifest:
+  entry_type: validated_enhancer_eval
+  enhancer_id_column: Enhancer ID
+  target_column: Primary TCP
+  entries:
+    - model: [human_v1, human_v2]            # matched: scored on the IDs both retain
+      cohort: human
+      enhancer_table: data/enhancers/human.csv
+      target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb }
+    - model: mouse_v1                        # independent: keeps every row it scores
+      enhancer_table: data/enhancers/mouse.csv
+      target_to_track: { L5_ET: L5_ET, Pvalb: Pvalb }
+```
+
+`validated_enhancers__row_accounting` reports, per entry, how many rows the table
+had, how many were scored, how many survived the cohort match and how many
+entered the metrics; the `cohort` column on every output table says which
+population a row belongs to (see [Outputs](#outputs)).
 
 #### Fair comparison across models with different cell types (`restrict_to_shared_targets`)
 
 When the models you compare predict **different** sets of cell types, ranking
 each enhancer's target against every model's full track set is unfair — a model
 with more cell types has more distractors, so its top-1 / rank / specificity look
-worse even on identical enhancers. Set `restrict_to_shared_targets: true` at the
-shared `manifest` level to put every model on the same footing: the evaluator
-intersects the cell types all models can predict (a label is "supported" when its
-mapped track is in that model's `target_names`) and restricts **both** the scored
-enhancers and the ranking candidate set to that shared set.
+worse even on identical enhancers. Set `restrict_to_shared_targets: true` on a
+cohort to put its members on the same footing: the evaluator intersects the cell
+types all members can predict (a label is "supported" when its mapped track is in
+that model's `target_names`) and restricts **both** the scored enhancers and the
+ranking candidate set to that shared set. On an independent entry the flag
+restricts the entry to the labels its own model supports.
 
 ```yaml
 manifest:
   model: [V1_human_DCNN, V1_macaque_DCNN, V1_mouse_DCNN]  # different cell-type subsets
+  cohort: v1_models
   restrict_to_shared_targets: true
   entries:
     - entry_type: validated_enhancer_eval
@@ -364,19 +426,22 @@ types and let each model contribute only the ones it has. The run logs the share
 set and what each model drops; rows outside the shared set appear in
 `validated_enhancers__skipped` with `drop_reason="not_shared_target"`.
 
-Set `restrict_to_shared_targets: true` at the shared `manifest` level when building
-a multi-model manifest to compare them fairly. When omitted the field defaults to
+Set `restrict_to_shared_targets: true` together with `cohort` when building a
+multi-model manifest to compare them fairly. When omitted the field defaults to
 `false`: each model ranks against its full track set and every mapped track must
-exist in every model (validation is strict), so existing manifests are unaffected.
+exist in every model (validation is strict).
 
 #### Sequence source
 
 - **`fasta`** (default): a mapping from assembly name to FASTA path. For a
   single-assembly table you may use the single key `_default`; the
-  `species_column` is then ignored. Sequences are fetched and centered to
-  the model's `input_length`; rows whose region exceeds `input_length` or
-  whose coordinates cannot be resolved are reported in
-  `validated_enhancers__skipped` with `drop_reason="fetch_failed"`.
+  `species_column` is then ignored. Sequences are fetched and centred to
+  the model's `input_length`; regions longer than `input_length` are
+  centre-cropped. Rows that cannot be fetched (malformed or inverted
+  coordinates, unknown assembly, chromosome missing from the FASTA or shorter
+  than `input_length`, region beyond the chromosome end) are reported in
+  `validated_enhancers__skipped` with `drop_reason="fetch_failed"`, and each
+  row's reason is logged.
 - **`sequence_column`**: when set, sequences come straight from this column and
   are centre-cropped/padded to `model.input_length` via `SequenceData` (same
   encoding path as inference), so length differences are handled rather than
@@ -400,39 +465,85 @@ and min-gap plots restrict to positive rows.
 ### 4. Run
 
 ```bash
-uv run python regrex/evaluate.py eval=motor_cortex_enhancers.manifest
+uv run regrex-evaluate eval=motor_cortex_enhancers.manifest
 ```
 
 ## Outputs
 
 A single set of tables lives at the top of ``output_dir`` (every row carries
 a ``model`` column so multi-model runs are easy to slice), while plots are
-namespaced per model under ``output_dir/plots/``. The ``<model_slug>`` is
-the entry's ``model`` value with non-alphanumeric characters replaced by
-``_``; for path-like references the basename is used and any ``.ckpt``
-suffix is stripped (e.g. ``BG-human-enformer`` stays as-is;
-``/data/checkpoints/my_finetune.ckpt`` becomes ``my_finetune``).
+namespaced per entry under ``output_dir/plots/``. The ``<model_slug>`` is
+the entry's ``name`` (which defaults to its ``model``) with characters other
+than letters, digits, ``.``, ``_`` and ``-`` replaced by ``_``; for path-like
+names the basename is used and any ``.ckpt`` suffix is stripped (e.g.
+``BG-human-enformer`` stays as-is; ``/data/checkpoints/my_finetune.ckpt``
+becomes ``my_finetune``). When two entries would get the same slug, ignoring
+case, only those entries are widened: first with the parent directory
+(``c1/m_full`` and ``c2/m_full`` become ``c1_m_full`` and ``c2_m_full``;
+``/runA/best.ckpt`` becomes ``runA_best``), then with the whole name, and
+finally with a short digest of the name. A slug longer than 100 characters
+keeps its first 89 characters plus a digest of the name. Entries never share a
+plot directory.
 
 Tables (parquet **and** CSV):
 
+Every table starts with ``model`` (the entry's ``name``, which defaults to its
+``model`` reference) and ``cohort`` (the entry's matched cohort, empty for an
+independent entry). ``enhancer_id`` is written as text, so entries whose tables
+use numeric and string IDs combine in one file.
+
 - ``validated_enhancers__per_row.{parquet,csv}`` — per-enhancer scores,
   ranks, predicted top-1 track and its target label
-  (``predicted_top1_target_label``). The ``model`` column records the entry's
-  ``model`` value verbatim.
+  (``predicted_top1_target_label``); its ``enhancer_id`` values are the rows
+  that entered the metrics.
 - ``validated_enhancers__summary.{parquet,csv}`` — top-1 / top-k / rank /
   specificity metrics (and AUROC when ``class_column`` is set).
 - ``validated_enhancers__skipped.{parquet,csv}`` — rows dropped, with
-  ``drop_reason`` in ``{missing_coordinate, missing_sequence,
-  invalid_sequence, unmapped_target, missing_class, fetch_failed,
-  not_shared_target}``.
+  ``drop_reason`` in ``{species_filter, missing_target, missing_coordinate,
+  missing_sequence, invalid_sequence, unmapped_target, missing_class,
+  fetch_failed, not_shared_enhancer, not_shared_target}``.
+- ``validated_enhancers__row_accounting.{parquet,csv}`` — one row per entry:
+  ``n_input_rows`` (rows in the enhancer table), ``n_scored_rows`` (after input
+  filtering and scoring), ``n_matched_rows`` (after the cohort match; equal to
+  ``n_scored_rows`` for an independent entry) and ``n_evaluated_rows`` (rows in
+  the metrics). ``n_input_rows`` always equals ``n_evaluated_rows`` plus the
+  entry's rows in the skipped table.
 
 Plots:
 
-- ``plots/<model_slug>/`` — per-model figures:
+- ``plots/<model_slug>/`` — per-entry figures:
   ``confusion_target_vs_predicted.png``, ``min_gap_per_celltype.png``, and
   ``roc_overall.png`` / ``roc_per_celltype.png`` when ``class_column`` is set.
-- ``plots/roc_overall.png`` — only when more than one model was run; an
-  overlay of every model's overall ROC on the same axes.
+  An independent entry (no ``cohort``) also gets
+  ``accuracy_per_celltype_by_model.png``, its per-cell-type top-1 accuracy.
+- ``plots/_cohorts/<cohort>/`` — one directory per declared cohort, comparing
+  only that cohort's members on their matched rows:
+  ``accuracy_per_celltype_by_model.png`` (one bar per member) and, when the
+  cohort has more than one member and ``class_column`` is set,
+  ``roc_overall.png`` (one curve per member). ``<cohort>`` is the cohort name
+  with characters other than letters, digits, ``.``, ``_`` and ``-`` replaced
+  by ``_`` and shortened like a long entry slug; two cohorts that would share a
+  directory (for example ``pair A`` and ``pair_a``) are rejected when the
+  manifest is loaded.
+
+No figure compares entries from different cohorts, or an independent entry with
+anything; compare those from the combined tables.
+
+Each run redraws the comparison figures when it writes into an existing
+``output_dir``. It first removes ``accuracy_per_celltype_by_model.png`` from
+``plots/`` and from every directory directly under it, including those of
+entries that were removed or renamed, and ``roc_overall.png`` from ``plots/``.
+Under ``plots/_cohorts/`` it removes both figures from every cohort directory and
+then any cohort directory left empty. A figure the run did not produce therefore
+cannot sit beside its tables. Other files are left in place, including the
+evaluator's per-entry figures for entries no longer in the manifest; use a fresh
+``output_dir`` per experiment to keep those apart.
+
+Cleanup never follows a symlink, so it cannot delete files outside
+``output_dir``. If any path a comparison figure would be written through is a
+symlink (``plots/`` itself, ``plots/_cohorts/``, a cohort directory, an independent
+entry's directory, or the figure file), the run stops with an error before
+drawing any comparison figure; the tables are already written.
 
 In the CSV outputs, list-valued columns (e.g. ``target_tracks``) are joined with ``;``.
 

@@ -5,6 +5,7 @@ target_track: 0             # track name (str) or index (int)
 compute_attributions: true
 n_shuffles: 10
 random_state: 42
+completeness: report  # report | strict | off: log DeepLIFT completeness residuals, raise on large ones, or skip them
 # Coordinate columns in metadata
 chromosome_column: chrom
 start_column: start

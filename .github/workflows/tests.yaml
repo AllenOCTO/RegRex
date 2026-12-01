@@ -2,7 +2,7 @@ name: Tests
 
 # `fast` suite on every PR push; the `all-cpu` suite once when a PR is ready for review,
 # on every PR into main, and on every push to dev and main. Re-run it on a PR by marking the PR
-# ready again; `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` works once this file is on main.
+# ready again, or run `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu`.
 on:
   push:
     branches: [ main, dev ]
@@ -76,7 +76,7 @@ jobs:
 
     - name: Install dependencies
       run: |
-        uv sync --group dev --group s3
+        uv sync --group dev --extra s3
 
     - name: Show runner resources
       run: |
@@ -86,7 +86,7 @@ jobs:
     - name: Run tests
       # tests/test_resource_policy.py runs this script for each suite. `--run-heavy` is
       # never passed: tests marked `heavy` (full-width models, pretrained downloads) are
-      # skipped on hosted runners. See tests/conftest.py and docs/guides/training_acceptance.md.
+      # skipped on hosted runners. See tests/conftest.py and docs/contributing/training-acceptance.md.
       env:
         SUITE: ${{ needs.select.outputs.suite }}
         # Each worker already has a CPU; more torch threads per worker oversubscribe the runner.

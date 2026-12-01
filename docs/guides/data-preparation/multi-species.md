@@ -2,6 +2,12 @@
 
 This guide walks you through preparing a multi-species zarr dataset with orthology-aware train/validation/test splits.
 
+!!! warning "Adapt the paths to your own files"
+    This workflow currently follows an internal multi-species layout: alignments from the
+    `enhancer-designer-data` pipeline and custom paths. Adapt each path to your own
+    files. The config generator `scripts/generate_zarr_config.py` expects per-species
+    folders named `human`, `macaque`, and `marmoset`.
+
 ## Overview
 
 Multi-species datasets enable training models that learn conserved genomic features across related species. This requires:
@@ -114,50 +120,50 @@ This creates `conf/preprocess/overlap.yaml` with:
 <summary>Example output of Zarr config generation</summary>
 
 ```console
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Homo_sapiens: 60 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Macaca_mulatta: 58 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Callithrix_jacchus: 55 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | CONFIG SUMMARY
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Saved config to: conf/preprocess/build_dataset/overlap.yaml
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total species: 3
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | CELL TYPE ANALYSIS
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Total unique cell types: 61
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Cell type overlap patterns:
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   All 3 species                           :  52 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Macaca_mulatta           :   5 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens + Callithrix_jacchus       :   2 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta + Callithrix_jacchus     :   1 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens                            :   1 cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Conserved cell types (n=52):
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • AMY-SLEA-BNST_GABA
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Astrocyte
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BAM
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • BF_SKOR1_Glut
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • COP
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Endo
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • Ependymal
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe-NDB-SI_LHX6-LHX8-GBX1_GABA
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_MEIS2-SOX6_GABA
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   • GPe_SOX6-CTXND1_GABA
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   ... and 42 more
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | Species-specific cell types:
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | --------------------------------------------------------------------------------
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens        :   1 unique cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |     • B_cells
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta      :   0 unique cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus  :   0 unique cell types
-2025-10-25 10:48:33 | squalus.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | host | __main__ | INFO     | Homo_sapiens: 60 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     | Macaca_mulatta: 58 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     | Callithrix_jacchus: 55 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |
+2025-10-25 10:48:33 | host | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | host | __main__ | INFO     | CONFIG SUMMARY
+2025-10-25 10:48:33 | host | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | host | __main__ | INFO     | Saved config to: conf/preprocess/build_dataset/overlap.yaml
+2025-10-25 10:48:33 | host | __main__ | INFO     | Total species: 3
+2025-10-25 10:48:33 | host | __main__ | INFO     |
+2025-10-25 10:48:33 | host | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | host | __main__ | INFO     | CELL TYPE ANALYSIS
+2025-10-25 10:48:33 | host | __main__ | INFO     | ================================================================================
+2025-10-25 10:48:33 | host | __main__ | INFO     | Total unique cell types: 61
+2025-10-25 10:48:33 | host | __main__ | INFO     |
+2025-10-25 10:48:33 | host | __main__ | INFO     | Cell type overlap patterns:
+2025-10-25 10:48:33 | host | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-25 10:48:33 | host | __main__ | INFO     |   All 3 species                           :  52 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Homo_sapiens + Macaca_mulatta           :   5 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Homo_sapiens + Callithrix_jacchus       :   2 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Macaca_mulatta + Callithrix_jacchus     :   1 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Homo_sapiens                            :   1 cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |
+2025-10-25 10:48:33 | host | __main__ | INFO     | Conserved cell types (n=52):
+2025-10-25 10:48:33 | host | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • AMY-SLEA-BNST_GABA
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • Astrocyte
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • BAM
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • BF_SKOR1_Glut
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • COP
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • Endo
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • Ependymal
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • GPe-NDB-SI_LHX6-LHX8-GBX1_GABA
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • GPe_MEIS2-SOX6_GABA
+2025-10-25 10:48:33 | host | __main__ | INFO     |   • GPe_SOX6-CTXND1_GABA
+2025-10-25 10:48:33 | host | __main__ | INFO     |   ... and 42 more
+2025-10-25 10:48:33 | host | __main__ | INFO     |
+2025-10-25 10:48:33 | host | __main__ | INFO     | Species-specific cell types:
+2025-10-25 10:48:33 | host | __main__ | INFO     | --------------------------------------------------------------------------------
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Homo_sapiens        :   1 unique cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |     • B_cells
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Macaca_mulatta      :   0 unique cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     |   Callithrix_jacchus  :   0 unique cell types
+2025-10-25 10:48:33 | host | __main__ | INFO     | ================================================================================
 ```
 
 </details>
@@ -299,84 +305,84 @@ The following is historical output from the recorded run, not an import or CLI
 example. Its logger names reflect the package layout at that time.
 
 ```console
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | ASSIGNING ORTHOLOGY-AWARE SPLITS
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Zarr root: /scratch1/basal_ganglia_overlap/dataset.zarr
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Orthology graph: /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Species: Homo_sapiens, Macaca_mulatta, Callithrix_jacchus
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Split ratios: [0.8, 0.1, 0.1]
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Seed: 42
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Output dir: /scratch1/basal_ganglia_overlap/split
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Loading orthology graph...
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Loaded graph: 82,122 nodes, 87,174 edges
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | __main__ | INFO     | Building orthology index...
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Building orthology index for 3 species
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 31426 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 29739 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 28643 windows
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |
-2025-11-21 19:52:17 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Adding within-species overlap edges (threshold ≥30.0%)...
-2025-11-21 19:52:19 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: added 31,402 overlap edges
-2025-11-21 19:52:21 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: added 29,119 overlap edges
-2025-11-21 19:52:23 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: added 28,618 overlap edges
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Orthology mapping statistics:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 31426/31426 (100.0%) mapped, 0 unmapped
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 29173/29739 (98.1%) mapped, 566 unmapped
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 28643/28643 (100.0%) mapped, 0 unmapped
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Found 37 orthology groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Size range: 2.0-83218.0
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Median size: 2.0
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Component composition:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 31 groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens, Macaca_mulatta: 4 groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 2 groups
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Creating component-based splits...
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Creating splits with ratios (0.8, 0.1, 0.1), seed=42
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Found 37 components (min_size=1)
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Total sequences: 89233
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Component size distribution: min=2, max=83218, median=2.0
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Split into 1 train, 1 val, 35 test components
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | Sequence counts: train=83218 (93.3%), val=4062 (4.6%), test=1953 (2.2%)
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | train:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 29473 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 27095 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 26634 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | val:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 1356 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 1354 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 1352 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     | test:
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Homo_sapiens: 597 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Macaca_mulatta: 724 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | regrex.data.orthology | INFO     |   Callithrix_jacchus: 628 sequences
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | Adding split assignments to the sequence annotation (column='split')...
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Homo_sapiens] Updated the sequence annotation with split assignments ('split')
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 29,473
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,356
-2025-11-21 19:52:25 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  597
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Macaca_mulatta] Updated the sequence annotation with split assignments ('split')
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | WARNING  | [Macaca_mulatta] 566/29739 windows not in orthology graph (excluded from splits)
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 27,095
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,354
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  724
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | [Callithrix_jacchus] Updated the sequence annotation with split assignments ('split')
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | WARNING  | [Callithrix_jacchus] 29/28643 windows not in orthology graph (excluded from splits)
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 26,634
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val:   1,352
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test:  628
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | SUMMARY
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Updated sequence annotations:
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Homo_sapiens: dataset table
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Macaca_mulatta: dataset table
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   Callithrix_jacchus: dataset table
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | Total sequences:
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   train: 83,202
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   val: 4,062
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     |   test: 1,949
-2025-11-21 19:52:26 | kraken.tail2acc6.ts.net | __main__ | INFO     | ================================================================================
+2025-11-21 19:52:17 | host | __main__ | INFO     | ================================================================================
+2025-11-21 19:52:17 | host | __main__ | INFO     | ASSIGNING ORTHOLOGY-AWARE SPLITS
+2025-11-21 19:52:17 | host | __main__ | INFO     | ================================================================================
+2025-11-21 19:52:17 | host | __main__ | INFO     | Zarr root: /scratch1/basal_ganglia_overlap/dataset.zarr
+2025-11-21 19:52:17 | host | __main__ | INFO     | Orthology graph: /data/datasets/sequence_models/alignments/3species_196kb_overlap/results/orthology_graph_remapped.pkl
+2025-11-21 19:52:17 | host | __main__ | INFO     | Species: Homo_sapiens, Macaca_mulatta, Callithrix_jacchus
+2025-11-21 19:52:17 | host | __main__ | INFO     | Split ratios: [0.8, 0.1, 0.1]
+2025-11-21 19:52:17 | host | __main__ | INFO     | Seed: 42
+2025-11-21 19:52:17 | host | __main__ | INFO     | Output dir: /scratch1/basal_ganglia_overlap/split
+2025-11-21 19:52:17 | host | __main__ | INFO     | Loading orthology graph...
+2025-11-21 19:52:17 | host | __main__ | INFO     | Loaded graph: 82,122 nodes, 87,174 edges
+2025-11-21 19:52:17 | host | __main__ | INFO     | Building orthology index...
+2025-11-21 19:52:17 | host | regrex.data.orthology | INFO     | Building orthology index for 3 species
+2025-11-21 19:52:17 | host | regrex.data.orthology | INFO     |   Homo_sapiens: 31426 windows
+2025-11-21 19:52:17 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: 29739 windows
+2025-11-21 19:52:17 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: 28643 windows
+2025-11-21 19:52:17 | host | regrex.data.orthology | INFO     |
+2025-11-21 19:52:17 | host | regrex.data.orthology | INFO     | Adding within-species overlap edges (threshold ≥30.0%)...
+2025-11-21 19:52:19 | host | regrex.data.orthology | INFO     |   Homo_sapiens: added 31,402 overlap edges
+2025-11-21 19:52:21 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: added 29,119 overlap edges
+2025-11-21 19:52:23 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: added 28,618 overlap edges
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Orthology mapping statistics:
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Homo_sapiens: 31426/31426 (100.0%) mapped, 0 unmapped
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: 29173/29739 (98.1%) mapped, 566 unmapped
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: 28643/28643 (100.0%) mapped, 0 unmapped
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Found 37 orthology groups
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Size range: 2.0-83218.0
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Median size: 2.0
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Component composition:
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: 31 groups
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus, Homo_sapiens, Macaca_mulatta: 4 groups
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: 2 groups
+2025-11-21 19:52:25 | host | __main__ | INFO     | Creating component-based splits...
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Creating splits with ratios (0.8, 0.1, 0.1), seed=42
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Found 37 components (min_size=1)
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Total sequences: 89233
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Component size distribution: min=2, max=83218, median=2.0
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Split into 1 train, 1 val, 35 test components
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | Sequence counts: train=83218 (93.3%), val=4062 (4.6%), test=1953 (2.2%)
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | train:
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Homo_sapiens: 29473 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: 27095 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: 26634 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | val:
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Homo_sapiens: 1356 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: 1354 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: 1352 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     | test:
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Homo_sapiens: 597 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Macaca_mulatta: 724 sequences
+2025-11-21 19:52:25 | host | regrex.data.orthology | INFO     |   Callithrix_jacchus: 628 sequences
+2025-11-21 19:52:25 | host | __main__ | INFO     | Adding split assignments to the sequence annotation (column='split')...
+2025-11-21 19:52:25 | host | __main__ | INFO     | [Homo_sapiens] Updated the sequence annotation with split assignments ('split')
+2025-11-21 19:52:25 | host | __main__ | INFO     |   train: 29,473
+2025-11-21 19:52:25 | host | __main__ | INFO     |   val:   1,356
+2025-11-21 19:52:25 | host | __main__ | INFO     |   test:  597
+2025-11-21 19:52:26 | host | __main__ | INFO     | [Macaca_mulatta] Updated the sequence annotation with split assignments ('split')
+2025-11-21 19:52:26 | host | __main__ | WARNING  | [Macaca_mulatta] 566/29739 windows not in orthology graph (excluded from splits)
+2025-11-21 19:52:26 | host | __main__ | INFO     |   train: 27,095
+2025-11-21 19:52:26 | host | __main__ | INFO     |   val:   1,354
+2025-11-21 19:52:26 | host | __main__ | INFO     |   test:  724
+2025-11-21 19:52:26 | host | __main__ | INFO     | [Callithrix_jacchus] Updated the sequence annotation with split assignments ('split')
+2025-11-21 19:52:26 | host | __main__ | WARNING  | [Callithrix_jacchus] 29/28643 windows not in orthology graph (excluded from splits)
+2025-11-21 19:52:26 | host | __main__ | INFO     |   train: 26,634
+2025-11-21 19:52:26 | host | __main__ | INFO     |   val:   1,352
+2025-11-21 19:52:26 | host | __main__ | INFO     |   test:  628
+2025-11-21 19:52:26 | host | __main__ | INFO     | ================================================================================
+2025-11-21 19:52:26 | host | __main__ | INFO     | SUMMARY
+2025-11-21 19:52:26 | host | __main__ | INFO     | ================================================================================
+2025-11-21 19:52:26 | host | __main__ | INFO     | Updated sequence annotations:
+2025-11-21 19:52:26 | host | __main__ | INFO     |   Homo_sapiens: dataset table
+2025-11-21 19:52:26 | host | __main__ | INFO     |   Macaca_mulatta: dataset table
+2025-11-21 19:52:26 | host | __main__ | INFO     |   Callithrix_jacchus: dataset table
+2025-11-21 19:52:26 | host | __main__ | INFO     | Total sequences:
+2025-11-21 19:52:26 | host | __main__ | INFO     |   train: 83,202
+2025-11-21 19:52:26 | host | __main__ | INFO     |   val: 4,062
+2025-11-21 19:52:26 | host | __main__ | INFO     |   test: 1,949
+2025-11-21 19:52:26 | host | __main__ | INFO     | ================================================================================
 ```
 
 </details>
@@ -416,7 +422,68 @@ seed: ${seed}
 - `split_config.method: annotation`: Read the `split` variable already written into each
   species' own `sequences` annotation by `scripts/assign_orthology_splits.py` (default column
   name `split`; override with `split_config.column`)
-- `samples_per_specie`: Optional limit on samples per species (null = use all)
+- `samples_per_specie`: Training rows drawn per species each epoch (null = the smallest species'
+  row count). Larger species contribute a new random subset each epoch, drawn from `seed` and the
+  epoch number; validation and test always use every row of every species.
+- `species_batching`: `paired` (default) or `single`; see below.
+
+#### One species per optimizer step
+
+`species_batching: paired` (the default) bundles every species into each step and averages their
+losses. `species_batching: single` follows Baskerville's `MultiSampler`: each optimizer step trains
+on a batch of one species, with that species' loss alone. Each epoch uses every training row of
+every species at most once: no row repeats, and only short tails are left out (below).
+
+```bash
+uv run regrex-train ... ++data.species_batching=single trainer=ddp
+```
+
+!!! warning "Per-species training metrics are logged per epoch only in `single` mode"
+    With `species_batching: single`, per-species training values such as
+    `train__loss__human` and `train__mae__mouse` are logged once per epoch, with no `_step`
+    columns. The per-step training loss is `train__loss_step`: the loss of the one species
+    trained in that step. The epoch log line `Epoch N: ... single-species steps per rank
+    {...}; rows left out {...}` gives the steps and the left-out rows per species.
+
+    Why: Lightning re-emits a key's last step value on every later step until the epoch
+    ends. Per-species step columns would therefore repeat a stale mouse value on every
+    human step, and the reverse. Paired mode keeps its `_step` and `_epoch` columns, and
+    validation logging is unchanged in both modes.
+
+- **Epoch order.** Each species' rows are permuted from `(seed, epoch)` and cut into global
+  batches of `batch_size × world size` rows. The global batches of all species are shuffled
+  together, so species interleave in a seeded order that changes every epoch. Every rank
+  computes the same order and takes its own slice, so all ranks train the same species at each
+  step on disjoint rows.
+- **Incomplete global batches.** A species' last global batch keeps its remaining rows, split
+  across ranks as evenly as possible (per-rank sizes differ by at most one). If fewer rows remain
+  than there are ranks, some rank would get no row, so those rows are left out of that epoch: at
+  most `world size − 1` rows per species per epoch (none on one process), a different subset
+  each epoch because the permutation changes. Example: 5 rows, `batch_size: 1`, two GPUs give
+  two steps over four rows. `drop_last: true` also leaves out a step whose per-rank batch would
+  be smaller than `batch_size`, so with `batch_size > 1` it can drop a whole tail (7 and 3 rows,
+  `batch_size: 2`, two GPUs: 4 human rows and no mouse step). With `batch_size: 1` (the
+  `published` datamodule) it changes nothing.
+- **Uneven rank batches.** DDP averages gradients equally over ranks, so on a 2:1 split the lone
+  row would count twice. Each rank's loss is scaled by its share of the step's supervised units,
+  so the update and the logged `train__loss_step` equal those of one process holding the whole
+  global batch. This holds for losses that average over values or windows (MSE, Poisson,
+  Poisson-multinomial, `cosinemselogloss` with `max_weight: 1`). A sum-reduced loss, such as
+  `loss=l1` (`reduction: sum`), is scaled by the world size instead, so the ranks add up to the
+  one-process sum. A loss with any other `reduction` is rejected before the first step. `cosinemselogloss` with
+  `max_weight ≠ 1` weights its cosine term by the batch's own MSE, which no reweighting of
+  per-rank losses reproduces, so multi-GPU single mode rejects it before the first step.
+- **Steps per epoch.** Paired mode takes about `min(rows) / (batch_size × world size)` steps, each
+  over every species. Single mode takes about `Σ rows_s / (batch_size × world size)` steps (one
+  per global batch, minus left-out tails), each over one species. For human and mouse the epoch therefore has more, cheaper steps, and
+  step-based schedules (warmup, decay) and `gradient_clip_val` act per single-species step: a
+  20,000-step warmup ends after fewer epochs than in paired mode.
+- **Requirements.** `mode: multi-species`, `samples_per_specie: null` and
+  `trainer.accumulate_grad_batches: 1`. Under DDP the other species' heads receive no gradient
+  in a step, so use `trainer=ddp` (`find_unused_parameters: true`, `static_graph: false`).
+  A DDP strategy without `find_unused_parameters`, or with `static_graph`, fails before training
+  starts, because which heads go unused changes from step to step. Every species needs at least one training row per rank.
+- **Unchanged.** Validation and test loaders, and the paired default.
 
 ### 8. Understanding the splits
 

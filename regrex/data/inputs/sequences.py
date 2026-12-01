@@ -4,8 +4,7 @@ Sequence input providers for sequence generation.
 This module provides different ways to source starter sequences for generation,
 including random sequences, sequences from files, and pre-defined sequences.
 
-Note: This module was moved from regrex.generating.inputs to improve
-organization and use consistent encoding utilities.
+`regrex.generating.inputs` is a deprecated alias of this module.
 """
 
 from abc import ABC, abstractmethod
@@ -549,15 +548,14 @@ class GenomicRegionProvider(SequenceProvider):
 
 
 class SequenceDataProvider(SequenceProvider):
-    """Serve one sequence from a :class:`~regrex.data.inputs.base.BaseSequenceData` container.
+    """Serve one sequence from a [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData] container.
 
-    Converts the selected row from container layout ``(N, L, 4)`` to generation
-    layout ``(1, 4, L)``. Encoding, padding and cropping are handled by the container.
+    Converts the selected row from container layout `(N, L, 4)` to generation
+    layout `(1, 4, L)`. Encoding, padding and cropping are handled by the container.
     An explicit *index* is required when the container contains multiple sequences.
 
-    Padded positions remain editable. Padding uses ``0.25`` per base, distinct
-    from ``N`` (all zeros). The adapter warns about padding; restrict the editable
-    window to biological content when padded positions should remain unchanged.
+    Preserves the container's authoritative content mask. Padding uses `0.25`
+    per base, distinct from `N` (all zeros).
 
     Parameters
     ----------
@@ -588,10 +586,8 @@ class SequenceDataProvider(SequenceProvider):
         if n_padded:
             logger.warning(
                 f"Starting sequence {self.index} is padded at {n_padded} of "
-                f"{seq_data.input_length} positions. Padding is encoded as uniform N "
-                "(0.25 per base), so an unconstrained design may turn those positions "
-                "into invented bases. Pass a full-length sequence, or restrict the "
-                "editable window to the unpadded region."
+                f"{seq_data.input_length} positions. Padding uses 0.25 per base, distinct "
+                "from N (all zeros)."
             )
 
     def get_content_mask(self) -> torch.Tensor:
@@ -599,7 +595,7 @@ class SequenceDataProvider(SequenceProvider):
         return self.seq_data.content_mask[self.index : self.index + 1]
 
     def get_sequences(self, batch_size: int = 1) -> torch.Tensor:
-        """Return the selected sequence repeated *batch_size* times, shape ``(batch_size, 4, L)``."""
+        """Return the selected sequence repeated *batch_size* times, shape `(batch_size, 4, L)`."""
         one_hot = self.seq_data[self.index].one_hot  # (1, L, 4)
         channels_first = one_hot.permute(0, 2, 1).contiguous()
         if batch_size == 1:

@@ -1,0 +1,29 @@
+{
+  "attributes": {
+    "description": "Windows from tests/fixtures/toy_dataset/genomic_data/sliding_windows.bed (196608 bp).",
+    "regrex_provenance": {
+      "fasta": "tests/fixtures/toy_dataset/genomic_data/chr20-22_subset.fa",
+      "bed": "tests/fixtures/toy_dataset/genomic_data/sliding_windows.bed",
+      "regions_sha256": "55e6143e4cc69e1bf41ffa59b227508cb8890c2fbda5086aef6544d6e1a33332",
+      "bigwigs": {
+        "celltype_A": "tests/fixtures/toy_dataset/genomic_data/bigwigs/signal1.bw",
+        "celltype_B": "tests/fixtures/toy_dataset/genomic_data/bigwigs/signal2.bw"
+      },
+      "sequence_length": 196608,
+      "bin_size": 128,
+      "target_length": 196608,
+      "target_alignment": "bin_grid",
+      "shift_pad": 0,
+      "aggregation_method": "mean",
+      "bigwig_backend": "pybigtools",
+      "batch_size": 8,
+      "n_workers": 1,
+      "chunk_size": 8,
+      "chrom_mapping": {},
+      "store_seq_onehot": false
+    },
+    "duplicate_sequence_policy": "auto"
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

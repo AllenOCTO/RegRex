@@ -2,23 +2,23 @@
 
 A run writes three machine-readable files beside the existing FASTA report:
 
-``generation.yaml``
+`generation.yaml`
     The run's settings, plus its identity and any W&B pointer. YAML because the
     configuration already lives in YAML everywhere else in RegRex.
-``candidates.csv``
+`candidates.csv`
     One row per designed candidate, at full precision. CSV because per-row task
     output is already CSV across evaluation and the inference tasks, and because
     it opens in any editor without this module.
-``loss_history.csv``
+`loss_history.csv`
     Per-iteration scalar losses. Always written, so the optimization is still
-    readable after reopening a run; the opt-in ``optimization_trajectory.npz``
+    readable after reopening a run; the opt-in `optimization_trajectory.npz`
     holds the much larger per-position arrays.
-``fill_context.npz``
+`fill_context.npz`
     Opt-in. The flanks a short design's window was filled with, one array per
     oracle. Without it a stochastic fill can only be re-measured; with it a
     re-prediction replays the run's exact oracle input.
 
-``sequences.fasta`` stays the human-facing report and is not replaced.
+`sequences.fasta` stays the human-facing report and is not replaced.
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ import torch
 import yaml
 from omegaconf import DictConfig, ListConfig, OmegaConf
 
+from regrex.generating.evaluation import CANDIDATE_ORDER_RANK
 from regrex.models._model_state import tensor_digest
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import indices_to_seq, one_hot_to_indices
@@ -133,19 +134,24 @@ def _fail_record(message: str) -> NoReturn:
 _LOCATION_KEYS = frozenset(
     {"output_path", "output_dir", "save_dir", "run_dir", "log_dir", "working_dir", "record_fill_context"}
 )
+#: Configuration keys that decide what a run publishes elsewhere, not what it
+#: designed. Excluded from the run identity so consenting to a W&B upload neither
+#: renames the design nor changes the identity of runs recorded before the key existed.
+_PUBLICATION_KEYS = frozenset({"upload_sequences"})
+_NON_IDENTITY_KEYS = _LOCATION_KEYS | _PUBLICATION_KEYS
 
 
 def canonical_config(config: Mapping[str, Any] | DictConfig) -> dict[str, Any]:
     """Convert a run configuration into plain, writable, deterministic values.
 
     A configuration can carry live objects — a prepared loss module, a tensor, a
-    ``Path`` — that neither YAML nor a digest can take. Each is replaced by what it
-    holds rather than by ``repr``, because a default ``repr`` embeds the object's
+    `Path` — that neither YAML nor a digest can take. Each is replaced by what it
+    holds rather than by `repr`, because a default `repr` embeds the object's
     memory address and would give the same run a different identity in every
     process. A type descriptor alone is not enough either: it is the same for two
     runs that differ in the weights they started from or where they placed their
     fill, and those are different designs, not one run described twice.
-    Authentication fields become Hydra mandatory values (``???``): their values
+    Authentication fields become Hydra mandatory values (`???`): their values
     never enter the record or its identity and must be supplied again for replay.
     """
     plain = _canonical_value(config)
@@ -238,7 +244,7 @@ def _type_name(value: Any) -> str:
 
 
 def _tensor_digest(value: torch.Tensor) -> str:
-    """Digest a tensor through the model layer's own hashing; see :func:`tensor_digest`.
+    """Digest a tensor through the model layer's own hashing; see `tensor_digest()`.
 
     Deciding twice when two tensors are the same tensor is how two parts of one
     system come to disagree about whether two runs are the same run.
@@ -259,7 +265,7 @@ def _canonical_module(module: torch.nn.Module, *, include_state: bool = True) ->
     A class name alone cannot separate two differently configured objectives, or
     two losses with different reductions, so it would give different designs one
     identity. The settings a module keeps as plain attributes, its children and a
-    digest of its state are what distinguish them. ``training`` is left out: it is
+    digest of its state are what distinguish them. `training` is left out: it is
     the mode the module happens to be in, not what the run was configured to do.
 
     With *include_state* false the description covers only what the module computes:
@@ -306,9 +312,9 @@ def structure_fingerprint(module: torch.nn.Module) -> str:
 
 
 def _without_location(value: Any) -> Any:
-    """Drop keys that say where a run wrote, not what it did."""
+    """Drop keys that say where a run wrote or published, not what it did."""
     if isinstance(value, dict):
-        return {key: _without_location(item) for key, item in value.items() if key not in _LOCATION_KEYS}
+        return {key: _without_location(item) for key, item in value.items() if key not in _NON_IDENTITY_KEYS}
     if isinstance(value, list):
         return [_without_location(item) for item in value]
     return value
@@ -321,11 +327,12 @@ def run_id_for(config: Mapping[str, Any] | DictConfig) -> str:
     processes composing the same run agree on the identity. Output locations are
     excluded: the same design written to a second directory is the same run, and
     letting the path in would give it a new identity every time it was repeated.
-    The written record still keeps those paths as provenance.
+    Sequence-upload consent is excluded for the same reason: publishing a design
+    does not change it. The written record still keeps both as provenance.
 
     Two runs of one configuration therefore share an identity, and so do their
     candidates — correctly, since the same settings and the same draw produce the
-    same candidate. ``RunRecord.run_dir`` distinguishes the copies.
+    same candidate. `RunRecord.run_dir` distinguishes the copies.
 
     It is not a claim that the run is reproducible: identical settings can still
     diverge across library, driver or hardware versions.
@@ -341,11 +348,11 @@ def candidate_id(run_id: str, position: int, draw_index: int | None) -> str:
     Built from *draw_index* when it is known, because that is the one order that
     does not change: ranking reorders candidates whenever the scoring or the
     comparison set changes. Falls back to the candidate's position in the stored
-    order when the draw order is unavailable (see :func:`draw_order_for`).
+    order when the draw order is unavailable (see `draw_order_for()`).
 
-    ``draw_index`` is the candidate's position in what ``fit_transform``
+    `draw_index` is the candidate's position in what `fit_transform`
     produced. That is a draw from the fitted distribution only when the run set
-    ``n_samples``; without it the generator returns a whole retained
+    `n_samples`; without it the generator returns a whole retained
     optimization batch, in which nothing was individually selected, and the
     index is the candidate's row in that batch. Either way it is the position
     scoring does not move.
@@ -361,19 +368,21 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
     Generation applies the hard edit budget first, which drops candidates while
     preserving order, and only then sorts by objective loss.
 
-    ``retained_indices`` names each stored candidate's draw **in whatever order
+    `retained_indices` names each stored candidate's draw **in whatever order
     the candidates are currently in**: the generator reorders it with the same
     permutation it applies to the candidates, so for a ranked run it is already
-    the answer. ``candidate_ranking`` is only needed when there is no budget and
+    the answer. `candidate_ranking` is only needed when there is no budget and
     therefore no retained indices to carry the draws.
 
     Applying the permutation to already-permuted retained indices would double
     it, and a candidate id would then name the wrong draw.
 
     Returns:
-        One draw index per stored candidate, or ``None`` when the mapping cannot
+        One draw index per stored candidate, or `None` when the mapping cannot
         be established. Never a guess.
     """
+    if results.get("method") == "gradabeam":
+        return None  # Beam members were selected, not drawn from a fitted distribution.
     budget = results.get("hard_edit_budget")
     retained = None
     if isinstance(budget, Mapping):
@@ -398,7 +407,7 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
         # the permutation names the draw at each rank directly.
         return ranking
 
-    if results.get("candidate_order") == "rank":
+    if results.get("candidate_order") == CANDIDATE_ORDER_RANK:
         # Sorted, but the permutation was not recorded: refuse to invent one.
         return None
 
@@ -406,11 +415,11 @@ def draw_order_for(results: Mapping[str, Any], n_candidates: int) -> list[int] |
 
 
 def _sequences_from_one_hot(one_hot: torch.Tensor) -> list[str]:
-    """Decode a ``(N, 4, L)`` or ``(4, L)`` one-hot tensor into DNA strings.
+    """Decode a `(N, 4, L)` or `(4, L)` one-hot tensor into DNA strings.
 
     Decoded through indices rather than by argmax, because a design is not always
-    made of bases: an all-zero column is ``N`` and a uniform column is padding, and
-    argmax reads both as ``A``. A run that protected every position and designed
+    made of bases: an all-zero column is `N` and a uniform column is padding, and
+    argmax reads both as `A`. A run that protected every position and designed
     nothing was therefore recorded as a sequence of adenines — a different sequence
     than the one the optimizer returned, written down as if it were the result.
     """
@@ -419,7 +428,7 @@ def _sequences_from_one_hot(one_hot: torch.Tensor) -> list[str]:
 
 
 def _per_candidate(value: Any, n_candidates: int) -> list[float] | None:
-    """Return *value* as one float per candidate, or ``None`` if it does not fit."""
+    """Return *value* as one float per candidate, or `None` if it does not fit."""
     if not isinstance(value, torch.Tensor):
         return None
     flat = value.detach().cpu().reshape(-1)
@@ -434,11 +443,11 @@ def build_candidate_table(
     run_id: str,
     track_names: Sequence[str] | None = None,
 ) -> pd.DataFrame:
-    """Build the per-candidate table from a ``generate()`` result.
+    """Build the per-candidate table from a `generate()` result.
 
     Candidates appear in the order the generator stored them, which
-    ``results["candidate_order"]`` describes: ``"rank"`` means they are sorted
-    best first, ``"sample"`` means they are in draw order and nothing selected
+    `results["candidate_order"]` describes: `"rank"` means they are sorted
+    best first, `"sample"` means they are in draw order and nothing selected
     among them.
 
     Infeasible candidates are not represented: the hard edit budget drops them
@@ -446,8 +455,8 @@ def build_candidate_table(
     the budget's own facts belong in the run configuration.
 
     Args:
-        results: The mapping returned by ``LedidiGenerator.generate()``.
-        run_id: Identity from :func:`run_id_for`.
+        results: The mapping returned by `SequenceGenerator.generate()`.
+        run_id: Identity from `run_id_for()`.
         track_names: Oracle track names in order, used to name the prediction
             columns. Positional names are used when omitted.
     """
@@ -456,7 +465,7 @@ def build_candidate_table(
     n_candidates = len(sequences)
 
     draw_order = draw_order_for(results, n_candidates)
-    if draw_order is None:
+    if draw_order is None and results.get("method") != "gradabeam":
         logger.info(
             "Draw order is unavailable for this run, so candidate ids use stored position. "
             "A ranked run records the sort permutation; one produced before that was "
@@ -531,20 +540,34 @@ def build_candidate_table(
         for column, name in enumerate(names):
             table[f"{TRACK_PREFIX}{name}"] = [float(value) for value in matrix[:, column]]
 
+    budget = results.get("hard_edit_budget")
+    if isinstance(budget, Mapping):
+        table["max_edits"] = [budget.get("max_edits")] * n_candidates
+        table["max_edit_fraction"] = [budget.get("fraction")] * n_candidates
+        table["edit_allowance"] = [budget["allowance"]] * n_candidates
+    reference = results.get("original_sequences")
+    if isinstance(reference, torch.Tensor):
+        digest = hashlib.sha256(reference.detach().cpu().contiguous().numpy().tobytes())
+        content_mask = results.get("content_mask")
+        if isinstance(content_mask, torch.Tensor):
+            digest.update(content_mask.detach().cpu().contiguous().numpy().tobytes())
+        table["edit_reference_id"] = [digest.hexdigest()[:16]] * n_candidates
+    table["method"] = [results.get("method", "ledidi")] * n_candidates
+    table["stop_reason"] = [results.get("method_stop_reason")] * n_candidates
     table["sequence"] = sequences
     return pd.DataFrame(table)
 
 
 def build_loss_history(results: Mapping[str, Any]) -> pd.DataFrame | None:
-    """Flatten per-iteration scalar losses into one table, or ``None`` if absent.
+    """Flatten per-iteration scalar losses into one table, or `None` if absent.
 
-    One row per recorded iteration. ``optimization_run`` distinguishes the runs a
+    One row per recorded iteration. `optimization_run` distinguishes the runs a
     single call can produce (repeats, or one per target), which are otherwise
     concatenated.
     """
-    from regrex.generating.generator import LedidiGenerator
+    from regrex.generating._methods import history_runs
 
-    runs = LedidiGenerator._history_runs(results.get("optimization_history"))
+    runs = history_runs(results.get("optimization_history"))
     frames: list[pd.DataFrame] = []
     for run_index, run in enumerate(runs):
         scalars = {
@@ -577,9 +600,9 @@ def build_loss_history(results: Mapping[str, Any]) -> pd.DataFrame | None:
 class RunRecord:
     """One generation run as read back from disk.
 
-    ``config`` is what the run was composed from, so run settings never have to be
-    recovered from a directory name. ``loss_history`` is ``None`` only for a run
-    written before it was recorded, or one that kept no history. ``wandb`` holds
+    `config` is what the run was composed from, so run settings never have to be
+    recovered from a directory name. `loss_history` is `None` only for a run
+    written before it was recorded, or one that kept no history. `wandb` holds
     identifiers only, never a live W&B object, so reading a record needs no
     network access or login.
     """
@@ -611,12 +634,12 @@ class RunRecord:
         return self.wandb.get("url") if isinstance(self.wandb, Mapping) else None
 
     def fill_context(self) -> dict[str, np.ndarray] | None:
-        """The flanks this run filled its oracles' windows with, or ``None``.
+        """The flanks this run filled its oracles' windows with, or `None`.
 
-        ``None`` for every run that did not opt in, and for every run written
+        `None` for every run that did not opt in, and for every run written
         before the artifact existed. New publications load validated bytes on call;
         legacy records without artifact manifests snapshot bytes when opened. Each
-        oracle window has shape ``(1|B, input_length, 4)``.
+        oracle window has shape `(1|B, input_length, 4)`.
         """
         return _decode_fill_context(self.artifact_payloads(patterns=()))
 
@@ -640,17 +663,17 @@ def write_run_record(
 ) -> dict[str, Path]:
     """Write the run's record and return the paths actually written.
 
-    *fill_context* maps an oracle key (:data:`FILL_CONTEXT_KEY`) to the window
-    that oracle filled around the design, as a ``(1|B, input_length, 4)`` array
+    *fill_context* maps an oracle key (`FILL_CONTEXT_KEY`) to the window
+    that oracle filled around the design, as a `(1|B, input_length, 4)` array
     or tensor. Compressed on the way out, since one-hot context compresses by
     about two orders of magnitude.
 
     Writing a record *replaces* the run in that directory: the optional artifacts
-    this run did not produce (:data:`OPTIONAL_ARTIFACT_FILENAMES`) are removed, so
+    this run did not produce (`OPTIONAL_ARTIFACT_FILENAMES`) are removed, so
     reopening the directory describes this run and not a mixture of it and the last.
     Payloads are staged before replacement and committed with checksums in
-    ``record_commit.json``. Readers reject active or interrupted replacements;
-    a failed replacement leaves ``.record-writing`` as an explicit recovery marker.
+    `record_commit.json`. Readers reject active or interrupted replacements;
+    a failed replacement leaves `.record-writing` as an explicit recovery marker.
     This protocol protects against process interruption, not storage-device failure.
     """
     directory = Path(output_path)
@@ -848,9 +871,9 @@ def _as_array(value: Any) -> np.ndarray:
 
 
 def read_fill_context(run_dir: str | Path) -> dict[str, np.ndarray] | None:
-    """Read a run's recorded fill context, or ``None`` when it recorded none.
+    """Read a run's recorded fill context, or `None` when it recorded none.
 
-    Accepts the same paths as :func:`read_run_record`.
+    Accepts the same paths as `read_run_record()`.
     """
     directory = _resolve_record_dir(run_dir)
     if directory is None:
@@ -889,7 +912,7 @@ def _resolve_record_dir(run_dir: str | Path) -> Path | None:
 def discover_runs(root: str | Path) -> list[Path]:
     """Find every generation record under *root*, in a stable order.
 
-    Replaces globbing for ``sequences.fasta`` and recovering run settings from
+    Replaces globbing for `sequences.fasta` and recovering run settings from
     directory names: each returned directory holds its own configuration.
     """
     base = Path(root)

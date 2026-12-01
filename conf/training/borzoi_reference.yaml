@@ -1,0 +1,54 @@
+# @package _global_
+# Borzoi reference training: calico/borzoi examples/params.json (f10f8c79) with the
+# baskerville trainer (calico/baskerville 3ecb8f6c6a).
+#
+# Model selection: stop_stat weighted_r_r2 = sum over species of (r + 0.25 * R²), logged as
+# val__weighted_r_r2 by regrex.training.metrics.PooledTrackPearsonR2 (in
+# conf/metrics/profile_regression.yaml); the best model is kept on strict improvement.
+# Baskerville stops before epoch ei (0-based) when ei >= train_epochs_min (130) and
+# unimproved > patience (30); Lightning EarlyStopping stops after an epoch whose wait count
+# reaches `patience`. With validation once per epoch the two agree for min_epochs = 130 and
+# patience = 30 + 1 = 31. MinEpochsEarlyStopping re-checks patience at each epoch after
+# min_epochs instead of latching a stop signal raised earlier. check_finite is off because
+# baskerville counts a NaN statistic as unimproved. Deliberate deviation (Kasia, 2026-11-21): a
+# NaN epoch is never the best (FiniteScoreModelCheckpoint): until the first finite statistic
+# there is no best checkpoint, only last.ckpt, and the first finite statistic becomes the best;
+# baskerville keeps the NaN first epoch as best and stops at train_epochs_min. The TF-era
+# trainer behind the Borzoi paper was not found; this is baskerville's PyTorch rule.
+#
+# norm_type batch-sync: sync_batchnorm converts BatchNorm to SyncBatchNorm under DDP; on one
+# device Lightning leaves BatchNorm unchanged.
+defaults:
+  - default
+  - /regularization/borzoi@_global_.regularization
+  - override /optimizer: adam
+  - _self_
+
+learning_rate: 6e-5
+
+optimizer:
+  weight_decay: 0.0
+
+scheduler:
+  total_iters: 20_000
+
+trainer:
+  gradient_clip_algorithm: norm
+  gradient_clip_val: 0.15
+  min_epochs: 130
+  max_epochs: 180
+  sync_batchnorm: true
+
+callbacks:
+  model_checkpoint:
+    _target_: regrex.training.callbacks.FiniteScoreModelCheckpoint
+    monitor: val__weighted_r_r2
+    mode: max
+    filename: '{epoch:02d}-{val__weighted_r_r2:.4f}'
+  early_stopping:
+    _target_: regrex.training.callbacks.MinEpochsEarlyStopping
+    monitor: val__weighted_r_r2
+    mode: max
+    min_delta: 0.0
+    patience: 31
+    check_finite: false

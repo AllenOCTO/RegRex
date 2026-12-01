@@ -15,7 +15,7 @@ CONF = Path(__file__).resolve().parents[2] / "conf"
 
 
 def test_fit_without_wandb_saves_task_figures_beside_metrics(tmp_path):
-    """``~logger`` leaves Lightning's default ``CSVLogger``; validation used to crash in ``visualize_tracks``."""
+    """``~logger`` leaves Lightning's default ``CSVLogger``; validation must not crash in ``visualize_tracks``."""
     # 20 rows on chr1..chr20: chr8 and chr18 are the packaged validation chromosomes.
     store = make_store(tmp_path / "toy.zarr", species="Homo_sapiens", n_sequences=20, input_length=128, output_bins=1)
     # make_store generates continuous random targets; this fixture's tracks are unstranded.

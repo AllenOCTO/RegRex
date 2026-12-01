@@ -5,6 +5,9 @@ TFRecord training sets into the RegRex zarr layout, so models can be trained/ben
 *same* data and splits as the released models. Converter: `regrex/data/preparation/tfr_to_zarr.py`; one-shot
 reproduction: `scripts/convert_published_tfrecords.py`; fidelity check: `scripts/validate_tfr_zarr.py`.
 
+For this conversion as an optional step in a Python training recipe, see
+[Training Enformer from scratch](../../generated/tutorials/train_enformer.ipynb).
+
 ## Datasets
 
 | | Enformer (`basenji_barnyard`) | Borzoi (`borzoi-paper`) |
@@ -19,7 +22,7 @@ Output: `gs://s2f-data/datasets/multi-species/{enformer_barnyard,borzoi_paper}/d
 (one group per species, with its `sequences` annotation registered under
 `<species>/annotations/sequences`).
 
-## Design decisions (Borzoi, `needs-design`)
+## Design decisions (Borzoi)
 
 - **Bins / cropping.** The scored output is **6,144 bins** (central 196,608 bp), not 16,384.
   16,384 = 524,288 / 32 is the *uncropped* grid; the released model crops to 6,144
@@ -98,7 +101,7 @@ AlphaGenome uses a third parameterization, already implemented upstream in
 ## Reproduce & verify
 
 ```bash
-uv sync --group tf --group gcs
+uv sync --extra tf --extra gcs
 uv run python scripts/convert_published_tfrecords.py            # both datasets, human+mouse
 uv run python scripts/validate_tfr_zarr.py --source borzoi ...  # fidelity vs source records
 ```
@@ -119,10 +122,13 @@ Two layers of checking:
 ## Dataset parity vs. training parity
 
 This establishes **dataset** parity — sequences, transformed targets, track ordering, and the
-published partitions are preserved. It does **not** establish full **training** parity: the
-training pipeline still differs from the originals in sequence-shift augmentation, strand-aware
-reverse-complement target remapping, the Borzoi soft-clip transform (#325), and explicit
-`content_mask` (#328). Those are tracked separately.
+published partitions are preserved. It does **not** by itself establish **training** parity with
+the original models. `conf/datamodule/published.yaml` applies uniform ±3 bp sequence shifts, which
+need a stored `shift_pad` of at least 3, and reverse complement, which swaps stranded tracks by
+their recorded `track_strand_pair`. The loader derives each window's `content_mask` from its stored
+padding, and Borzoi targets stay in the squashed space described in [Target space](#target-space).
+Matching the original training also depends on the model, loss and optimizer settings, which this
+page does not compare.
 
 ## Source & licensing
 
@@ -134,7 +140,8 @@ are UCSC hg38 / mm10; each carries its own data-use terms. A copy lives in `gs:/
     Confirm the data-use / redistribution terms of the source assays before publishing or
     re-sharing derived data — this is a human/legal check, not asserted here.
 
-## Known follow-ups
+## Known limitations
 
-See issues #323 (borzoi `output_bins` config), #325 (Borzoi soft-clip transform), #327 / #331
-(checkpoint resume), #328 (explicit `content_mask`), #329 (per-track metric logging).
+The `profile_regression` metrics log one Pearson correlation per track, so these heads log
+thousands of W&B keys during training: 5,313 human and 1,643 mouse tracks for Enformer, 7,611 and
+2,608 for Borzoi. See [#329](https://github.com/AllenOCTO/RegRex/issues/329).

@@ -5,9 +5,9 @@
 # activation disabled (raw logits). Set the data table/columns and the pretrained
 # repo, then sweep `data.splitter.fold` for out-of-fold evaluation, e.g.:
 #
-#   uv run python regrex/train.py --config-name config_finetune_classification_dilated_cnn \
-#     data.table_path=/path/L5ET_scoring_complete.csv \
-#     data.sequence_column=enhancer_sequence data.label_column=strength \
+#   uv run regrex-train --config-name config_finetune_classification_dilated_cnn \
+#     data.table_path=/path/to/enhancers.tsv \
+#     data.sequence_column=sequence data.label_column=cell_class \
 #     finetuning.pretrained_model.name=AllenInstitute/BG-human-dilatedCNN
 defaults:
   - data: sequence_classification
@@ -18,7 +18,7 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2301
+seed: 42
 mode: ${data.mode}
 # Output dir is hydraruns/${name}; auto-resume picks up <output_dir>/checkpoints/last.ckpt
 # so a preempted job resumes cleanly. IMPORTANT: keep `name` unique per run — include

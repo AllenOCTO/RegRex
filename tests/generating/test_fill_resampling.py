@@ -10,7 +10,7 @@ import torch
 
 from regrex.data.inputs.sequences import YamlSequenceProvider
 from regrex.generating._record import read_run_record
-from regrex.generating.generator import DesignOracle, LedidiGenerator
+from regrex.generating.generator import DesignOracle, SequenceGenerator
 from regrex.generating.objectives import MeanOnStrength, WeightedCompositeObjective
 from regrex.models.base import BaseModel
 from regrex.utils.fill_strategies import FillConfig
@@ -40,7 +40,6 @@ class WindowOracle(BaseModel):
 
 
 def _sequence(strategy):
-    # Tangermeme rejects the four-base insert for insufficient shuffle diversity.
     return "AACAGATA" if strategy == "dinucleotide_shuffle" else "ACAA"
 
 
@@ -81,14 +80,14 @@ def test_seeded_run_fill_sequence_repeats_without_freezing_resampling(tmp_path, 
         }
         for i in range(2)
     ]
-    engine = LedidiGenerator(
+    engine = SequenceGenerator(
         models=models,
         sequence_provider=YamlSequenceProvider([_sequence(fill_config.strategy)]),
         target_configs=configs,
         generation_objective=WeightedCompositeObjective([MeanOnStrength()]),
-        ledidi_params={
-            "device": "cpu",
-            "max_iter": 3,
+        device="cpu",
+        max_iter=3,
+        method_params={
             "batch_size": 2,
             "n_samples": 2,
             "input_mask": list(range(len(_sequence(fill_config.strategy)))),
@@ -158,12 +157,6 @@ def test_oracle_stream_does_not_depend_on_other_oracle_calls(fill_config, seed):
         torch.testing.assert_close(observed, expected)
         _background(observed, fill_config.strategy)
     assert any(not torch.equal(b.model._observed[0], later) for later in b.model._observed[1:])
-
-
-def test_dinucleotide_four_base_insert_reports_insufficient_diversity():
-    oracle = DesignOracle(WindowOracle(), fill=FillConfig(strategy="dinucleotide_shuffle", seed=1729))
-    with pytest.raises(ValueError, match="lack of diversity"):
-        oracle(_insert("random").permute(0, 2, 1))
 
 
 @pytest.mark.parametrize("fill_config", ["quiet_locus"], indirect=True)

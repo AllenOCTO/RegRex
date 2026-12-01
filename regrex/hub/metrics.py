@@ -16,8 +16,8 @@ def load_metrics_from_wandb(
     """Load metrics from a W&B summary file associated with a checkpoint.
 
     Auto-discovers the W&B run directory relative to the checkpoint path
-    if ``wandb_run_dir`` is not provided. Expects the standard Hydra/Lightning
-    output layout::
+    if `wandb_run_dir` is not provided. Expects the standard Hydra/Lightning
+    output layout:
 
         experiment_dir/
             checkpoints/last.ckpt
@@ -26,7 +26,7 @@ def load_metrics_from_wandb(
     Parameters
     ----------
     checkpoint_path : str or Path
-        Path to the Lightning ``.ckpt`` file.
+        Path to the Lightning `.ckpt` file.
     wandb_run_dir : str or Path or None
         Explicit path to the W&B run directory. If None, auto-discovers
         relative to the checkpoint.
@@ -117,8 +117,8 @@ def classify_metrics(
     """Split metrics into aggregate and per-track groups.
 
     Per-track metrics are identified by having 3+ path segments where the
-    middle segment indicates a metric type (e.g., ``train/corr/track_name``
-    or ``train__corr__track_name``).
+    middle segment indicates a metric type (e.g., `train/corr/track_name`
+    or `train__corr__track_name`).
 
     Parameters
     ----------
@@ -128,7 +128,7 @@ def classify_metrics(
     Returns
     -------
     tuple of (dict, dict)
-        ``(aggregate_metrics, per_track_metrics)``
+        `(aggregate_metrics, per_track_metrics)`
     """
     aggregate = {}
     per_track = {}
@@ -144,7 +144,7 @@ def classify_metrics(
 
 
 def _split_metric_key(key: str) -> list[str]:
-    """Split a metric key by separator (``/`` or ``__``).
+    """Split a metric key by separator (`/` or `__`).
 
     Parameters
     ----------

@@ -1,13 +1,13 @@
 """Bind a Model's core state to training Data facts, and describe it as CLI training config.
 
-:func:`bind_model` fills what an unbuilt declaration leaves to the Data by re-running the
-declaration rules of :mod:`regrex.models._model_declaration` with the Data's facts, and
+`bind_model()` fills what an unbuilt declaration leaves to the Data by re-running the
+declaration rules of `regrex.models._model_declaration` with the Data's facts, and
 checks the bound (or live) model against those facts. Nothing is built, loaded, hashed,
-moved or changed: the caller's :class:`~regrex.models._model_state._ModelState` stays the
+moved or changed: the caller's `_ModelState` stays the
 runtime owner, and the bound declaration is a separate value for the runner to build.
 
-:func:`model_config` describes the bound model in the CLI's training/finetuning layout, and
-:func:`declaration_from_config` reads that layout back into a declaration (for YAML replay).
+`model_config()` describes the bound model in the CLI's training/finetuning layout, and
+`declaration_from_config()` reads that layout back into a declaration (for YAML replay).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from regrex.models._model_declaration import (
     GEOMETRY_KEYS,
     PROPERTIES,
     _Checkpoint,
+    _compose_group,
     _compose_node,
     _DataFacts,
     _Declaration,
@@ -40,6 +41,7 @@ from regrex.models._model_declaration import (
 )
 from regrex.models._model_state import _ModelState
 from regrex.models.head_adapters import BaseAdapter
+from regrex.models.head_builder import AttachedHeadModel
 
 # The loader every non-config checkpoint reference replays through; config references use the
 # ``checkpoint`` group so external config directories stay on Hydra's search path.
@@ -55,10 +57,10 @@ _EXACT_KINDS = ("zoo", "s3", "local", "huggingface")
 class BoundModel:
     """A Model bound to one species' training Data, with every binding check.
 
-    ``state`` is the caller's model state, unchanged and still the runtime owner.
-    ``declaration`` is the Data-bound declaration the runner builds for an unbuilt Model;
-    ``None`` for a live module or when binding failed (see ``results``). ``values`` are the
-    properties with their sources after binding; ``facts`` are the task evaluator's model facts.
+    `state` is the caller's model state, unchanged and still the runtime owner.
+    `declaration` is the Data-bound declaration the runner builds for an unbuilt Model;
+    `None` for a live module or when binding failed (see `results`). `values` are the
+    properties with their sources after binding; `facts` are the task evaluator's model facts.
     """
 
     state: _ModelState
@@ -89,7 +91,7 @@ def bind_model(
     An unbuilt declaration that has not seen Data is declared again with the Data's facts, so
     flexible values are filled and explicit or fixed values are checked by the existing
     declaration rules. A declaration that already has Data, or a live module, must agree with
-    these facts. *output_bins* is the selected target array's bin count, or ``None`` when the
+    these facts. *output_bins* is the selected target array's bin count, or `None` when the
     array is absent (the task evaluator reports that).
     """
     data = _DataFacts(species, tuple(track_ids), input_length)
@@ -122,7 +124,7 @@ def _declared(state: _ModelState) -> _Declaration:
 
 
 def _bound_declaration(declaration: _Declaration, data: _DataFacts, results: list[RuleResult]) -> _Declaration | None:
-    """Return *declaration* bound to *data*, or ``None`` with a ``binding.model`` failure."""
+    """Return *declaration* bound to *data*, or `None` with a `binding.model` failure."""
     if declaration.track_ids is not None:
         # Declared with Data already: that Data's identity must be this Data's.
         if declaration.track_ids == data.track_ids and declaration.data_length == data.input_length:
@@ -180,7 +182,7 @@ def _bound_declaration(declaration: _Declaration, data: _DataFacts, results: lis
 
 
 def _checkpoint_argument(checkpoint: _Checkpoint) -> str | Path | Mapping[str, Any]:
-    """Return the ``checkpoint=`` argument that classifies to *checkpoint* again, offline."""
+    """Return the `checkpoint=` argument that classifies to *checkpoint* again, offline."""
     if checkpoint.kind == "mapping":
         return copy.deepcopy(dict(cast(Mapping[str, Any], checkpoint.reference)))
     if checkpoint.kind == "local":
@@ -189,14 +191,20 @@ def _checkpoint_argument(checkpoint: _Checkpoint) -> str | Path | Mapping[str, A
 
 
 def _minimum_input_length(state: _ModelState, declaration: _Declaration | None) -> int | None:
-    """Return the backbone's minimum input length from its declared config or live module, if known.
+    """Return the minimum input length of the network the Data feeds, if known.
 
-    Every head reads the backbone's output, so the backbone's minimum applies with any head.
+    A head at the backbone's output reads the whole backbone, so the backbone's minimum
+    applies. A head at a cut point reads only the layers up to that point, so the cut
+    point's own declared minimum applies instead (AlphaGenome's 2,048 bp floor belongs to
+    its transformer, not to the encoder an MPRA head is attached to).
     A checkpoint's architecture is known only after loading; its saved length is checked then.
     """
     if state.live:
         module = state.module()
         while isinstance(module, BaseAdapter):
+            if isinstance(module, AttachedHeadModel):
+                constraints = module.cut_point.constraints
+                return None if constraints is None else constraints.min_input_length
             module = module.base_model
         return module.min_input_length if type(module).constraints is not None else None
     if declaration is None or declaration.checkpoint is not None or declaration.model_class is None:
@@ -291,25 +299,28 @@ def _compare_output_bins(value: _Value, expected: int, cause: UnknownCause) -> R
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class ModelConfig:
-    """The bound model in the CLI layout, as composed (``nodes``) and as written to YAML.
+    """The bound model in the CLI layout, as composed (`nodes`) and as written to YAML.
 
-    ``nodes`` holds ``model`` and/or ``finetuning`` (``pretrained_model`` and ``adapter``) as
-    the CLI composes them. The YAML writes ``written`` instead and lets Hydra compose the rest
-    from ``defaults`` (the model config, and a ``checkpoint/`` config reference), so external
-    configs replay through the captured search path. ``reason`` says why this model has no
+    `nodes` holds `model` and/or `finetuning` (`pretrained_model` and `adapter`) as
+    the CLI composes them. The YAML writes `written` instead and lets Hydra compose the rest
+    from `defaults` (the model config, and a `checkpoint/` config reference), so external
+    configs replay through the captured search path. `reason` says why this model has no
     such description; then the nodes are placeholders and nothing may be written.
+    `runnable` is `False` when the core training path cannot run the nodes even with the
+    built module supplied (an untrained architecture with a head); `reason` then says so.
     """
 
     nodes: dict[str, Any]
     written: dict[str, Any]
     defaults: tuple[dict[str, str], ...]
     reason: str | None = None
+    runnable: bool = True
 
 
 def model_config(bound: BoundModel, context: _ConfigContext) -> ModelConfig:
     """Describe *bound* in the CLI layout, as the training config's search *context* replays it.
 
-    Names the YAML looks up on *context* (the model config, a ``checkpoint/`` config) must
+    Names the YAML looks up on *context* (the model config, a `checkpoint/` config) must
     resolve there as they did under the Model's own captured directories. A checkpoint config
     that resolves differently is written inline instead; a model config that does makes the
     model unexportable. Nothing is built, loaded or hashed.
@@ -349,7 +360,10 @@ def model_config(bound: BoundModel, context: _ConfigContext) -> ModelConfig:
                 {},
                 (),
                 f"{declaration.describe()} attaches a head to an untrained architecture, which the CLI training "
-                "config cannot describe yet; train the architecture without a head, or start from a checkpoint.",
+                "config cannot describe or run yet. Use a model config whose architecture emits the task's "
+                "outputs itself (for DilatedCNN logits, output_activation: null), or start from a checkpoint: "
+                "Model(<config>, checkpoint=..., head=...).",
+                runnable=False,
             )
         node = _literal(declaration.model_config)
         defaults = ({_MODEL_DEFAULT: declaration.name},)
@@ -372,11 +386,15 @@ def _literal(node: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _resolves_same(group: str, name: str, captured: _ConfigContext, context: _ConfigContext) -> bool:
-    """Whether ``group/name`` composes to the same config under *context* as under *captured*."""
+    """Whether `group/name` composes to the same config under *context* as under *captured*."""
     if captured == context:
         return True
     if name not in _group_options(group, context):
         return False
+    if group == _MODEL_DEFAULT:
+        return OmegaConf.to_container(_compose_group(group, name, captured)) == OmegaConf.to_container(
+            _compose_group(group, name, context)
+        )
     return OmegaConf.to_container(_compose_node(group, name, captured)) == OmegaConf.to_container(
         _compose_node(group, name, context)
     )
@@ -385,7 +403,7 @@ def _resolves_same(group: str, name: str, captured: _ConfigContext, context: _Co
 def _finetuning(
     checkpoint: _Checkpoint, head: Mapping[str, Any] | None, reason: str | None, context: _ConfigContext
 ) -> ModelConfig:
-    """Describe a checkpoint (and head) as the CLI's ``finetuning`` node, replayed on *context*."""
+    """Describe a checkpoint (and head) as the CLI's `finetuning` node, replayed on *context*."""
     adapter = {} if head is None else {"adapter": _literal(head)}
     if checkpoint.kind == "config":
         name = cast(str, checkpoint.reference)
@@ -414,9 +432,9 @@ def _finetuning(
 
 
 def replay_reason(state: _ModelState, seed: int) -> str | None:
-    """Return why YAML with run *seed* cannot reproduce the model's current weights, or ``None``.
+    """Return why YAML with run *seed* cannot reproduce the model's current weights, or `None`.
 
-    Reads every weight of a built or loaded module once (:meth:`_ModelState.replay`). A built
+    Reads every weight of a built or loaded module once (`_ModelState.replay()`). A built
     declaration replays only when it was built under the run seed, since the CLI initializes
     with the run seed.
     """
@@ -443,7 +461,7 @@ def declaration_from_config(
     checkpoint_name: str | None,
     context: _ConfigContext,
 ) -> _Declaration:
-    """Declare the model a training config describes, as written by :func:`model_config`.
+    """Declare the model a training config describes, as written by `model_config()`.
 
     *model_name* and *checkpoint_name* come from the config's defaults; *model* and
     *finetuning* are its written nodes with interpolations resolved. Nothing is built or loaded.

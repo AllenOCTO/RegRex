@@ -2,7 +2,7 @@
 
 !!! tip "TL;DR"
     ```bash
-    uv run python regrex/train.py data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=test
+    uv run regrex-train data=demo/single_species datamodule=demo/default trainer.max_epochs=5 name=test
     ```
 
 ## How training works
@@ -15,6 +15,24 @@
 4. Trains with PyTorch Lightning
 
 All parameters come from `conf/config_train.yaml` and its referenced config groups.
+
+### Worked Python example
+
+The [Enformer training tutorial](../generated/tutorials/train_enformer.ipynb) uses
+`regrex.Data`, `regrex.Model` and `regrex.experiments.Training` to train from
+scratch on the full human barnyard dataset. It runs only four training batches,
+reloads the best checkpoint and checks predictions on an untouched test window.
+It reuses a prepared dataset by default and includes explicitly opt-in
+TFRecord preparation for this recipe. A CUDA GPU with BF16 support is required.
+The example teaches the API, not a converged model or a parity benchmark.
+The public Python API currently supports one species per training run, so this
+example is human-only even when the input store also contains mouse.
+The pretrained-model section loads the public Enformer and plots measured versus
+predicted profiles as a separate example of a model trained at large scale.
+The advanced CLI section shows illustrative one-epoch human/mouse training
+followed by a one-epoch human-only warm start. Adapt the epoch budget, learning
+rate and scheduler to your experiment. Its multi-GPU examples identify the
+device count, per-GPU batch size, accumulation and DDP strategy settings to change.
 
 ### Scientific metadata requirements
 
@@ -184,7 +202,7 @@ exchanged before datasets become available. `validation_timeout` defaults to
 300 seconds and must be positive and finite; increase it for a fresh scan that
 takes longer. It bounds collective waits, not a stalled filesystem call.
 
-### Required-scan memory (Phase 3)
+### Required-scan memory
 
 `tqdm` reports DNA rows (updated per batch) and annotation columns, including the
 current column name, during validation, publication and finalization. Bars are
@@ -193,7 +211,7 @@ scans; distributed setup runs them only on the validating leader. Metadata,
 schema/alignment checks and duplicate indexing have no bars, so scan progress
 is not an overall validation percentage.
 
-Changed or uncertified stores still receive full verification. Those scans now:
+Changed or uncertified stores receive full verification. Those scans:
 
 - Compare DNA hashes in batches; only publication materializes all computed hashes.
 - Budget sequence bytes **and hash output** at 64 MiB per batch, with at least
@@ -205,9 +223,9 @@ Changed or uncertified stores still receive full verification. Those scans now:
 Duplicate checking stays entirely in RAM: there is no temporary-disk spill.
 Indexes and loaded annotations grow with row count. These are **buffer budgets,
 not total-memory limits or out-of-core validation**.
-Hash/digest formats (including little-endian bytes and canonical NaNs), duplicate
-policies, conflict/ID ordering and mismatch counts are unchanged. Existing
-certificates do not need regeneration solely because of these optimizations.
+Batching does not affect hash and digest formats (little-endian bytes and
+canonical NaNs), duplicate policies, conflict and ID ordering or mismatch
+counts, so certificates do not depend on these buffer budgets.
 
 The synthetic regression tests cover numeric buffer bounds, integer/one-hot hash
 serialization, cross-batch mismatch reporting, duplicate diagnostic ordering,
@@ -242,9 +260,8 @@ Use the existing-store startup benchmark to measure your actual workload.
 - Concurrent writers are unsupported. Keep the store unchanged throughout
     finalization, benchmarking and training. A file fingerprint is not a snapshot.
 - `ValidationSession` and `ValidationReport` live in `regrex.data.storage.validation_session`;
-    the full validator remains in `annotation_storage`. Intermediate metadata consistency checks
+    the full validator is in `annotation_storage`. Intermediate metadata consistency checks
     inspect only the species being constructed; the final check covers all selected species.
-    Other store responsibilities are left for a separate refactor.
 - Certificates do not declare scientific meaning. Missing target kind and strand
     remain unknown. API/CLI training checks task requirements on every rank before
     exposing training datasets, even when a certificate or run receipt is reused.
@@ -263,7 +280,7 @@ Use the existing-store startup benchmark to measure your actual workload.
 ### Enformer (default)
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     data=demo/single_species datamodule=demo/default \
     trainer.max_epochs=5 \
     name=enformer_test
@@ -271,11 +288,19 @@ uv run python regrex/train.py \
 
 ### DilatedCNN
 
+DilatedCNN and CREsted predict one output bin per track, so the scalar
+`task=peak_regression_poisson` needs a scalar dataset with one output bin. The
+profile store `data=demo/single_species` does not fit; these examples use the scalar
+toy store bundled at `tests/fixtures/toy_dataset_scalar_output/` (rebuild it with
+`uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species_scalar_output`).
+For a worked run on real data, see
+[Train a DilatedCNN on human motor-cortex data](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
+
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     model=dilated_cnn \
     task=peak_regression_poisson \
-    data=demo/single_species datamodule=demo/default \
+    data=demo/single_species_scalar_output datamodule=demo/default \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=dilated_cnn_test
@@ -283,17 +308,30 @@ uv run python regrex/train.py \
 
 ### CREsted-style DilatedCNN
 
-Use the CREsted model preset with Adam so its explicit convolution kernel L2
-regularization is not duplicated by optimizer weight decay:
+Selecting the CREsted model applies `1e-5 * sum(weight**2)` to the stem and
+dilated convolution kernels. Optimizer selection is separate: the default
+training setup uses AdamW, while `training=crested` selects Adam without weight
+decay:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
         model=crested \
         task=peak_regression_poisson \
-        optimizer=adam \
-        data=demo/single_species datamodule=demo/default \
+        training=crested \
+        data=demo/single_species_scalar_output datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
+```
+
+In Python, pass `config="crested"` to select Adam without weight decay. Kernel
+L2 defaults to `1e-5` with or without that argument. Here `data` is a
+`regrex.Data` selection with a split and scalar targets:
+
+```python
+from regrex import Model
+from regrex.experiments import Training
+
+training = Training(model=Model("crested"), data=data, task="peak_regression_poisson", config="crested")
 ```
 
 For a reusable training config, compose the same options from `config_train`:
@@ -303,24 +341,160 @@ defaults:
     - config_train
     - override model: crested
     - override task: peak_regression_poisson
-    - override optimizer: adam
+    - override training: crested
     - _self_
 ```
 
 ### Borzoi
 
 ```bash
-uv run python regrex/train.py \
-    model=borzoi \
+uv run regrex-train \
+    model=borzoi training=borzoi_reference \
     data=single_species datamodule=profile \
     trainer.max_epochs=5 \
     name=borzoi_test
 ```
 
+The Borzoi model preset applies the
+[published Borzoi example's](https://github.com/calico/borzoi/blob/main/examples/params.json)
+L2 coefficients by default: `2e-8` for general kernels and `1e-8` for transformer
+kernels. This applies to `model=borzoi` on the CLI and `Model("borzoi")` in
+Python without changing the optimizer. Select `training=borzoi_reference`
+or pass `config="borzoi_reference"` in Python to also use Adam at `6e-5` with
+no weight decay, 20,000 optimizer steps of linear warmup, global
+gradient-norm clipping at `0.15`, and the
+[reference model selection](#borzoi-reference-selection).
+
+The preset does not select the loss or augmentation. The command above uses
+plain Poisson loss and reverse complementation without shifts. To approximate
+the reference recipe more closely, select `loss=poisson_multinomial` (which uses
+`total_weight=0.2`) and, with compatible split annotations and stored shift flanks,
+`datamodule=published` (reverse complementation and shifts up to 3 bp). The preset
+does not match the reference batch size; it is a starting point for comparisons,
+not a reproduction of the published run.
+
+#### Borzoi reference selection
+
+`training=borzoi_reference` also selects and stops like the Borzoi reference
+trainer (baskerville, with calico/borzoi `examples/params.json`):
+
+- checkpointing and early stopping monitor `val__weighted_r_r2` in max mode, with
+  `min_delta: 0`;
+- training runs for at least 130 epochs and at most 180 epochs;
+- training stops after 31 epochs without a new best;
+- `trainer.sync_batchnorm=true`.
+
+`model.weight_init=reference` initialises a new Borzoi like the reference:
+
+- Keras `lecun_normal` for convolution, dense and head kernels;
+- `he_normal` for the transformer tower, including the attention's relative-position
+  biases;
+- zero attention output projections, as in the TensorFlow attention layer, so each
+  attention block starts as an identity residual;
+- zero biases.
+
+The default `pytorch` keeps PyTorch's and borzoi-pytorch's layer initialisation.
+Pretrained and checkpoint weights are never reinitialised.
+
+```bash
+uv run regrex-train \
+    model=borzoi model.weight_init=reference \
+    data=borzoi_paper datamodule=published data.zarr_root=/path/to/dataset.zarr \
+    loss=poisson_multinomial \
+    training=borzoi_reference trainer=ddp trainer.devices=8 \
+    name=borzoi_reference
+```
+
+`val__weighted_r_r2` is the sum over species of `track_r + 0.25 * track_r2`:
+
+- `track_r` is each track's Pearson r over every valid position of every
+  validation sequence, averaged over tracks (NaN tracks skipped).
+- `track_r2` is the coefficient of determination `1 - SSE / Syy` on the same
+  pooled values. It is not r squared.
+
+Both are computed in the stored target space. Change the weights with
+`r_weight`/`r2_weight` on the `PooledTrackPearsonR2` entry in
+`conf/metrics/profile_regression.yaml`.
+
+Lightning counts patience differently from baskerville. Baskerville stops before
+epoch `ei` when `ei >= train_epochs_min` and more than `patience` epochs have
+passed without improvement. Lightning stops once its wait count reaches
+`patience`. Baskerville's patience 30 is therefore Lightning patience 31.
+
+Stock Lightning early stopping also latches a stop signal raised before
+`min_epochs`, so training would end at epoch 130 even after a later improvement.
+The preset uses `MinEpochsEarlyStopping` instead, which checks patience again at
+each epoch after `min_epochs`. A NaN statistic counts as no improvement
+(`check_finite: false`), as in baskerville. One deliberate difference: a NaN epoch
+is never the best checkpoint. If the first epoch scores NaN, baskerville keeps it
+as the best for the rest of training, because no later score compares greater
+than NaN, and stops at epoch 130. Here an epoch with a NaN score gets no ranked
+checkpoint (`FiniteScoreModelCheckpoint`). Until the first finite score, the run
+has no best checkpoint, only `last.ckpt`. The first finite score then becomes the
+best, and patience counts from there. This parity holds for validation once
+per epoch (`val_check_interval: 1.0`). The paper's TensorFlow trainer was not
+available, so this is baskerville's PyTorch rule.
+
+Synchronised batch norm takes effect only under DDP. On one device, BatchNorm
+layers are unchanged.
+
+Under DDP, validation uses Lightning's padded `DistributedSampler`. A
+multi-species validation epoch has `N` bundle indices, where `N` is the largest
+species' row count. When `N` does not divide evenly across `W` ranks, the sampler
+adds `(-N) mod W` extra indices, at most `W - 1`, by cycling from index 0 until
+the padding is filled. If `N` is at least that padding, the first `(-N) mod W`
+indices are scored twice. If `N` is smaller, some are scored more often: with 2
+indices on 8 ranks, the sampler yields `0,1,0,1,0,1,0,1`. A repeated index repeats
+the row of each species that has one at that index. The same rows repeat every
+epoch, but their effect on the statistic depends on that epoch's predictions, so
+the comparison between epochs, and therefore the selected checkpoint, can shift
+slightly. It affects every validation metric. For the Borzoi paper split on 8 GPUs
+(6,910 bundles), 2 of 6,910 human and 6,318 mouse rows are scored twice.
+
+Precision stays at the default `trainer.precision=bf16-mixed`. Use
+`trainer.precision=16-mixed` or `trainer.precision=32-true` to override it.
+
+### Kernel L2 regularization
+
+Explicit L2 is a training loss term, separate from optimizer weight decay. It is
+disabled by default unless the selected model or training preset supplies a
+coefficient. To disable CREsted's kernel penalty, set
+`regularization.l2.kernels=0`. For Borzoi, also set
+`regularization.l2.transformer=0`. You can set custom coefficients through
+training overrides, for example:
+
+```yaml
+regularization:
+  l2:
+    kernels: 2e-8
+    transformer: 1e-8
+optimizer:
+  weight_decay: 0.0
+```
+
+The same keys work in Python `Training(..., overrides=[...])` and on the CLI:
+`regularization.l2.kernels=2e-8 regularization.l2.transformer=1e-8 optimizer.weight_decay=0`.
+For DilatedCNN, only the `kernels` group is supported; leave `transformer` at zero.
+Other models and cut points require explicit kernel declarations before enabling L2.
+
+The shared loss sums squared kernel weights, counts the shared backbone once, and
+averages only the species heads contributing to the current objective. Biases and
+normalization parameters are excluded. DilatedCNN excludes its dense readout;
+Borzoi also excludes separable kernels. Head adapters select their active
+replacement head, and declared cut points exclude unused downstream modules.
+Frozen eligible kernels remain in the penalty but receive no gradients.
+
+Training and validation log data loss as `train__loss` / `val__loss`, and the
+penalty separately as `train__regularization_loss` / `val__regularization_loss`.
+The optimized loss is their sum, with the existing equal-species averaging for
+multi-species objectives. Logged multi-species data loss remains weighted by
+supervised count. Coefficients are saved in training configuration and checkpoint
+hyperparameters; no regularization tensors are added to the model state.
+
 ### AlphaGenome
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     model=alphagenome \
     data=single_species datamodule=profile_small_batch \
     data.zarr_root=/path/to/alphagenome_data.zarr \
@@ -352,12 +526,13 @@ same space.
     `forward_onehot()`. Standard training runs and scalar MPRA adapter runs are
     unaffected.
 
-    `prediction_space` is not stored in Lightning checkpoints — it comes from
-    the Hydra config at load time. If you trained with
-    `model.prediction_space=model`, set it explicitly when reloading the
-    checkpoint (e.g. `model=alphagenome_from_checkpoint
-    model.prediction_space=model`); otherwise the default `experimental` will
-    be used silently.
+    Lightning checkpoints save the model configuration, including
+    `prediction_space`, and `model=alphagenome_from_checkpoint` rebuilds the model
+    from it. A checkpoint trained with `model.prediction_space=model` therefore
+    still returns model-space values after reloading; check `model.prediction_space`
+    on the loaded model before comparing its outputs with BigWig targets. When
+    finetuning the pretrained weights with `--config-name config_finetune_alphagenome`,
+    choose the space with `finetuning.pretrained_model.prediction_space`.
 
 ## Key configuration options
 
@@ -416,6 +591,8 @@ callbacks, learning rate and matmul precision. Fine-tuning setups also set
 | Setup | Optimizer | Scheduler | Learning rate | Precision | Stages | Used by |
 |-------|-----------|-----------|---------------|-----------|--------|---------|
 | `default` | `adamw` | `warmup` | `1e-4` | `highest` | one | `config_train` |
+| `crested` | `adam` | `warmup` | `1e-4` | `highest` | one | opt-in |
+| `borzoi_reference` | `adam` | `warmup` (20,000 steps) | `6e-5` | `highest` | one | opt-in |
 | `finetune` | `adam` | `warmup` | `1e-4` | `medium` | one, head only (`unfreeze_groups: [head]`) | `config_finetune*` |
 | `mpra_probe_then_unfreeze` | `adam` (`weight_decay: 1e-6`) | `constant_lr` | `3e-4` | `medium` | probe, then unfreeze `encoder` | `config_finetune_alphagenome_mpra` |
 
@@ -436,11 +613,9 @@ setups and task presets use `# @package _global_`, so they can contribute values
 to the same root keys. For example, a custom task setting `learning_rate: 5e-5`
 overrides the earlier `training: finetune` value of `1e-4`.
 
-Extracting the training setups changed this precedence: previously, learning
-rate, matmul precision and most freezing settings lived in the caller's final
-`_self_` and overrode competing values from earlier groups. They now come from
-the training setup, so later groups can override them. Built-in callers retain
-their values, but custom YAML configurations with competing settings may change.
+Learning rate, matmul precision and most freezing settings come from the
+training setup, so a later group in the defaults list overrides them. A caller's
+own `_self_` values win only when `_self_` comes after that group.
 
 To make an experiment's choice explicit, set the value in a wrapper config
 after including the caller, with `_self_` last:
@@ -464,7 +639,7 @@ the composed YAML settings.
 | `trainer.devices=N` | Number of GPUs | auto |
 | `trainer.accelerator=cpu` | Force CPU | auto |
 | `learning_rate=1e-4` | Learning rate | `1e-4` |
-| `seed=42` | Random seed | `2137` |
+| `seed=42` | Random seed | `42` |
 
 ### Scheduler
 
@@ -523,7 +698,7 @@ Multi-species mode trains a shared encoder with species-specific output heads.
 Create your own data config following the [multi-species data preparation guide](data-preparation/multi-species.md) and pass it via `hydra.searchpath`:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     hydra.searchpath=[file:///path/to/my/configs] \
     data=my_multi_species \
     trainer.max_epochs=20 \
@@ -533,25 +708,40 @@ uv run python regrex/train.py \
 ## Resume from checkpoint
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     data=single_species datamodule=profile \
-    resume_from_checkpoint=/path/to/checkpoint.ckpt \
+    +resume_from_checkpoint=/path/to/checkpoint.ckpt \
     name=resumed_run
 ```
+
+### Weights-only warm starts
+
+The CLI also accepts `+warm_start_from=<checkpoint>` for a trusted checkpoint
+with a declared model architecture. Lightning strictly restores its network;
+a fresh optimizer, scheduler and training step counter come from the new run.
+The checkpoint supplies the architecture and complete track identities, while
+`data.species` selects which species to train. Active-species track order and
+input geometry must match the data. Use the existing finetuning path for adapted
+models.
+
+A warm start is rejected if a full-state resume checkpoint is selected, either
+through `resume_from_checkpoint` or an existing `last.ckpt` in the run's or
+configured checkpoint directory. To warm-start, clear the explicit resume path
+and use fresh output and checkpoint directories; Python callers of `fit` can
+instead pass `resume=False`. To resume an interrupted run with its optimizer
+and step state, remove `warm_start_from`.
 
 ### Stable checkpoints and auto-resume
 
 Checkpoints are saved to a **stable directory** derived from config:
 
 ```text
-hydraruns/<name>/<species>/checkpoints/
+hydraruns/<name>/checkpoints/
 ```
 
+The `ModelCheckpoint` callback resolves it as `${hydra:runtime.output_dir}/checkpoints`.
 The experiment name determines the run directory — same name always maps to the
 same directory, enabling seamless resume across restarts.
-
-Checkpoints are stored at `hydraruns/<name>/checkpoints/` (resolved via
-`${hydra:runtime.output_dir}/checkpoints` in the `ModelCheckpoint` callback).
 
 `last.ckpt` is always kept (via `save_last: true` on the `ModelCheckpoint`
 callback).  On the next launch, if `resume_from_checkpoint` is not explicitly
@@ -571,7 +761,7 @@ logs in a single run across restarts.
 Lightning automatically uses all available GPUs. To control GPU count:
 
 ```bash
-uv run python regrex/train.py \
+uv run regrex-train \
     data=single_species datamodule=profile \
     trainer.devices=2 \
     name=multi_gpu_run
@@ -595,8 +785,8 @@ Default callbacks (the [training setup](#training-setup) and the
 
 | Callback | Purpose |
 |----------|---------|
-| `lr_monitor` | Logs learning rate to W&B |
-| `checkpoint` | Saves best and last checkpoints |
+| `learning_rate_monitor` | Logs learning rate to W&B |
+| `model_checkpoint` | Saves best and last checkpoints |
 | `early_stopping` | Stops training when validation loss plateaus |
 | `correlation_heatmap` | Logs per-track correlation heatmaps |
 | `visualize_tracks` | Plots predicted vs actual tracks |
@@ -608,7 +798,7 @@ Figure callbacks upload to W&B. Without a W&B logger they save PNG files to
 Disable a callback by setting it to null:
 
 ```bash
-uv run python regrex/train.py callbacks.early_stopping=null
+uv run regrex-train callbacks.early_stopping=null
 ```
 
 ## W&B logging
@@ -618,9 +808,33 @@ Metrics are logged with double-underscore grouping:
 - `train__loss`, `val__loss`, `test__loss`
 - `val__corr`, `test__corr` (mean Pearson correlation)
 - `val__corr__<track_name>` (per-track correlation)
+- `train__corr__<track_name>_epoch` (per-track training correlation, once per epoch)
+- `val__track_r`, `val__track_r2` (profile tasks: pooled per-track r and R², track means)
+- `val__weighted_r_r2` (profile tasks: Borzoi selection statistic, summed over species)
 
-To disable W&B:
+Multi-species runs suffix each per-species metric with the species name, for example
+`val__track_r__human`.
+
+Training metrics are logged per step and per epoch as `train__corr_step` and
+`train__corr_epoch` (with `__<species>` in multi-species runs). Per-track training
+values are logged once per epoch, as `train__corr__<track_name>_epoch`, so their cost
+does not grow with the number of tracks per step. Each is the mean of the batch values
+weighted by supervised rows, `sum(value * rows) / sum(rows)` over every batch on every
+GPU, reduced with one all-reduce at the end of the epoch.
+
+The aggregate keys use Lightning's epoch mean. Under DDP on the Gloo backend it
+truncates the mean supervised-row count per GPU to an integer, so an aggregate can
+differ slightly from the mean of its per-track values.
+
+!!! warning "Multi-species `species_batching: single`"
+    Per-species training metrics (`train__loss__<species>`, `train__<metric>__<species>`) are
+    logged per epoch only, with no `_step` columns; `train__loss_step` is the loss of the one
+    species trained in that step. See
+    [One species per optimizer step](data-preparation/multi-species.md#one-species-per-optimizer-step).
+
+To disable W&B, remove the logger group, or keep it and set `WANDB_MODE=disabled`:
 
 ```bash
-uv run python regrex/train.py logger=null
+uv run regrex-train ~logger
+WANDB_MODE=disabled uv run regrex-train
 ```

@@ -2,9 +2,9 @@
 
 The existing record tests run a real design but only assert its bookkeeping — ids,
 columns, reopen equality — all of which hold perfectly for a run that changed
-nothing. Three defects reached a published PR that way: Ledidi's own ``l=0.1``
-penalised every edit so the API designed **zero** edits, ``fill`` diverged from the
-shipped preset, and ``fill`` could not be resolved at all.
+nothing. Such tests miss, for example, Ledidi's own ``l=0.1`` penalising every edit
+so the API designs **zero** edits, ``fill`` diverging from the shipped preset, and
+``fill`` failing to resolve at all.
 
 So these assert outcomes rather than shapes, and pin the Python API against the
 configuration the CLI ships. Kept small (64 bp, a one-layer oracle, 20 iterations)
@@ -21,6 +21,7 @@ import torch
 from ledidi import Ledidi
 from omegaconf import OmegaConf
 
+from regrex.api.generation import GenerationResult
 from regrex.data.inputs.sequence_data import SequenceData
 from regrex.experiments import Generation
 from regrex.generating._settings import SETTINGS_KEY
@@ -107,8 +108,8 @@ def _generation(oracle, output_dir, **kwargs) -> Generation:
         "n_candidates": 4,
         "seed": 0,
         "output_dir": output_dir,
-        "ledidi": {
-            "max_iter": 20,
+        "max_iter": 20,
+        "method_params": {
             "early_stopping_iter": 1000,
             "batch_size": 2,
             "lr": 0.5,
@@ -187,7 +188,7 @@ def test_the_design_is_the_length_it_started(designed):
 
 # Loaded as the CLI loads it: OmegaConf parses `1e-4` as a float where yaml.safe_load
 # leaves it a string, and the comparison has to be against what the CLI really composes.
-_DEMO_LEDIDI = OmegaConf.load(CONF / "generator" / "demo" / "ledidi.yaml").ledidi_params
+_DEMO_LEDIDI = OmegaConf.load(CONF / "generator" / "demo" / "ledidi.yaml").method_params
 
 #: Parameters that change how the optimization behaves and that a caller has no
 #: reason to set. The API owns the rest under its own names (``n_samples`` is
@@ -213,7 +214,7 @@ def test_python_and_the_shipped_config_agree_on(name, oracle, tmp_path):
     shipped configs set it to 0, and inheriting Ledidi's value made the Python API
     return designs with no edits at all.
     """
-    composed = _generation(oracle, tmp_path / "design").preview()["ledidi_params"]
+    composed = _generation(oracle, tmp_path / "design").preview()["method_params"]
 
     assert _effective(composed, name) == pytest.approx(_DEMO_LEDIDI[name])
 
@@ -244,7 +245,7 @@ def test_every_scientific_default_the_config_pins_is_covered():
 
 
 def test_a_borrowed_oracle_comes_back_trainable(tmp_path):
-    """Review finding T44-R2: design froze the caller's module and left it frozen.
+    """Regression: design froze the caller's module and left it frozen.
 
     A Model returned in eval with every parameter detached cannot be trained
     afterwards, and nothing in the error would point back at the design.
@@ -269,7 +270,7 @@ def test_a_failed_run_also_gives_the_oracle_back(oracle, tmp_path):
     design = _generation(oracle, tmp_path / "design", n_candidates=2)
     # Rejected inside the optimizer call, which is past the point where the
     # generator has already put the oracle in eval and detached its parameters.
-    design._ledidi_params["n_samples"] = -5
+    design._method_params["n_samples"] = -5
 
     with pytest.raises(ValueError, match="n_samples"):
         design.run()
@@ -289,7 +290,7 @@ def _oracle_with(tracks, seed=1):
 
 
 def test_two_oracles_each_get_their_own_target_configuration(tmp_path):
-    """Review finding T44-R3: the documented model=[a, b] path failed immediately.
+    """Regression: the documented model=[a, b] path failed immediately.
 
     One target config was built for however many oracles there were, so the
     generator rejected the run with 'Number of models (2) must match number of
@@ -322,7 +323,7 @@ def test_two_oracles_actually_design(tmp_path):
 
 
 def test_a_track_two_oracles_both_predict_keeps_both_columns(tmp_path):
-    """Review finding T44-R9: one column per name, so the later oracle won.
+    """Regression: one column per name, so the later oracle won.
 
     Both models predict ``cellA``, and the table is keyed by track name, so the
     second oracle's number silently replaced the first's — two models disagreeing
@@ -337,7 +338,7 @@ def test_a_track_two_oracles_both_predict_keeps_both_columns(tmp_path):
 
 
 def test_a_run_for_one_track_records_that_track_by_name(tmp_path):
-    """Review finding T44-R9: selected tracks reopened as positional labels.
+    """Regression: selected tracks reopened as positional labels.
 
     The writer was handed every track the oracle predicts while the run predicted
     only the one it designed for, so the count disagreed and the column came back
@@ -382,7 +383,7 @@ def test_a_track_no_oracle_predicts_is_refused(tmp_path):
 
 
 def test_a_different_starting_sequence_is_a_different_run(oracle, tmp_path):
-    """Review finding T44-R5: identity ignored the input, so two unrelated designs
+    """Regression: identity ignored the input, so two unrelated designs
     from completely different sequences shared a run_id — and candidate ids."""
     other = "TGCA" * (LENGTH // 4)
     assert other != START
@@ -448,17 +449,18 @@ def short_design(tmp_path_factory):
         n_candidates=2,
         seed=0,
         output_dir=tmp_path_factory.mktemp("short") / "design",
-        ledidi={"max_iter": 10, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        max_iter=10,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
     ).run()
     return result, oracle
 
 
 def test_a_short_design_re_predicts_to_what_the_run_recorded(short_design):
-    """Review finding T44-R7: predict() padded the design to the model's window first.
+    """Regression: predict() padded the design to the model's window first.
 
     That is a different input from the one the run scored, so the numbers drifted
-    for the very same sequences. Only equal-length designs were covered before,
-    where the padding happens to be a no-op.
+    for the very same sequences. Equal-length designs alone would not catch this,
+    because for them the padding is a no-op.
     """
     result, oracle = short_design
 
@@ -491,7 +493,8 @@ def _stochastically_filled(output_dir, *, record_fill_context, fill="random"):
         n_candidates=2,
         seed=0,
         output_dir=output_dir,
-        ledidi={"max_iter": 10, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
+        max_iter=10,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson", "verbose": False},
     )
     return design, oracle
 
@@ -548,7 +551,7 @@ def test_recording_a_fill_context_needs_a_fill_that_stays_fixed(tmp_path):
 
 
 def test_a_custom_fill_survives_the_record_and_replays_exactly(tmp_path):
-    """Review finding T44-R7: only a preset *name* was kept, so placement was lost."""
+    """Regression: only a preset *name* was kept, so placement was lost."""
     design, oracle = _stochastically_filled(
         tmp_path / "design",
         record_fill_context=True,
@@ -575,7 +578,7 @@ def test_the_recorded_fill_keeps_the_placement_it_ran_under(tmp_path):
 
 
 def test_a_short_design_becomes_a_container_with_its_own_oracle(tmp_path):
-    """Review finding T44-R5: the run's own oracle was refused for its own designs."""
+    """Regression: the run's own oracle was refused for its own designs."""
     design, oracle = _stochastically_filled(
         tmp_path / "design",
         record_fill_context=True,
@@ -609,7 +612,7 @@ def test_a_short_design_is_placed_where_the_run_put_it(tmp_path):
 
 
 def test_the_record_names_the_weights_that_actually_designed(tmp_path):
-    """Review finding T44-R5: the fingerprint was taken at construction only.
+    """Regression: the fingerprint was taken at construction only.
 
     A caller keeps their model between composing a run and running it. Whatever
     they do to it in between is what designs, so that is what has to be recorded.
@@ -648,7 +651,7 @@ def test_editing_a_supplied_tensor_after_composing_does_not_change_the_run(oracl
     """preview() states what the run will do, so its settings cannot be the caller's object."""
     weights = torch.zeros(1, 4, LENGTH)
     design = _generation(
-        oracle, tmp_path / "design", ledidi={"max_iter": 2, "batch_size": 2, "initial_weights": weights}
+        oracle, tmp_path / "design", max_iter=2, method_params={"batch_size": 2, "initial_weights": weights}
     )
     composed = design.preview()
 
@@ -667,7 +670,7 @@ def test_a_live_objective_is_not_exported_as_a_runnable_job(saved_oracle, tmp_pa
 
 
 def test_a_run_without_an_objective_is_refused_where_it_is_composed(oracle, tmp_path):
-    """It used to be accepted, then fail mid-run about an argument this API never takes."""
+    """Refused at construction, not mid-run with an error about an argument this API never takes."""
     with pytest.raises(ValueError, match="objective is required"):
         _generation(oracle, tmp_path / "design", objective=None, off_target="none")
 
@@ -725,8 +728,73 @@ def test_two_live_objectives_that_score_differently_are_different_runs(oracle, t
             n_candidates=2,
             seed=0,
             output_dir=tmp_path / name,
-            ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+            max_iter=3,
+            method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
         ).run()
         ids.append(result.run_id)
 
     assert ids[0] != ids[1]
+
+
+# --------------------------------------------------------------------------- #
+# A cap stricter than the free optimum, through the public API and its record
+# --------------------------------------------------------------------------- #
+
+_STRICT_FRACTION = 0.05  # floor(0.05 * 64) = 3 edits
+
+
+@pytest.fixture(scope="module")
+def strictly_capped(oracle, tmp_path_factory):
+    """Issue #630: this used to raise once the optimization had already been paid for."""
+    directory = tmp_path_factory.mktemp("capped") / "design"
+    return _generation(oracle, directory, max_edit_fraction=_STRICT_FRACTION).run()
+
+
+def test_a_strict_cap_still_designs_something(strictly_capped, designed):
+    allowance = int(LENGTH * _STRICT_FRACTION)
+    counts = strictly_capped.candidates["edit_count"]
+
+    assert counts.le(allowance).all(), counts.tolist()
+    assert counts.max() > 0, "a run that returns the input unchanged is a failed design"
+    # The same configuration without the strict cap wants more edits than it allows.
+    assert designed.candidates["edit_count"].max() > allowance
+
+
+def test_the_strictly_capped_edits_are_the_edits_that_are_there(strictly_capped):
+    """The recorded count has to be the design, not the optimizer's intention."""
+    for _, row in strictly_capped.candidates.iterrows():
+        edited = _edited_positions(row["sequence"])
+        assert row["edit_count"] == len(edited)
+        assert all(position in EDITABLE for position in edited)
+        assert row["edit_allowance"] == int(LENGTH * _STRICT_FRACTION)
+
+
+def test_a_strictly_capped_run_reopens_and_re_predicts(strictly_capped, oracle):
+    reopened = GenerationResult.open(strictly_capped.run_dir)
+
+    pd.testing.assert_frame_equal(reopened.candidates, strictly_capped.candidates)
+    np.testing.assert_allclose(
+        reopened.predict(oracle).to_numpy(), strictly_capped.predictions.to_numpy(), rtol=1e-5, atol=1e-6
+    )
+    # The cap belongs to the run, not to the optimizer's parameters.
+    assert reopened.config["generation"]["hard_edit_budget_fraction"] == _STRICT_FRACTION
+    assert reopened.config["generation"]["method_params"]["l"] == 0
+    assert "edit_allowance" not in reopened.config["generation"]["method_params"]
+
+
+def test_a_strictly_capped_run_replays_to_the_same_designs(saved_oracle, tmp_path):
+    """Replay has to reproduce the constrained search, not merely the stored cap."""
+    design = _generation(saved_oracle, tmp_path / "design", max_edit_fraction=_STRICT_FRACTION)
+    first = design.run()
+
+    replay = Generation.from_yaml(
+        first.run_dir / "generation.yaml",
+        model=saved_oracle,
+        sequences=SequenceData.from_model([START], model=saved_oracle.module),
+        output_dir=tmp_path / "replay",
+    )
+    second = replay.run()
+
+    assert replay.preview()["hard_edit_budget_fraction"] == _STRICT_FRACTION
+    columns = ["sequence", "edit_count", "edit_allowance", "objective_loss"]
+    pd.testing.assert_frame_equal(first.candidates[columns], second.candidates[columns])

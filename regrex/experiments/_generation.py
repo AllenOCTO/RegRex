@@ -1,14 +1,13 @@
-"""Public Generation: binds a Model and a sequence container to one Ledidi design run.
+"""Public Generation: binds a Model and a sequence container to one sequence-design run.
 
-Composition happens here; execution is ``LedidiGenerator.generate()``, the same
+Composition happens here; execution is `SequenceGenerator.generate()`, the same
 call the CLI makes. There is no second design path and no scientific logic in
-this facade: a reviewer traces ``Generation.run()`` into the generator, into
-``ledidi``, and out into ``candidates.csv``.
+this facade: a reviewer traces `Generation.run()` into the generator, into
+the selected optimizer, and out into `candidates.csv`.
 """
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import replace
@@ -17,6 +16,7 @@ from secrets import randbits
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
+import hydra
 import numpy as np
 import torch
 import yaml
@@ -26,15 +26,20 @@ from regrex.api._config_context import _capture_config_context
 from regrex.api._contracts import _OMITTED, _Omitted
 from regrex.api.generation import GenerationResult
 from regrex.generating._composition import (
-    build_ledidi_params,
+    build_method_params,
     build_target_configs,
     composed_preview,
+    executed_module_recipe,
     generation_config,
+    replayable_objective,
+    replayable_setting,
     resolve_loss,
     resolve_objective,
     resolve_preset,
     validate_objective_scope,
 )
+from regrex.generating._method_config import compose_method
+from regrex.generating._methods import OWNED_METHOD_KEYS, method_adapter
 from regrex.generating._settings import (
     OFF_TARGET_ALL,
     OFF_TARGET_NONE,
@@ -45,6 +50,8 @@ from regrex.generating._settings import (
     oracle_track_names,
     stated_targets,
 )
+from regrex.generating._upload_consent import checked_upload_sequences
+from regrex.generating.edit_policy import window_from_frozen
 from regrex.generating.objectives import WeightedCompositeObjective
 from regrex.utils.global_state import preserved_global_state, preserved_module_state
 from regrex.utils.logger import setup_logger
@@ -55,15 +62,6 @@ if TYPE_CHECKING:
     from regrex.models.base import BaseModel
 
 logger = setup_logger(__name__)
-
-#: Keys of *ledidi* this API owns, so a caller cannot set the same thing twice
-#: under two names and then wonder which one the run used.
-_OWNED_LEDIDI_KEYS = {
-    "n_samples": "n_candidates",
-    "input_mask": "design_window",
-    "trajectory_interval": "trajectory",
-    "return_history": None,
-}
 
 #: Where ``run()`` writes a design when the caller names no directory.
 _DEFAULT_OUTPUT_DIR = "hydraruns/generation"
@@ -81,20 +79,20 @@ def _fail(message: str, error: type[Exception] = ValueError) -> Any:
 
 
 class Generation:
-    """Bind a Model and a starting sequence into one Ledidi design run.
+    """Bind a Model and a starting sequence into one sequence-design run.
 
     Construction composes and validates the run from explicit arguments and
     builds nothing: no optimization starts, no directory is created, no random
     generator is seeded. Unknown track names, an unknown preset, a design window
-    outside the sequence or an edit fraction outside ``(0, 1]`` fail here rather
+    outside the sequence or an edit fraction outside `(0, 1]` fail here rather
     than after an hour of optimization.
 
-    Nothing scientific is inherited. A ``generator/`` preset would otherwise
+    Nothing scientific is inherited. A `generator/` preset would otherwise
     decide, silently, which tracks compete with the design and how sparsity is
-    handled; this API makes the caller state both. The only presets looked up
-    are the ones named: the ``generation_objective/``, ``loss/`` and ``fill/``
-    options, resolved through the config the CLI composes, so a name means the
-    same thing from Python and from the command line.
+    handled; this API makes the caller state both. Method defaults are resolved
+    from `generator/method/`; they contain only optimizer settings. Named
+    `generation_objective/`, `loss/` and `fill/` presets use the same
+    configuration lookup as the CLI.
 
     The composed run is a snapshot: later changes to the caller's mappings do
     not change this Generation. The Model is not built, loaded, copied or moved;
@@ -107,7 +105,7 @@ class Generation:
         "_declarations",
         "_fill",
         "_index",
-        "_ledidi_params",
+        "_method_params",
         "_models",
         "_model_states",
         "_objective",
@@ -117,6 +115,7 @@ class Generation:
         "_output_dir",
         "_implicit_output",
         "_record_fill_context",
+        "_upload_sequences",
         "_sequences",
         "_species",
     )
@@ -132,6 +131,7 @@ class Generation:
         output_dir: str | Path | None = None,
         design_window: tuple[int, int] | None = None,
         max_edit_fraction: float | None = None,
+        max_edits: int | None = None,
         n_candidates: int | None = None,
         seed: int | None = None,
         trajectory: int | None = None,
@@ -139,59 +139,88 @@ class Generation:
         record_fill_context: bool = False,
         species: str | None = None,
         sequence_index: int | None = None,
-        ledidi: Mapping[str, Any] | None = None,
+        method: str = "ledidi",
+        max_iter: int | _Omitted = _OMITTED,
+        device: str | None | _Omitted = _OMITTED,
+        overrides: Sequence[str] = (),
+        method_params: Mapping[str, Any] | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
+        upload_sequences: bool = False,
     ) -> None:
         """Compose the run; see the class docstring.
 
-        ``model`` is the oracle, or several oracles whose predictions are
-        concatenated. ``sequences`` is the container the design starts from
-        (``SequenceData``, ``GenomicData`` or ``VariantData``); one holding
-        several sequences needs ``sequence_index``, since a run designs from one.
+        `model` is the oracle, or several oracles whose predictions are
+        concatenated. `sequences` is the container the design starts from
+        (`SequenceData`, `GenomicData` or `VariantData`); one holding
+        several sequences needs `sequence_index`, since a run designs from one.
 
-        ``on_target`` names the tracks the design is *for*. ``off_target`` says
+        `on_target` names the tracks the design is *for*. `off_target` says
         what competes with it and is **required whenever an objective is set**,
-        with no default: ``"all"`` for every other track the oracle predicts,
-        ``"none"`` to keep them out of the objective, or the full list of
-        competing tracks, which is checked rather than trusted. A design that
-        silently penalised every other track because the scope was omitted is
-        the mistake this prevents.
+        with no default: `"all"` for every other track the oracle predicts,
+        `"none"` to keep them out of the objective, or an explicit list of
+        competing tracks. An explicit list excludes every unlisted output from
+        the objective. On-target and off-target names must be disjoint and unique.
 
-        ``objective`` is a ``generation_objective/`` preset name or a live
+        `objective` is a `generation_objective/` preset name or a live
         objective, and is required: it is what turns the named tracks into the
-        targets the engine optimizes. ``design_window`` is the inclusive region that may be
-        edited; everything outside it is frozen. ``max_edit_fraction`` caps how
-        much of the design may change. ``n_candidates`` draws that many
-        candidates from the fitted distribution; omitted, the run returns the
-        whole retained optimization batch instead, in which nothing was
-        individually selected. An omitted ``seed`` is allocated at composition and
-        recorded in preview/export. An omitted ``output_dir`` allocates a fresh
-        run directory; explicit directories may be replaced by subsequent runs. ``trajectory`` captures per-position state every
+        targets the engine optimizes. `design_window` is the inclusive region that may be
+        edited; everything outside it is frozen. `max_edit_fraction` caps how
+        much of the design may change. For Ledidi, `n_candidates` draws that
+        many candidates from the fitted distribution; omitted, it returns the
+        retained optimization batch. For GrAdaBeam, it limits retained beam
+        members. An omitted `seed` is allocated at composition and
+        recorded in preview/export. An omitted `output_dir` allocates a fresh
+        run directory; explicit directories may be replaced by subsequent runs. `trajectory` captures Ledidi per-position state every
         *n* iterations, which is off by default because it writes one array per
         capture.
 
-        ``fill`` names a ``fill/`` preset (or supplies a ``FillConfig``) for the
+        `fill` names a `fill/` preset (or supplies a `FillConfig`) for the
         flanks when the design is shorter than the oracle's input window; it
-        defaults to the same seeded preset the CLI uses. ``None`` leaves the
+        defaults to the same seeded preset the CLI uses. `None` leaves the
         engine's padding in place for full-window designs. Short designs require
         an explicit fill so entropy-based padding cannot undermine recorded identity.
-        A supplied fill with no seed inherits the run's recorded seed. ``record_fill_context`` writes
+        A supplied fill with no seed inherits the run's recorded seed. `record_fill_context` writes
         those flanks into the record, which is what lets
-        :meth:`~regrex.api.generation.GenerationResult.predict` replay the
+        [`predict()`][regrex.api.generation.GenerationResult.predict] replay the
         oracle's exact input rather than draw new flanks under the same strategy.
         It is off by default because the window is the largest thing a run can
         write; it needs a fill that stays fixed for the run, which the default
         preset is.
 
-        ``ledidi`` passes further Ledidi parameters through (``max_iter``,
-        ``lr``, ``batch_size``, ``input_loss``, ``output_loss``, …); a loss may
-        be a ``loss/`` preset name. Keys this API already owns under another name
-        are rejected rather than silently overridden.
+        `method` selects `"ledidi"` (default) or `"gradabeam"`.
+        `max_iter` bounds the selected optimizer's native iterations; a Ledidi
+        step and a GrAdaBeam round are different units of work. `device` selects
+        execution hardware; null selects automatically at execution. Omitted
+        controls use the method's Hydra preset defaults. `overrides` applies
+        Hydra settings at `generator.max_iter`, `generator.device` or
+        `generator.method_params.*`. Supplying a field both by argument/mapping
+        and override is an error. Scientific inputs must use named arguments.
+
+        `method_params` also accepts programmatic options or live Python losses:
+        for example `lr` for Ledidi, or `beam_size` and `max_rollout_len`
+        for GrAdaBeam. Ledidi losses may be `loss/` preset names; its input
+        diagnostics default to the CLI's `l1` preset. GrAdaBeam
+        requires an objective, a recorded seed and fixed deterministic CNN
+        evaluation. It retains up to `n_candidates` beam members, so that
+        number cannot exceed `beam_size`. Both methods return the same
+        recorded result with ranked losses, edits and scalar loss history.
+
+        `max_edits` is an integer substitution cap against the original
+        sequence; supply it or `max_edit_fraction`, never both. Repeatedly
+        changing one position counts once; reverting it removes that edit.
+        Keys this API already owns are rejected in `method_params`.
+
+        `upload_sequences` is this run's consent to upload its sequence files
+        as the `designed_sequences` artifact to a W&B run the caller started.
+        It is off by default: an active W&B run receives losses, edit counts,
+        composition statistics, prediction heatmaps and tables, and the sequences
+        stay in `output_dir`. It is recorded but not part of the run identity,
+        and neither `to_yaml()` nor `from_yaml()` carries it to a replay.
 
         Raises:
             TypeError: An argument of the wrong kind.
             ValueError: An unknown track or preset name, a window outside the
-                design, an invalid edit fraction, or a ``ledidi`` key this API owns.
+                design, an invalid edit fraction, or a `method_params` key this API owns.
             RuntimeError: A Model that is only a declaration, with no live module.
         """
         from regrex.data.inputs.base import BaseSequenceData
@@ -255,6 +284,7 @@ class Generation:
         # Not part of the composed config, so it stays out of the run identity: a
         # design is the same design whether or not its flanks were written down.
         self._record_fill_context = bool(record_fill_context)
+        self._upload_sequences = checked_upload_sequences(upload_sequences)
 
         oracle_tracks = [oracle_track_names(module, species) for module in self._models]
         scope = _required_off_target(off_target, objective=self._objective)
@@ -268,27 +298,54 @@ class Generation:
 
         validate_objective_scope(self._objective, target_configs, oracle_tracks)
 
-        extra = _checked_ledidi(ledidi)
+        configured = compose_method(
+            method,
+            max_iter=max_iter,
+            device=device,
+            parameters=_checked_method_params(method_params),
+            overrides=overrides,
+            owned_parameters=OWNED_METHOD_KEYS,
+            context=context,
+        )
+        extra = dict(configured["method_params"])
         named_losses = {name: extra.pop(name, None) for name in ("input_loss", "output_loss")}
+        adapter = method_adapter(method)
+        if named_losses["input_loss"] is None and adapter.default_input_loss is not None:
+            named_losses["input_loss"] = adapter.default_input_loss
         self._live |= {
-            f"ledidi[{name!r}]"
+            f"method_params[{name!r}]"
             for name, value in named_losses.items()
-            if value is not None and not isinstance(value, str)
+            if value is not None and not isinstance(value, (str, Mapping))
         }
-        self._ledidi_params = build_ledidi_params(
+        self._replay_components.update(
+            {name: deepcopy(value) for name, value in named_losses.items() if isinstance(value, Mapping)}
+        )
+        self._method_params = build_method_params(
+            method=method,
             design_window=design_window,
             design_length=sequences.input_length,
             n_candidates=_checked_candidates(n_candidates),
             trajectory=trajectory,
-            input_loss=resolve_loss(named_losses["input_loss"], context=context),
-            output_loss=resolve_loss(named_losses["output_loss"], context=context),
-            device=None,
+            input_loss=(
+                hydra.utils.instantiate(named_losses["input_loss"])
+                if isinstance(named_losses["input_loss"], Mapping)
+                else resolve_loss(named_losses["input_loss"], context=context)
+            ),
+            output_loss=(
+                hydra.utils.instantiate(named_losses["output_loss"])
+                if isinstance(named_losses["output_loss"], Mapping)
+                else resolve_loss(named_losses["output_loss"], context=context)
+            ),
             extra=extra,
         )
 
         self._config = generation_config(
+            method=method,
+            max_iter=configured["max_iter"],
+            device=configured["device"],
+            max_edits=max_edits,
             target_configs=target_configs,
-            ledidi_params=self._ledidi_params,
+            method_params=self._method_params,
             objective=objective if isinstance(objective, str) else None,
             stated={
                 **{name: value for name, value in named_losses.items() if isinstance(value, str)},
@@ -301,6 +358,7 @@ class Generation:
             output_dir=str(self._output_dir),
             max_edit_fraction=_checked_edit_fraction(max_edit_fraction),
             model_context=composed_settings(
+                method=method,
                 models=self._models,
                 target_configs=target_configs,
                 objective=self._stated_objective,
@@ -312,6 +370,7 @@ class Generation:
         )
 
         self._config["record_fill_context"] = self._record_fill_context
+        self._config["upload_sequences"] = self._upload_sequences
         self._config["hydra"] = {"searchpath": self._context.searchpath()}
 
     # ----------------------------------------------------------------- #
@@ -321,7 +380,7 @@ class Generation:
     def preview(self) -> DictConfig:
         """Return the composed run as a read-only config; nothing is built or written.
 
-        This is the same document ``run()`` records as ``generation.yaml``, so
+        This is the same document `run()` records as `generation.yaml`, so
         what a preview shows is what the run will say it was. Live objects (a
         resolved objective, a loss module) appear as the descriptor the record
         stores for them, never as a memory address.
@@ -332,14 +391,14 @@ class Generation:
         """Write this run as CLI generation YAML; fail naming every input YAML cannot replay.
 
         The file is the CLI's primary config, and designs the same sequence again in
-        a fresh process::
+        a fresh process:
 
-            python regrex/generate.py --config-dir <dir> --config-name <name>
+            regrex-generate --config-dir <dir> --config-name <name>
 
-        It names the objective, the losses and a named fill in ``defaults`` so they
-        compose from the same ``conf/`` groups the Python call used, records the
-        caller's config directories in ``hydra.searchpath``, and writes the oracle,
-        the starting sequence and the Ledidi settings inline. :meth:`from_yaml`
+        It names the objective, the losses and a named fill in `defaults` so they
+        compose from the same `conf/` groups the Python call used, records the
+        caller's config directories in `hydra.searchpath`, and writes the oracle,
+        the starting sequence and optimizer settings inline. `from_yaml()`
         reads it back, so the same file replays either way.
 
         A borrowed live module, a live objective or loss, and a tensor-valued Ledidi
@@ -388,36 +447,40 @@ class Generation:
                 replay = state.replay()
                 if replay.recipe is None:
                     blockers.append(f"oracle {index} cannot replay its current weights: {replay.reason}")
-        for name, value in sorted(self._ledidi_params.items()):
+        for name, value in sorted(self._method_params.items()):
             if isinstance(value, torch.Tensor) or isinstance(value, np.ndarray):
                 blockers.append(
-                    f"ledidi[{name!r}] is a {type(value).__name__}, which a config records as a digest of "
+                    f"method_params[{name!r}] is a {type(value).__name__}, which a config records as a digest of "
                     "its contents rather than its values; a replay would read that digest back as a string."
                 )
         return blockers
 
     def _cli_document(self) -> dict[str, Any]:
-        """This run in the layout ``regrex/generate.py`` composes."""
+        """This run in the layout `regrex/generate.py` composes."""
         stated = dict(self._config.get("stated") or {})
         defaults: list[Any] = []
         if isinstance(self._stated_objective, str):
             defaults.append({"generation_objective@generator.generation_objective": self._stated_objective})
         for name in ("input_loss", "output_loss"):
             if isinstance(stated.get(name), str):
-                defaults.append({f"loss@generator.ledidi_params.{name}": stated[name]})
+                defaults.append({f"loss@generator.method_params.{name}": stated[name]})
         if isinstance(stated.get("fill"), str):
             defaults.append({"fill": stated["fill"]})
         defaults.append("_self_")
 
-        ledidi = {
+        method_params = {
             name: value
-            for name, value in self._ledidi_params.items()
+            for name, value in self._method_params.items()
             if name not in ("input_loss", "output_loss") or not isinstance(stated.get(name), str)
         }
         generator: dict[str, Any] = {
-            "_target_": "regrex.generating.generator.LedidiGenerator",
+            "_target_": "regrex.generating.generator.SequenceGenerator",
+            "method": self._config["method"],
+            "max_iter": self._config["max_iter"],
+            "device": self._config["device"],
+            "max_edits": self._config["max_edits"],
             "target_configs": [_as_config(dict(config)) for config in self._config["target_configs"]],
-            "ledidi_params": _as_config(ledidi),
+            "method_params": _as_config(method_params),
             "hard_edit_budget_fraction": self._config["hard_edit_budget_fraction"],
             "record_fill_context": self._record_fill_context,
             "output_path": "${hydra:runtime.output_dir}/generated_sequences",
@@ -426,7 +489,7 @@ class Generation:
             if name == "objective":
                 generator["generation_objective"] = deepcopy(recipe)
             else:
-                generator["ledidi_params"][name] = deepcopy(recipe)
+                generator["method_params"][name] = deepcopy(recipe)
         models = [
             _oracle_config(declaration, module)
             for declaration, module in zip(self._declarations, self._models, strict=True)
@@ -479,15 +542,17 @@ class Generation:
         sequences: BaseSequenceData,
         output_dir: str | Path | None = None,
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
+        upload_sequences: bool = False,
     ) -> Generation:
         """Compose the run a settings file describes, against a supplied oracle and start.
 
         The oracle and the starting sequence are not in the file, so both are
         required: a file cannot carry a live module, and silently rebuilding one
-        from a name would not be the same oracle. ``output_dir`` defaults to
-        a fresh directory, so replay preserves the source run.
+        from a name would not be the same oracle. `output_dir` defaults to
+        a fresh directory, so replay preserves the source run. `upload_sequences`
+        is the replay's own consent; a recorded run's consent is never inherited.
 
-        Reads the file written by :meth:`to_yaml` or the ``generation.yaml`` a
+        Reads the file written by `to_yaml()` or the `generation.yaml` a
         run records.
 
         Raises:
@@ -514,7 +579,7 @@ class Generation:
         # An unrun CLI job has no settings block: the run composes one. What the
         # block would have said is in the job itself, said the CLI's way.
         settings = document.get(SETTINGS_KEY) or _settings_of_a_job(document, targets)
-        executed = "ledidi_params" in settings
+        executed = "method_params" in settings
         chosen = _job_defaults(document)
         declared_packages = {key.partition("@")[2] for key in chosen}
         recorded_input = settings.get("input", {})
@@ -550,66 +615,55 @@ class Generation:
             )
         from regrex.generating._composition import validate_replay_queries
 
-        validate_replay_queries(settings, targets)
         first_query = (settings.get("oracles") or [{"settings": oracle_settings(targets[0])}])[0].get("settings", {})
-        recorded = dict((settings if executed else source).get("ledidi_params") or {})
+        on_target = validate_replay_queries(
+            settings,
+            targets,
+            oracle_tracks=[
+                oracle_track_names(_as_module(entry), first_query.get("species")) for entry in _as_sequence(model)
+            ],
+        )
+        recorded = dict((settings if executed else source).get("method_params") or {})
         if recorded.get("initial_weights") is not None:
             _fail(
                 "Recorded initial_weights cannot be replayed without their tensor type and values. Pass the tensor to Generation directly."
             )
         stated = dict(document.get("stated") or {})
-        # Composed values that cannot be read back: the losses became live modules
-        # the record stores as descriptors, and the window became its complement.
-        # `stated` carries what the caller said, so those come from there.
-        ledidi = {key: value for key, value in recorded.items() if key not in _OWNED_LEDIDI_KEYS}
-        for name in ("input_loss", "output_loss"):
-            written = ledidi.pop(name, None)
-            named = chosen.get(f"loss@generator.ledidi_params.{name}")
-            if executed:
-                if written is not None:
-                    ledidi[name] = written
-            elif name in stated:
-                ledidi[name] = stated[name]
-            elif named is not None:
-                ledidi[name] = named
-            elif written is not None:
-                ledidi[name] = written
+        method_name = settings.get("method", source.get("method", "ledidi"))
         objective_recipe = None
         objective = settings.get("objective")
-        if executed and isinstance(objective, Mapping):
-            objective_recipe = _executed_module_recipe(objective, path)
-            objective = _replayable_setting("generation_objective", objective_recipe, path)
-            # The engine prepares this derived loss against the replay's baseline.
-            prepared_loss = ledidi.pop("output_loss", None)
-            if isinstance(prepared_loss, Mapping) and prepared_loss.get("state"):
-                _fail(f"{path} records objective weights as digests; supply the original objective explicitly.")
+        # An executed record describes the objective that ranked its candidates, and
+        # recorded the loss derived from it; the method reads its parameters back
+        # knowing that, so the replay prepares its own derived loss.
+        prepared_objective = executed and isinstance(objective, Mapping)
+        if prepared_objective:
+            objective_recipe = executed_module_recipe(objective, path)
+            objective = replayable_setting("generation_objective", objective_recipe, path)
         elif not isinstance(objective, str) and isinstance(source.get("generation_objective"), Mapping):
             objective_recipe = deepcopy(source["generation_objective"])
-            objective = _replayable_setting("generation_objective", objective_recipe, path)
+            objective = replayable_setting("generation_objective", objective_recipe, path)
         else:
-            objective = _replayable_objective(objective, path)
-        if executed:
-            for name in ("input_loss", "output_loss"):
-                if isinstance(ledidi.get(name), Mapping):
-                    ledidi[name] = _executed_module_recipe(ledidi[name], path)
-        loss_recipes = {
-            name: deepcopy(value)
-            for name, value in ledidi.items()
-            if name in ("input_loss", "output_loss") and isinstance(value, Mapping) and "_target_" in value
-        }
-        ledidi = {name: _replayable_setting(f"ledidi[{name!r}]", value, path) for name, value in ledidi.items()}
+            objective = replayable_objective(objective, path)
+        method_params, loss_recipes = method_adapter(method_name).replay_parameters(
+            recorded,
+            stated=stated,
+            chosen=chosen,
+            executed=executed,
+            prepared_objective=prepared_objective,
+            path=path,
+        )
         window = None if executed else stated.get("design_window")
         if window is None:
             # A CLI job states the window as the positions it froze, which is what
             # the engine takes. Reading only `stated` dropped it, and the replay
             # designed the whole sequence where the run had designed a window.
-            window = _window_from_frozen(recorded.get("input_mask"), sequences.input_length)
+            window = window_from_frozen(recorded.get("input_mask"), sequences.input_length)
 
         replay = cls(
             model=model,
             sequences=sequences,
             sequence_index=sequence_index,
-            on_target=settings.get("on_target") or targets[0].get("target_names") or [],
+            on_target=on_target,
             # Absent from the record means the run stated none, not that "all" is safe.
             off_target=settings.get("off_target", _OMITTED),
             objective=objective,
@@ -620,19 +674,24 @@ class Generation:
             max_edit_fraction=(settings if executed else source).get(
                 "hard_edit_budget_fraction", document.get("hard_edit_budget_fraction")
             ),
+            method=method_name,
+            max_iter=(settings if executed else source).get("max_iter", _OMITTED),
+            device=(settings if executed else source).get("device", _OMITTED),
+            max_edits=(settings if executed else source).get("max_edits"),
             n_candidates=recorded.get("n_samples"),
             seed=settings.get("randomness", {}).get("seed") if executed else document.get("seed"),
             trajectory=recorded.get("trajectory_interval"),
             fill=_recorded_fill(settings) or _stated_fill(stated, chosen),
             species=first_query.get("species"),
-            ledidi=ledidi,
+            method_params=method_params,
+            upload_sequences=upload_sequences,
         )
         # Only declarations validated and instantiated above may be re-exported.
         # Arbitrary caller-supplied live objects remain non-exportable.
         for name, recipe in loss_recipes.items():
             replay._replay_components[name] = recipe
-            replay._config["ledidi_params"][name] = deepcopy(recipe)
-            replay._live.discard(f"ledidi[{name!r}]")
+            replay._config["method_params"][name] = deepcopy(recipe)
+            replay._live.discard(f"method_params[{name!r}]")
         if objective_recipe is not None:
             replay._replay_components["objective"] = deepcopy(objective_recipe)
             replay._config["generation_objective"] = deepcopy(objective_recipe)
@@ -646,12 +705,12 @@ class Generation:
     def run(self) -> GenerationResult:
         """Design the sequences and return the run as it was recorded.
 
-        Runs the CLI's own core (``LedidiGenerator.generate()``) and then reads
-        the record back from ``output_dir``, so the returned result is the one a
-        later ``GenerationResult.open`` gives: the API cannot report a candidate
+        Runs the CLI's own core (`SequenceGenerator.generate()`) and then reads
+        the record back from `output_dir`, so the returned result is the one a
+        later `GenerationResult.open` gives: the API cannot report a candidate
         the run did not durably write.
 
-        A ``seed`` is applied to the global generators before optimization, since
+        A `seed` is applied to the global generators before optimization, since
         drawing candidates consumes the global torch RNG.
 
         Raises:
@@ -679,22 +738,27 @@ class Generation:
     def _design(self) -> GenerationResult:
         """Build the engine and run it, with the caller's state already protected."""
         from regrex.data.inputs.sequences import SequenceDataProvider
-        from regrex.generating.generator import LedidiGenerator
+        from regrex.generating.generator import SequenceGenerator
 
         # The oracle belongs to the caller. Design freezes it — the generator's own
         # constructor is already one of the places that does — and a Model left in
         # eval with no gradients cannot be trained afterwards, with nothing in the
         # later failure pointing back at the design that caused it.
-        generator = LedidiGenerator(
+        generator = SequenceGenerator(
             models=self._models,
             sequence_provider=SequenceDataProvider(self._sequences, index=self._index),
             target_configs=[dict(config) for config in self._config["target_configs"]],
-            ledidi_params=dict(self._ledidi_params),
+            method=self._config["method"],
+            max_iter=self._config["max_iter"],
+            device=self._config["device"],
+            method_params=dict(self._method_params),
+            max_edits=self._config["max_edits"],
             output_path=str(self._output_dir),
             generation_objective=self._objective,
             hard_edit_budget_fraction=self._config["hard_edit_budget_fraction"],
             record_fill_context=self._record_fill_context,
             seed=self._config["seed"],
+            upload_sequences=self._upload_sequences,
         )
         generator.run_config = self._config
         generator.generate()
@@ -703,13 +767,14 @@ class Generation:
     def _refresh_model_context(self) -> None:
         """Re-read the borrowed oracles immediately before they run.
 
-        The caller keeps their model between constructing a ``Generation`` and
+        The caller keeps their model between constructing a `Generation` and
         running it, and anything they do to it in between — load a checkpoint,
         fine-tune a layer — is what the run will actually use. Fingerprinting only
         at construction recorded the model that *was* there, so the record named
         one oracle while the design was made by another.
         """
         refreshed = composed_settings(
+            method=self._config["method"],
             models=self._models,
             target_configs=self._config.get("target_configs", []),
             objective=self._stated_objective,
@@ -736,10 +801,10 @@ def _as_sequence(model: Any) -> list[Any]:
 def _as_config(value: Any) -> Any:
     """Describe *value* so Hydra rebuilds it, rather than describing what it is.
 
-    A dataclass the caller built — a ``FillConfig``, say — has no preset name, but
+    A dataclass the caller built — a `FillConfig`, say — has no preset name, but
     it does have a constructor and fields, so a config can name both. Anything the
     record would turn into a descriptor string instead is refused before this, by
-    :meth:`Generation._export_blockers`.
+    `Generation._export_blockers()`.
     """
     from dataclasses import fields, is_dataclass
 
@@ -758,7 +823,7 @@ def _as_config(value: Any) -> Any:
 
 
 def _oracle_config(declaration: Mapping[str, Any] | None, module: BaseModel) -> dict[str, Any]:
-    """The ``model`` config that loads one oracle's own weights back.
+    """The `model` config that loads one oracle's own weights back.
 
     The architecture is read from the checkpoint, so one target serves every model
     class; rebuilding the architecture from a config instead would give the right
@@ -778,9 +843,9 @@ def _oracle_config(declaration: Mapping[str, Any] | None, module: BaseModel) -> 
 
 
 def _declaration_of(entry: Any) -> dict[str, Any] | None:
-    """What a supplied ``regrex.Model`` says about where its weights came from.
+    """What a supplied `regrex.Model` says about where its weights came from.
 
-    ``None`` for a bare module, which declares nothing: it is a live object the
+    `None` for a bare module, which declares nothing: it is a live object the
     caller assembled, and inventing provenance for it would be worse than saying
     there is none.
     """
@@ -797,7 +862,7 @@ def _declaration_of(entry: Any) -> dict[str, Any] | None:
 
 
 def _as_module(entry: Any) -> BaseModel:
-    """Return the live module behind a ``regrex.Model``, or the module itself."""
+    """Return the live module behind a `regrex.Model`, or the module itself."""
     from regrex.api.model import Model as PublicModel
 
     if isinstance(entry, PublicModel):
@@ -865,39 +930,16 @@ def _required_off_target(
     raise AssertionError("unreachable")  # pragma: no cover - _fail always raises
 
 
-def _window_from_frozen(frozen: Any, design_length: int) -> tuple[int, int] | None:
-    """Recover the design window a run froze everything outside of.
-
-    ``design_window`` and ``input_mask`` are the same statement from either end, and
-    only one of them survives into a CLI job. All-editable masks become ``None``;
-    masks with no editable positions or several editable stretches are refused
-    because the public constructor cannot represent them as one window.
-    """
-    if frozen is None:
-        return None
-    from regrex.generating.generator import LedidiGenerator
-
-    positions = set(LedidiGenerator._resolve_input_mask(frozen))
-    if any(index < 0 or index >= design_length for index in positions):
-        _fail("Recorded input_mask contains positions outside the supplied sequence.")
-    free = sorted(set(range(design_length)) - positions)
-    if len(free) == design_length:
-        return None
-    if not free or free != list(range(free[0], free[-1] + 1)):
-        _fail("Recorded input_mask cannot be represented by one design_window. Replay this job through the CLI.")
-    return free[0], free[-1]
-
-
 def _stated_fill(stated: Mapping[str, Any], chosen: Mapping[str, str]) -> Any:
     """The fill preset the caller named, from a settings file or a CLI job's defaults."""
     return stated.get("fill") or chosen.get("fill")
 
 
 def _job_defaults(document: Mapping[str, Any]) -> dict[str, str]:
-    """The preset each group is set to in a CLI job's ``defaults`` list.
+    """The preset each group is set to in a CLI job's `defaults` list.
 
     A job names its objective, its losses and its fill there rather than writing
-    them out, because that is how they compose from ``conf/``. Reading only the
+    them out, because that is how they compose from `conf/`. Reading only the
     nodes therefore found no loss at all and replayed the run without one.
     """
     chosen: dict[str, str] = {}
@@ -945,87 +987,6 @@ def _recorded_fill(settings: Mapping[str, Any]) -> Any:
     return FillConfig(**{str(key): value for key, value in recorded.items() if key != "_target_"})
 
 
-def _replayable_setting(label: str, value: Any, path: str | Path) -> Any:
-    """Return a recorded Ledidi setting as the value it was, or refuse to invent one.
-
-    A record describes what it cannot store: a live loss module becomes a type
-    descriptor and a tensor becomes a digest of its contents. Reading either back as
-    the string it is spelled with handed Ledidi a name where it expected a module or
-    a tensor, so the replay ran under settings the original run never used.
-    """
-    if isinstance(value, Mapping) and "_target_" in value:
-        import hydra
-
-        if "state" in value:
-            _fail(
-                f"{path} records {label} as a module carrying weights, which the record stores as digests "
-                "rather than values; rebuilding it from the file would give the same class with different "
-                "numbers. Pass it to Generation(...) yourself."
-            )
-        return hydra.utils.instantiate(OmegaConf.create(dict(value)))
-    if isinstance(value, str) and value.startswith("<") and value.endswith(">"):
-        _fail(
-            f"{path} records {label} as {value}, which describes what the setting was rather than "
-            "holding it: the run was given a live object or a tensor there, and a file cannot carry "
-            "one. Pass it to Generation(...) yourself, or re-run the design with a preset name."
-        )
-    return value
-
-
-def _executed_module_recipe(descriptor: Mapping[str, Any], path: str | Path) -> dict[str, Any]:
-    """Rebuild constructor settings only when they reproduce the executed module.
-
-    Module descriptors also contain derived attributes (such as component names)
-    and ModuleList children. They are evidence, not Hydra constructor recipes.
-    Verifying the reconstructed structure prevents silently dropping semantics.
-    """
-    import hydra
-
-    from regrex.generating._record import module_structure
-
-    def recipe(value: Any) -> Any:
-        if not isinstance(value, Mapping) or "_target_" not in value:
-            return value
-        if "state" in value:
-            _fail(f"{path} records module weights as digests; supply the original module explicitly.")
-        cls = hydra.utils.get_class(value["_target_"])
-        if cls is torch.nn.ModuleList:
-            return [recipe(value[str(index)]) for index in range(len(value) - 1)]
-        parameters = inspect.signature(cls).parameters
-        return {
-            "_target_": value["_target_"],
-            **{key: recipe(item) for key, item in value.items() if key in parameters and key != "self"},
-        }
-
-    config = recipe(descriptor)
-    rebuilt = _replayable_setting("executed module", config, path)
-    if not isinstance(rebuilt, torch.nn.Module) or module_structure(rebuilt) != dict(descriptor):
-        _fail(
-            f"{path} cannot reconstruct the executed module from its recorded constructor settings; supply it explicitly."
-        )
-    return config
-
-
-def _replayable_objective(recorded: Any, path: str | Path) -> str | None:
-    """Return the objective preset a settings file names, refusing a described one.
-
-    A run composed with a live objective records what that objective computes, not
-    a name that could rebuild it. Composing from such a file used to drop it
-    silently, producing a run scored by nothing at all.
-
-    Raises:
-        ValueError: The file describes a live objective instead of naming a preset.
-    """
-    if recorded is None or isinstance(recorded, str):
-        return recorded
-    _fail(
-        f"{path} records an objective that was given as a live object, so this file cannot compose "
-        "the run it came from. Re-run the design with a generation_objective/ preset name, or build "
-        "the objective yourself and pass it to Generation(...)."
-    )
-    raise AssertionError("unreachable")  # pragma: no cover - _fail always raises
-
-
 def _checked_objective(objective: object) -> WeightedCompositeObjective:
     """Confirm a supplied objective is one the generator can actually score with.
 
@@ -1034,7 +995,7 @@ def _checked_objective(objective: object) -> WeightedCompositeObjective:
 
     An objective is required. The engine needs one to turn named tracks into
     targets, so omitting it was accepted at construction and then failed in the
-    middle of the run with ``target_names requires generation_objective`` — a
+    middle of the run with `target_names requires generation_objective` — a
     message about an argument this API never asks for.
     """
     if objective is None:
@@ -1069,27 +1030,29 @@ def _checked_edit_fraction(max_edit_fraction: float | None) -> float | None:
     return validate_edit_fraction(max_edit_fraction, "max_edit_fraction")
 
 
-def _checked_ledidi(ledidi: Mapping[str, Any] | None) -> dict[str, Any]:
-    """Copy *ledidi* through, rejecting keys this API already owns under another name."""
-    if ledidi is None:
+def _checked_method_params(method_params: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Copy method parameters through, rejecting keys this API already owns under another name."""
+    if method_params is None:
         return {}
-    supplied: Any = OmegaConf.to_container(ledidi, resolve=True) if isinstance(ledidi, DictConfig) else ledidi
+    supplied: Any = (
+        OmegaConf.to_container(method_params, resolve=True) if isinstance(method_params, DictConfig) else method_params
+    )
     if not isinstance(supplied, Mapping):
-        _fail(f"ledidi must be a mapping of Ledidi parameters, got {type(supplied).__name__}.", TypeError)
+        _fail(f"method_params must be a mapping of optimizer parameters, got {type(supplied).__name__}.", TypeError)
 
     extra = {name: _snapshot(value) for name, value in supplied.items()}
-    for owned, argument in _OWNED_LEDIDI_KEYS.items():
+    for owned, argument in OWNED_METHOD_KEYS.items():
         if owned in extra:
             instead = f"Use {argument} instead." if argument else "It is always on, so the run keeps its history."
-            _fail(f"ledidi[{owned!r}] is set by this API. {instead}")
+            _fail(f"method_params[{owned!r}] is set by this API. {instead}")
     return extra
 
 
 def _snapshot(value: Any) -> Any:
     """Copy array data the caller keeps a reference to.
 
-    ``preview()`` says what the run will do, and these settings decide it. A tensor
-    passed as ``initial_weights`` stayed the caller's object, so editing it after
+    `preview()` says what the run will do, and these settings decide it. A tensor
+    passed as `initial_weights` stayed the caller's object, so editing it after
     construction silently changed what an already-composed Generation would run —
     and what its preview had already reported. Live collaborators the API is
     documented to borrow, the oracle above all, are deliberately not copied.

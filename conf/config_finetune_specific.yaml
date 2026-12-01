@@ -9,13 +9,13 @@
 # Workflow:
 #   1. Build the zarr in peak-regression mode with `zarr_build.py` (scalar target).
 #   2. Pretrain a DilatedCNN on all peaks with `config_train.yaml`.
-#   3. Compute `is_specific` once:
-#         uv run python scripts/compute_specificity.py \
-#             preprocess=specificity \
-#             preprocess.zarr_root=/path/to/dataset.zarr \
-#             preprocess.species='[mouse]'
+#   3. In Python, save the specificity filter on the full stored mouse species:
+#         from regrex import Data
+#         mouse = Data("/path/to/dataset.zarr").select(species="mouse")
+#         mouse.compute_specificity(persist=True)
+#      With persist=False the scores are returned but the filter is not saved.
 #   4. Fine-tune on specific peaks:
-#         uv run python regrex/train.py --config-name config_finetune_specific \
+#         uv run regrex-train --config-name config_finetune_specific \
 #             name=my_specific_finetune \
 #             data.zarr_root=/path/to/dataset.zarr \
 #             finetuning.pretrained_model.name=/path/to/model.ckpt
@@ -33,7 +33,7 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2301
+seed: 42
 
 mode: ${data.mode}
 name: ???

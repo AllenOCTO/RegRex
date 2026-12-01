@@ -5,7 +5,7 @@
 # entry in `manifest.entries`; an entry may override any of them.
 #
 # Run:
-#   uv run python regrex/evaluate.py eval=example_validated_enhancer
+#   uv run regrex-evaluate eval=example_validated_enhancer
 #
 # Scaffold a single-entry stub from a CSV (fills target_to_track with nulls to edit),
 # then set `model` and add more entries by hand to compare models:
@@ -39,10 +39,15 @@ manifest:
   # ...or read pre-extracted sequences from a column instead of `fasta`:
   # sequence_column: enhancer_sequence
 
-  # Compare models fairly when they predict different cell-type sets: score every
-  # model only on the intersection of cell types it has, restricting both the
-  # scored rows and the ranking candidate set so metrics are comparable. A mapped
-  # track a model lacks is dropped (warning) instead of raising.
+  # Matched comparison: every entry with the same `cohort` is scored only on the
+  # enhancer IDs all of them retain, so the metrics describe one population.
+  # Entries without `cohort` are independent jobs and keep their own rows.
+  cohort: motor_cortex_models
+
+  # Compare the cohort's models fairly when they predict different cell-type sets:
+  # score every member only on the intersection of cell types it has, restricting
+  # both the scored rows and the ranking candidate set so metrics are comparable.
+  # A mapped track a model lacks is dropped (warning) instead of raising.
   restrict_to_shared_targets: true
 
   # Experimental hit class -> enables the per-row `is_positive` flag and AUROC.

@@ -26,7 +26,7 @@ def validate_data_requirements(
     Unknown kind is allowed unless the task needs it. Unknown strand is allowed unless
     RC has positive probability. Stranded RC additionally needs task permission and a
     reciprocal pairing that exchanges opposite strands (unstranded tracks pair to themselves).
-    Geometry and pairing-index validation remain owned by ``ReverseComplement.validate``.
+    Geometry and pairing-index validation remain owned by `ReverseComplement.validate`.
     """
     requires = _requires(cfg, "training")
     if requires is not None:
@@ -38,7 +38,7 @@ def validate_data_requirements(
     infos = {info.name: info for info in open_dataset(datamodule.zarr_root).species}
     for species, dataset in datasets.items():
         info = infos[species]
-        tracks = dataset._tracks_ref.read()
+        tracks = dataset.tracks
         strands = None if info.strand_variable is None else tracks[info.strand_variable].tolist()
         stranded = None if strands is None else any(value != "." for value in strands)
         metadata = info.target_metadata.get(dataset.target_array, {})
@@ -46,7 +46,7 @@ def validate_data_requirements(
         target: TargetFacts = {
             "kind": cast(str | None, metadata.get("kind")),
             "output_bins": dataset.targets.shape[1],
-            "num_tracks": dataset.targets.shape[2],
+            "num_tracks": len(dataset.celltype_names),
         }
         if "class_order" in metadata:
             target["class_order"] = list(cast(Sequence[str], metadata["class_order"]))

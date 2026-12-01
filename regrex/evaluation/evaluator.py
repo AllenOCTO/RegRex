@@ -4,7 +4,9 @@ Iterates over manifest entries, loads models and data, runs predictions,
 computes metrics, and produces a tidy results DataFrame.
 """
 
-from dataclasses import dataclass
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import cast
 
@@ -13,14 +15,16 @@ import pandas as pd
 import torch
 from hydra.errors import HydraException
 from hydra.utils import instantiate
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 from regrex._config import _compose_config, _config_root
+from regrex.evaluation.accessibility import write_accessibility_report
 from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
     ValidatedEnhancerEntry,
     load_table,
+    validate_validated_enhancer_cohorts,
     validate_validated_enhancer_entry,
 )
 from regrex.evaluation.metrics_registry import (
@@ -30,6 +34,7 @@ from regrex.evaluation.metrics_registry import (
 )
 from regrex.evaluation.predictor import (
     PredBundle,
+    _resolve_prediction_routes,
     inverse_transform_bundle,
     predict_and_cache,
     resolve_inverse_transform,
@@ -37,9 +42,11 @@ from regrex.evaluation.predictor import (
 from regrex.evaluation.score_source import build_score_source
 from regrex.evaluation.validated_enhancers import (
     ValidatedEnhancerResult,
+    entry_plot_subdirs,
     finalize_validated_enhancer_entry,
     score_validated_enhancer_entry,
     supported_labels,
+    validate_cohort_enhancer_ids,
 )
 from regrex.models import load_model
 from regrex.utils.logger import setup_logger
@@ -51,7 +58,7 @@ logger = setup_logger(__name__)
 class EvaluationResults:
     """Combined output of a unified evaluation run.
 
-    Holds whichever per-mode results the manifest produced; a field is ``None``
+    Holds whichever per-mode results the manifest produced; a field is `None`
     when the manifest contained no entries of that type.
 
     Args:
@@ -63,14 +70,23 @@ class EvaluationResults:
     validated_enhancer: ValidatedEnhancerResult | None = None
 
 
-def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = None) -> DictConfig:
+def _resolve_data_config(
+    dataset_name: str,
+    seed: int,
+    datamodule: str | None = None,
+    *,
+    data_overrides: Mapping[str, object] | None = None,
+) -> DictConfig:
     """Compose a dataset and its explicit loading preset without changing Hydra state.
 
     Args:
-        dataset_name: Name matching a YAML file under ``conf/data/``.
+        dataset_name: Name of a `conf/data/*` config.
         seed: Random seed to interpolate into the config.
-        datamodule: Loading preset from ``conf/datamodule/``. Required for dataset-only
+        datamodule: Loading preset from `conf/datamodule/`. Required for dataset-only
             configs; omit when the data config already defines a complete datamodule.
+        data_overrides: Entry-specific data settings merged into the composed `data` node
+            before its interpolations resolve, so a derived setting such as
+            `${data.batch_size}` sees the overridden value.
 
     Returns:
         Resolved DictConfig for the data module.
@@ -105,6 +121,10 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
             msg = f"data={dataset_name} requires an explicit datamodule loading selector."
         logger.error(msg)
         raise ValueError(msg)
+    if data_overrides:
+        # Entry overrides may add datamodule parameters the preset leaves at their defaults.
+        with open_dict(cfg):
+            cfg.merge_with({"data": dict(data_overrides)})
     resolved = OmegaConf.to_container(cfg.data, resolve=True)
     return cast(DictConfig, OmegaConf.create(resolved))
 
@@ -112,6 +132,39 @@ def _resolve_data_config(dataset_name: str, seed: int, datamodule: str | None = 
 #: Value of the ``reporting_space`` result column for each space metrics can be computed in.
 MODEL_SPACE = "model"
 COVERAGE_SPACE = "coverage"
+
+
+def _eval_track_indices(target_names: Sequence[str], eval_tracks: list[str], species: str | None) -> list[int]:
+    """Resolve an ordered panel without guessing among missing or duplicate model names."""
+    counts = Counter(target_names)
+    missing = [name for name in eval_tracks if counts[name] == 0]
+    if missing:
+        msg = f"Unknown eval_tracks for species {species!r}: {missing}; use names from the model's target_names."
+        logger.error(msg)
+        raise ValueError(msg)
+    ambiguous = [name for name in eval_tracks if counts[name] > 1]
+    if ambiguous:
+        msg = f"eval_tracks are ambiguous for species {species!r}: duplicate model target names {ambiguous}."
+        logger.error(msg)
+        raise ValueError(msg)
+    positions = {name: index for index, name in enumerate(target_names)}
+    return [positions[name] for name in eval_tracks]
+
+
+def _select_eval_tracks(bundle: PredBundle, eval_tracks: list[str] | None) -> PredBundle:
+    """Select the same track panel from every view without altering the cached bundle."""
+    if eval_tracks is None:
+        return bundle
+    indices = _eval_track_indices(bundle.target_names, eval_tracks, bundle.species)
+    return replace(
+        bundle,
+        preds=bundle.preds[..., indices],
+        targets=bundle.targets[..., indices],
+        mask=bundle.mask[..., indices],
+        preds_collapsed=bundle.preds_collapsed[..., indices],
+        targets_collapsed=bundle.targets_collapsed[..., indices],
+        target_names=list(eval_tracks),
+    )
 
 
 def _compute_metrics_for_bundle(
@@ -124,13 +177,13 @@ def _compute_metrics_for_bundle(
 
     Args:
         bundle: Prediction results for one split and one model head.
-        metric_names: List of metric keys from :data:`METRIC_REGISTRY`.
+        metric_names: List of metric keys from `METRIC_REGISTRY`.
         device: Device for torchmetrics computation.
         metric_batch_size: Chunk size for torchmetrics updates (bounds peak memory).
 
     Returns:
         List of result dicts, one per metric, with keys:
-        ``metric``, ``mean``, ``median``, ``std``, ``n_values``, ``per_target_values``.
+        `metric`, `mean`, `median`, `std`, `n_values`, `per_target_values`.
     """
     results = []
 
@@ -150,7 +203,20 @@ def _compute_metrics_for_bundle(
             value_np = value.cpu().numpy()
 
         elif spec.engine == "numpy":
-            metric_result = compute_numpy_metric(spec, bundle.preds_collapsed, bundle.targets_collapsed)
+            # The supervision mask is uniform across tracks, so a row either has a
+            # supervised value for every track or for none; collapsed rows without
+            # one are not observations and must not enter the metric as (0, 0).
+            valid_rows = bundle.mask.reshape(bundle.mask.shape[0], -1).any(axis=1)
+            if not valid_rows.all():
+                logger.info(
+                    "Metric '%s': dropping %d of %d rows with no supervised value",
+                    metric_name,
+                    int((~valid_rows).sum()),
+                    valid_rows.size,
+                )
+            metric_result = compute_numpy_metric(
+                spec, bundle.preds_collapsed[valid_rows], bundle.targets_collapsed[valid_rows]
+            )
             if isinstance(metric_result, (int, float)):
                 value_np = np.array([metric_result])
             else:
@@ -181,17 +247,17 @@ def run_evaluation(
 ) -> EvaluationResults:
     """Single entry point for evaluation.
 
-    Partitions the manifest's entries by ``entry_type`` and runs each pipeline,
-    returning an :class:`EvaluationResults` carrying the Stage 1 DataFrame and/or
-    the validated-enhancer result (each ``None`` when that mode had no entries).
+    Partitions the manifest's entries by `entry_type` and runs each pipeline,
+    returning an `EvaluationResults` carrying the Stage 1 DataFrame and/or
+    the validated-enhancer result (each `None` when that mode had no entries).
 
     Args:
         manifest: Parsed evaluation manifest.
-        cfg: Top-level Hydra config (``seed``, ``device``, ``cache_dir``,
-            ``output_dir``).
+        cfg: Top-level Hydra config (`seed`, `device`, `cache_dir`,
+            `output_dir`).
 
     Returns:
-        An :class:`EvaluationResults` with the Stage 1 and/or validated-enhancer
+        An `EvaluationResults` with the Stage 1 and/or validated-enhancer
         results filled in for whichever entry types the manifest contained.
     """
     stage1 = manifest.stage1_entries
@@ -215,13 +281,13 @@ def _run_stage1_evaluation(
 
     Args:
         entries: Parsed Stage 1 evaluation entries.
-        cfg: Top-level Hydra config with keys: ``seed``, ``device``,
-            ``cache_dir``, ``output_dir``.
+        cfg: Top-level Hydra config with keys: `seed`, `device`,
+            `cache_dir`, `output_dir`.
 
     Returns:
-        Tidy DataFrame with columns: ``model``, ``dataset``, ``split``,
-        ``species``, ``metric``, ``mean``, ``median``, ``std``, ``n_tracks``, ``target_names``,
-        and ``reporting_space`` (``"model"`` or ``"coverage"``; values from different spaces are
+        Tidy DataFrame with columns: `model`, `dataset`, `split`,
+        `species`, `metric`, `mean`, `median`, `std`, `n_tracks`, `target_names`,
+        and `reporting_space` (`"model"` or `"coverage"`; values from different spaces are
         not comparable).
     """
     device = torch.device(cfg.get("device", "cpu"))
@@ -241,10 +307,35 @@ def _run_stage1_evaluation(
         logger.info("  Dataset: %s", entry.dataset)
         logger.info("  Splits: %s", entry.splits)
         logger.info("  Metrics: %s", entry.metrics)
+        if entry.eval_tracks is not None:
+            logger.info("  Evaluation tracks: %s", entry.eval_tracks)
 
         model = load_model(entry.model, device=str(device))
+        if entry.eval_tracks is not None:
+            if "pearson_specificity" in entry.metrics and len(entry.eval_tracks) < 2:
+                msg = "pearson_specificity requires at least two eval_tracks."
+                logger.error(msg)
+                raise ValueError(msg)
+            multiclass_metrics = [
+                name
+                for name in entry.metrics
+                if name in METRIC_REGISTRY
+                and getattr(METRIC_REGISTRY[name].torchmetrics_class, "task", None) == "multiclass"
+            ]
+            for route in _resolve_prediction_routes(model, entry.eval_species):
+                indices = _eval_track_indices(route.target_names, entry.eval_tracks, route.species)
+                if multiclass_metrics and len(indices) != len(route.target_names):
+                    msg = (
+                        f"eval_tracks cannot exclude classes for multiclass metrics {multiclass_metrics} "
+                        f"(species {route.species!r}); use the full target vocabulary or separate entries."
+                    )
+                    logger.error(msg)
+                    raise ValueError(msg)
 
-        data_cfg = _resolve_data_config(entry.dataset, seed, datamodule=entry.datamodule)
+        data_cfg = _resolve_data_config(
+            entry.dataset, seed, datamodule=entry.datamodule, data_overrides=entry.data_overrides
+        )
+        resolved_data = cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True))
         datamodule = instantiate(data_cfg)
         needs_train_val = any(s in ("train", "val") for s in entry.splits)
         if needs_train_val:
@@ -260,12 +351,13 @@ def _run_stage1_evaluation(
             device=device,
             cache_dir=cache_dir,
             model_reference=entry.model,
-            data_config=cast(dict[str, object], OmegaConf.to_container(data_cfg, resolve=True)),
+            data_config=resolved_data,
             species_list=entry.eval_species,
             use_cache=use_cache,
         )
 
         for bundle in bundles.values():
+            bundle = _select_eval_tracks(bundle, entry.eval_tracks)
             # Optionally score in raw coverage space. Applied after caching so the cache always
             # holds native model output and its identity is independent of the reporting space.
             # Each bundle is already one (split, head), so invert it in its own species/vocabulary.
@@ -298,6 +390,35 @@ def _run_stage1_evaluation(
 
             metric_results = _compute_metrics_for_bundle(bundle, entry.metrics, device, metric_batch_size)
 
+            if entry.accessibility is not None:
+                per_track = write_accessibility_report(
+                    bundle,
+                    entry.accessibility,
+                    output_dir=Path(cfg.get("output_dir", "eval_output")),
+                    entry_name=entry.name,
+                    model_reference=entry.model,
+                    dataset=entry.dataset,
+                    reporting_space=reporting_space,
+                    seed=seed,
+                    data_config=resolved_data,
+                    inverse_transform=transform.record.to_dict() if transform is not None else None,
+                )
+                for metric in ("pearson", "spearman"):
+                    values = per_track[metric].dropna().to_numpy()
+                    metric_results.append(
+                        {
+                            "metric": f"accessibility_{metric}",
+                            "mean": float(values.mean()) if values.size else float("nan"),
+                            "median": float(np.median(values)) if values.size else float("nan"),
+                            "std": float(values.std()) if values.size else float("nan"),
+                            "n_tracks": len(per_track),
+                            "target_names": per_track["track"].tolist(),
+                            "reporting_space": (
+                                f"log1p({reporting_space})" if entry.accessibility.log_transform else reporting_space
+                            ),
+                        }
+                    )
+
             for result in metric_results:
                 all_rows.append(
                     {
@@ -310,10 +431,10 @@ def _run_stage1_evaluation(
                         "median": result["median"],
                         "std": result["std"],
                         "n_tracks": result["n_tracks"],
-                        "target_names": list(bundle.target_names),
+                        "target_names": result.get("target_names", list(bundle.target_names)),
                         # Values from different spaces are not comparable, and nothing else in
                         # the row distinguishes them.
-                        "reporting_space": reporting_space,
+                        "reporting_space": result.get("reporting_space", reporting_space),
                     }
                 )
 
@@ -331,11 +452,12 @@ def _run_stage1_evaluation(
 
 
 def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancerEntry]) -> set[str] | None:
-    """Intersect the supported labels across entries when restriction is requested.
+    """Intersect the supported labels across one cohort's entries when restriction is requested.
 
-    Returns ``None`` when no entry sets ``restrict_to_shared_targets`` (so each
+    Returns `None` when no entry sets `restrict_to_shared_targets` (so each
     model uses its full track set). Otherwise returns the set of labels every
-    model can predict, logging the shared set and what each model drops.
+    model can predict, logging the shared set and what each model drops. For a
+    single entry this is simply its own supported labels.
 
     Raises:
         ValueError: If the intersection is empty (no cell type is shared by all
@@ -352,32 +474,110 @@ def _resolve_shared_labels(scored_entries: list, entries: list[ValidatedEnhancer
         if dropped:
             logger.info("  %s drops %d non-shared labels: %s", scored.entry.name, len(dropped), dropped)
     if not shared:
-        msg = "restrict_to_shared_targets is set but no target label is shared by all models."
+        names = [scored.entry.name for scored in scored_entries]
+        msg = f"restrict_to_shared_targets is set but no target label is shared by all models in {names}."
         logger.error(msg)
         raise ValueError(msg)
     return shared
 
 
-def _resolve_shared_enhancer_ids(scored_entries: list) -> set[object] | None:
-    """Intersect enhancer IDs retained by every compared score source.
+def _resolve_shared_enhancer_ids(scored_entries: list, cohort: str) -> set[object]:
+    """Intersect the enhancer IDs retained by every member of one matched cohort.
 
-    A single source keeps its full scored table. For multiple sources, an empty
+    The cohort's input table was checked by
+    `validate_cohort_enhancer_ids()`
+    before scoring, so every ID here names exactly one input row. An empty
     intersection is an error because no head-to-head metric can be computed.
+
+    Raises:
+        ValueError: If no ID is shared by all members.
     """
-    if len(scored_entries) <= 1:
-        return None
     per_source = [set(scored.table[scored.entry.enhancer_id_column].tolist()) for scored in scored_entries]
     shared = set.intersection(*per_source)
-    logger.info("Shared enhancer rows across %d sources: %d", len(scored_entries), len(shared))
+    logger.info("Cohort '%s': %d enhancer rows shared by all %d members", cohort, len(shared), len(scored_entries))
     for scored, enhancer_ids in zip(scored_entries, per_source, strict=True):
         n_dropped = len(enhancer_ids - shared)
         if n_dropped:
-            logger.info("  %s drops %d source-specific enhancer rows", scored.entry.name, n_dropped)
+            logger.info("  %s drops %d enhancer rows not scored by every cohort member", scored.entry.name, n_dropped)
     if not shared:
-        msg = "No enhancer rows were retained by every compared score source."
+        names = [scored.entry.name for scored in scored_entries]
+        msg = f"Cohort '{cohort}': no enhancer row was retained by every member {names}."
         logger.error(msg)
         raise ValueError(msg)
     return shared
+
+
+def _finalize_scored_entries(scored_entries: list, output_dir: Path) -> ValidatedEnhancerResult:
+    """Finalize scored entries, matching populations only inside each declared cohort.
+
+    Entries without a `cohort` are independent: their rows are never
+    intersected with another entry, and `restrict_to_shared_targets` restricts
+    them to their own supported labels. Entries sharing a `cohort` are
+    finalized against the enhancer IDs (and, when requested, target labels)
+    retained by every member of that cohort. Membership, the shared sets and
+    every per-entry result depend only on the declared cohorts, not on entry
+    order; output rows follow manifest order. Each entry's figures go to its own
+    directory from `entry_plot_subdirs()`, so entries whose names share a
+    basename (the same model in two cohorts) never overwrite each other.
+
+    Args:
+        scored_entries: Scored entries (`_ScoredEntry`) in manifest order.
+        output_dir: Root of the eval output for per-model plots.
+
+    Returns:
+        Combined result whose tables concatenate every entry's tables.
+    """
+    by_cohort: dict[str, list] = {}
+    for scored in scored_entries:
+        if scored.entry.cohort is not None:
+            by_cohort.setdefault(scored.entry.cohort, []).append(scored)
+
+    shared_labels_by_cohort: dict[str, set[str] | None] = {}
+    shared_ids_by_cohort: dict[str, set[object]] = {}
+    for cohort, members in by_cohort.items():
+        shared_labels_by_cohort[cohort] = _resolve_shared_labels(members, [member.entry for member in members])
+        shared_ids_by_cohort[cohort] = _resolve_shared_enhancer_ids(members, cohort)
+
+    plots_subdirs = entry_plot_subdirs(scored.entry.name for scored in scored_entries)
+    results: list[ValidatedEnhancerResult] = []
+    for scored in scored_entries:
+        cohort = scored.entry.cohort
+        if cohort is None:
+            shared_labels = _resolve_shared_labels([scored], [scored.entry])
+            shared_enhancer_ids = None
+        else:
+            shared_labels = shared_labels_by_cohort[cohort]
+            shared_enhancer_ids = shared_ids_by_cohort[cohort]
+        results.append(
+            finalize_validated_enhancer_entry(
+                scored=scored,
+                output_dir=output_dir,
+                shared_labels=shared_labels,
+                shared_enhancer_ids=shared_enhancer_ids,
+                plots_subdir=plots_subdirs[scored.entry.name],
+            )
+        )
+
+    return ValidatedEnhancerResult(
+        summary_table=pd.concat([result.summary_table for result in results], ignore_index=True),
+        per_row_table=pd.concat([result.per_row_table for result in results], ignore_index=True),
+        skipped_table=pd.concat([result.skipped_table for result in results], ignore_index=True),
+        accounting_table=pd.concat([result.accounting_table for result in results], ignore_index=True),
+    )
+
+
+def _validate_cohort_tables(entries: list[ValidatedEnhancerEntry]) -> None:
+    """Check each matched cohort's enhancer table identifies every row once, before any model loads.
+
+    Cohort members share `enhancer_table` and `enhancer_id_column` (enforced
+    by `validate_validated_enhancer_cohorts()`), so one table per cohort is read.
+    """
+    checked: set[str] = set()
+    for entry in entries:
+        if entry.cohort is None or entry.cohort in checked:
+            continue
+        validate_cohort_enhancer_ids(load_table(entry.enhancer_table), cohort=entry.cohort, entry=entry)
+        checked.add(entry.cohort)
 
 
 def _run_validated_enhancer_evaluation(
@@ -386,25 +586,29 @@ def _run_validated_enhancer_evaluation(
 ) -> ValidatedEnhancerResult | None:
     """Run validated natural enhancer evaluation for a list of entries.
 
-    Scores every entry first (loading each model once, then freeing it), then —
-    for multiple sources — unconditionally intersects the enhancer IDs retained
-    by every source. When ``restrict_to_shared_targets`` is requested, it also
-    intersects the labels each model can predict. Every entry is finalized
-    against those shared sets so metrics are comparable across sources with
-    different retained rows or track vocabularies. The per-entry summary,
-    per-row, and skipped tables (each carrying a ``model`` column) are
-    concatenated into a single combined result.
+    Scores every entry first (loading each model once, then freeing it), then
+    finalizes them with `_finalize_scored_entries()`: entries that declare
+    the same `cohort` are evaluated on the enhancer IDs (and, with
+    `restrict_to_shared_targets`, the target labels) retained by every member
+    of that cohort, while entries without a `cohort` keep their own
+    populations. The per-entry summary, per-row, skipped and row-accounting
+    tables (each carrying `model` and `cohort` columns) are concatenated
+    into a single combined result.
 
     Args:
         entries: Parsed validated-enhancer entries.
-        cfg: Top-level Hydra config; uses ``device``, ``seed``, ``output_dir``.
+        cfg: Top-level Hydra config; uses `device`, `seed`, `output_dir`.
 
     Returns:
-        Combined result across all models, or ``None`` if no entries produced output.
+        Combined result across all models, or `None` if no entries produced output.
     """
     device = cfg.get("device", "cpu")
     output_dir = Path(cfg.get("output_dir", "eval_output"))
     torch.manual_seed(cfg.get("seed", 42))
+    # Manifest parsing already ran this; repeat it so programmatically built entries get
+    # the same unique-name and cohort checks before any model is loaded.
+    validate_validated_enhancer_cohorts(entries)
+    _validate_cohort_tables(entries)
 
     scored_entries = []
     for entry in entries:
@@ -424,25 +628,4 @@ def _run_validated_enhancer_evaluation(
         logger.warning("No validated-enhancer results produced — check manifest and data availability")
         return None
 
-    shared_labels = _resolve_shared_labels(scored_entries, entries)
-    shared_enhancer_ids = _resolve_shared_enhancer_ids(scored_entries)
-
-    summary_frames: list[pd.DataFrame] = []
-    per_row_frames: list[pd.DataFrame] = []
-    skipped_frames: list[pd.DataFrame] = []
-    for scored in scored_entries:
-        result = finalize_validated_enhancer_entry(
-            scored=scored,
-            output_dir=output_dir,
-            shared_labels=shared_labels,
-            shared_enhancer_ids=shared_enhancer_ids,
-        )
-        summary_frames.append(result.summary_table)
-        per_row_frames.append(result.per_row_table)
-        skipped_frames.append(result.skipped_table)
-
-    return ValidatedEnhancerResult(
-        summary_table=pd.concat(summary_frames, ignore_index=True),
-        per_row_table=pd.concat(per_row_frames, ignore_index=True),
-        skipped_table=pd.concat(skipped_frames, ignore_index=True),
-    )
+    return _finalize_scored_entries(scored_entries, output_dir)

@@ -12,7 +12,8 @@ on:
       - 'conf/**'
       - 'mkdocs.yml'
       - 'scripts/tutorial_docs.py'
-      - 'scripts/submit_tutorials_beaker.py'
+      - 'scripts/submit_beaker_workload.py'
+      - 'scripts/pages_branch.sh'
       - 'regrex/**/*.py'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -30,6 +31,8 @@ permissions:
   contents: write
   pages: write
 
+# Production deploys queue behind each other; PR previews use their own per-PR groups
+# because a shared group keeps one pending run and cancels the others.
 concurrency:
   group: documentation-pages
   cancel-in-progress: false
@@ -49,7 +52,7 @@ jobs:
     environment:
       name: documentation-production
     env:
-      DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL || 'https://reimagined-lamp-kznyv6q.pages.github.io/' }}
+      DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL || 'https://allenocto.github.io/RegRex/' }}
 
     steps:
       - name: Resolve documentation version
@@ -143,7 +146,7 @@ jobs:
           BEAKER_TOKEN: ${{ secrets.BEAKER_TOKEN_TEMP }}
         run: |
           uv run --with 'beaker-py>=2.6,<3' \
-            python scripts/submit_tutorials_beaker.py \
+            python scripts/submit_beaker_workload.py tutorials \
             --commit-sha "$TARGET_COMMIT_SHA" \
             --organization "$BEAKER_ORGANIZATION" \
             --workspace "$BEAKER_WORKSPACE" \
@@ -192,39 +195,25 @@ jobs:
           ENABLE_GIT_REVISION_DATE: false
           MKDOCS_GIT_COMMITTERS_APIKEY: ${{ secrets.MKDOCS_GITHUB_TOKEN }}
         run: |
+          # PR previews push to gh-pages while tutorials execute, so start from the latest
+          # remote branch and let pages_branch.sh rebase over any preview pushed meanwhile.
+          git fetch origin gh-pages:refs/remotes/origin/gh-pages
           if [[ "$UPDATE_STABLE" == "true" ]]; then
             uv run mike deploy \
               --branch gh-pages \
-              --push \
               --update-aliases \
               "$DOCS_VERSION" stable
-            uv run mike set-default --branch gh-pages --push stable
+            uv run mike set-default --branch gh-pages stable
           else
-            uv run mike deploy --branch gh-pages --push "$DOCS_VERSION"
+            uv run mike deploy --branch gh-pages "$DOCS_VERSION"
           fi
+          git worktree add build/pages gh-pages
+          scripts/pages_branch.sh push build/pages
 
       - name: Request and verify Pages build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          expected_commit="$(git ls-remote origin refs/heads/gh-pages | cut -f1)"
-          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds"
-          sleep 2
-          for _ in {1..60}; do
-            latest="$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest")"
-            commit="$(jq -r .commit <<< "$latest")"
-            status="$(jq -r .status <<< "$latest")"
-            if [[ "$commit" == "$expected_commit" && "$status" == "built" ]]; then
-              exit 0
-            fi
-            if [[ "$commit" == "$expected_commit" && "$status" == "errored" ]]; then
-              echo "GitHub Pages build failed" >&2
-              exit 1
-            fi
-            sleep 5
-          done
-          echo "Timed out waiting for GitHub Pages" >&2
-          exit 1
+        run: scripts/pages_branch.sh wait-build build/pages "$(git -C build/pages rev-parse HEAD)"
 
       - name: Add deployment link
         run: |

@@ -1,27 +1,27 @@
 """Convert published TFRecord datasets (Enformer/Basenji2, Borzoi) into RegRex zarr stores.
 
 The canonical RegRex zarr layout is produced by
-:func:`regrex.data.preparation.zarr_build.write_species` (which bins bigWigs). This module writes the
-*same* on-disk contract -- ``seq`` / ``target`` / ``id`` arrays, group + array attrs, and the
-``sequences``/``tracks`` annotations (see :mod:`regrex.data.storage.annotations`) -- but sources
+`regrex.data.preparation.zarr_build.write_species()` (which bins bigWigs). This module writes the
+*same* on-disk contract -- `seq` / `target` / `id` arrays, group + array attrs, and the
+`sequences`/`tracks` annotations (see `regrex.data.storage.annotations`) -- but sources
 sequences and targets from the published TFRecords instead of re-binning bigWigs. This
 reproduces the official
 train/valid/test (Enformer) or cross-validation fold (Borzoi) partitions exactly, so a model
-trained here matches what ``enformer-pytorch`` / ``borzoi-pytorch`` were trained on.
+trained here matches what `enformer-pytorch` / `borzoi-pytorch` were trained on.
 
-Two source layouts are supported (see :data:`SOURCE_SPECS`):
+Two source layouts are supported (see `SOURCE_SPECS`):
 
-* ``enformer`` (``gs://basenji_barnyard``): ``sequence`` stored one-hot ``uint8`` at
-  131072 bp; ``target`` ``float16`` ``(896, tracks)``. The Enformer model input (196608 bp)
-  is *longer* than the stored sequence, so the stored ``seq`` is re-extracted from the genome
-  FASTA using the window coordinates in ``sequences.bed``; the central 131072 bp of the
+* `enformer` (`gs://basenji_barnyard`): `sequence` stored one-hot `uint8` at
+  131072 bp; `target` `float16` `(896, tracks)`. The Enformer model input (196608 bp)
+  is *longer* than the stored sequence, so the stored `seq` is re-extracted from the genome
+  FASTA using the window coordinates in `sequences.bed`; the central 131072 bp of the
   extraction is verified base-for-base against the TFRecord one-hot.
-* ``borzoi`` (``gs://borzoi-paper``): ``sequence`` stored as integer codes ``uint8`` at the
-  full 524288 bp; ``target`` ``float16`` ``(6144, tracks)``. No FASTA is required (the full
+* `borzoi` (`gs://borzoi-paper`): `sequence` stored as integer codes `uint8` at the
+  full 524288 bp; `target` `float16` `(6144, tracks)`. No FASTA is required (the full
   model input is already in the record); FASTA verification is optional.
 
 TFRecords carry no coordinates: alignment relies on the Basenji contract that record *j* of
-shard *i* of split *S* is row ``i * records_per_shard + j`` of split *S* in ``sequences.bed``
+shard *i* of split *S* is row `i * records_per_shard + j` of split *S* in `sequences.bed`
 (splits/folds are contiguous, shards numbered). The FASTA sequence check validates this
 alignment end-to-end -- a misalignment would surface as a sequence mismatch.
 """
@@ -89,14 +89,14 @@ TRACK_VARIABLES: dict[str, str | VariableInfo] = {
 
 @dataclass(frozen=True)
 class SourceSpec:
-    """How a published TFRecord dataset stores its ``sequence`` feature.
+    """How a published TFRecord dataset stores its `sequence` feature.
 
     Attributes:
         name: Source identifier.
-        seq_encoding: ``"onehot"`` -> ``uint8`` one-hot ``(L, 4)`` (Enformer/Basenji2);
-            ``"index"`` -> ``uint8`` integer codes ``(L,)`` (Borzoi).
-        default_split_map: Maps raw ``sequences.bed`` split labels to the normalized
-            ``{train, val, test}`` values the RegRex orthology reader expects. ``None`` for
+        seq_encoding: `"onehot"` -> `uint8` one-hot `(L, 4)` (Enformer/Basenji2);
+            `"index"` -> `uint8` integer codes `(L,)` (Borzoi).
+        default_split_map: Maps raw `sequences.bed` split labels to the normalized
+            `{train, val, test}` values the RegRex orthology reader expects. `None` for
             fold-based sources whose mapping is supplied per run.
     """
 
@@ -116,17 +116,17 @@ SOURCE_SPECS: dict[str, SourceSpec] = {
 
 
 def decode_sequence(raw: bytes, encoding: Literal["onehot", "index"], seq_length: int) -> np.ndarray:
-    """Decode a TFRecord ``sequence`` feature to integer indices.
+    """Decode a TFRecord `sequence` feature to integer indices.
 
     Args:
         raw: Raw feature bytes.
-        encoding: ``"onehot"`` (``uint8`` ``(L, 4)``) or ``"index"`` (``uint8`` ``(L,)``).
-        seq_length: Expected sequence length ``L`` (bp).
+        encoding: `"onehot"` (`uint8` `(L, 4)`) or `"index"` (`uint8` `(L,)`).
+        seq_length: Expected sequence length `L` (bp).
 
     Returns:
-        1-D ``int8`` array of length ``seq_length``, RegRex encoding A=0,C=1,G=2,T=3,N=4.
-        For one-hot input, an all-zero row (Basenji's encoding for ``N``) maps to ``N_INDEX``
-        (``argmax`` alone would wrongly map it to A=0).
+        1-D `int8` array of length `seq_length`, RegRex encoding A=0,C=1,G=2,T=3,N=4.
+        For one-hot input, an all-zero row (Basenji's encoding for `N`) maps to `N_INDEX`
+        (`argmax` alone would wrongly map it to A=0).
     """
     buf = np.frombuffer(raw, dtype=np.uint8)
     if encoding == "onehot":
@@ -157,7 +157,7 @@ def decode_sequence(raw: bytes, encoding: Literal["onehot", "index"], seq_length
 
 
 def decode_target(raw: bytes, target_bins: int, num_targets: int) -> np.ndarray:
-    """Decode a TFRecord ``target`` feature to a ``(target_bins, num_targets)`` float16 array."""
+    """Decode a TFRecord `target` feature to a `(target_bins, num_targets)` float16 array."""
     tgt = np.frombuffer(raw, dtype=np.float16)
     expected = target_bins * num_targets
     if tgt.size != expected:
@@ -168,7 +168,7 @@ def decode_target(raw: bytes, target_bins: int, num_targets: int) -> np.ndarray:
 
 
 def _shard_index(path: str) -> int:
-    """Numeric shard index from a ``{split}-{genome}-{idx}.tfr`` filename."""
+    """Numeric shard index from a `{split}-{genome}-{idx}.tfr` filename."""
     m = re.search(r"-(\d+)\.tfr$", path)
     if m is None:
         msg = f"cannot parse shard index from {path}"
@@ -180,8 +180,8 @@ def _shard_index(path: str) -> int:
 def _list_shards(tfr_dir: str | Path, split_label: str, genome_index: int | None) -> list[str]:
     """Sorted (by numeric index) TFRecord shard paths for one split/fold and genome.
 
-    Basenji/Enformer names shards ``{split}-{genome}-{idx}.tfr`` (species share a dir);
-    Borzoi names them ``{fold}-{idx}.tfr`` (species in separate dirs, ``genome_index=None``).
+    Basenji/Enformer names shards `{split}-{genome}-{idx}.tfr` (species share a dir);
+    Borzoi names them `{fold}-{idx}.tfr` (species in separate dirs, `genome_index=None`).
     """
     prefix = f"{split_label}-{genome_index}-" if genome_index is not None else f"{split_label}-"
     pattern = _join(tfr_dir, f"{prefix}*.tfr")
@@ -209,7 +209,7 @@ def _iter_examples(shards: list[str]):
 
 
 def _chrom_length(fa: Fasta, chrom: str) -> tuple[str, int]:
-    """Resolve a chromosome name (with chr/nochr fallback) and return ``(name, length)``."""
+    """Resolve a chromosome name (with chr/nochr fallback) and return `(name, length)`."""
     if chrom in fa:
         return chrom, len(fa[chrom])
     alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
@@ -221,24 +221,24 @@ def _chrom_length(fa: Fasta, chrom: str) -> tuple[str, int]:
 
 
 def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: int) -> tuple[np.ndarray, int, int]:
-    """Extract ``length`` bp centered on ``[start, end)`` and return integer indices.
+    """Extract `length` bp centered on `[start, end)` and return integer indices.
 
-    Mirrors :func:`regrex.data.preparation.zarr_build.write_species` chromosome-end handling: the window
+    Mirrors `regrex.data.preparation.zarr_build.write_species()` chromosome-end handling: the window
     is centred with the shared convention
-    (:func:`~regrex.utils.crop_geometry.centered_window_start`) and fetched with
-    :func:`fetch_padded_window`, so positions beyond a contig end are filled with ``N``
-    (when the whole contig is spanned) or ``'.'`` padding otherwise.
+    (`centered_window_start()`) and fetched with
+    `fetch_padded_window()`, so positions beyond a contig end are filled with `N`
+    (when the whole contig is spanned) or `'.'` padding otherwise.
 
     Args:
-        fa: Open ``pyfaidx.Fasta`` handle.
+        fa: Open `pyfaidx.Fasta` handle.
         chrom: Chromosome name (chr/nochr fallback applied).
         start: 0-based window start.
         end: 0-based exclusive window end.
         length: Target stored length (bp).
 
     Returns:
-        ``(indices, left_pad, right_pad)`` where ``indices`` is ``int8`` of shape
-        ``(length,)`` (A=0,C=1,G=2,T=3,N=4, '.'=-1) and the pads count contig-end fill bases.
+        `(indices, left_pad, right_pad)` where `indices` is `int8` of shape
+        `(length,)` (A=0,C=1,G=2,T=3,N=4, '.'=-1) and the pads count contig-end fill bases.
     """
     name, chrom_len = _chrom_length(fa, chrom)
     window_start = centered_window_start(start, end - start, length)
@@ -246,20 +246,20 @@ def extract_padded_indices(fa: Fasta, chrom: str, start: int, end: int, length: 
 
 
 def fetch_padded_window(fa: Fasta, chrom: str, window_start: int, window_end: int) -> tuple[np.ndarray, int, int]:
-    """Fetch the explicit genomic window ``[window_start, window_end)`` as integer indices, padded at contig ends.
+    """Fetch the explicit genomic window `[window_start, window_end)` as integer indices, padded at contig ends.
 
-    The window is never shifted (:func:`~regrex.utils.crop_geometry.clip_window_to_chromosome`):
-    positions beyond a contig end are filled with ``N`` when the whole contig is spanned, or ``'.'``
-    padding otherwise, and counted in the returned ``(left_pad, right_pad)``.
+    The window is never shifted (`clip_window_to_chromosome()`):
+    positions beyond a contig end are filled with `N` when the whole contig is spanned, or `'.'`
+    padding otherwise, and counted in the returned `(left_pad, right_pad)`.
 
     Args:
-        fa: Open ``pyfaidx.Fasta`` handle.
-        chrom: Resolved chromosome name (present in ``fa``).
+        fa: Open `pyfaidx.Fasta` handle.
+        chrom: Resolved chromosome name (present in `fa`).
         window_start: 0-based window start; may be negative.
         window_end: 0-based exclusive window end; may exceed the contig length.
 
     Returns:
-        ``(indices, left_pad, right_pad)`` with ``indices`` of shape ``(window_end - window_start,)``.
+        `(indices, left_pad, right_pad)` with `indices` of shape `(window_end - window_start,)`.
     """
     chrom_len = len(fa[chrom])
     new_start, new_end, left_pad, right_pad = clip_window_to_chromosome(window_start, window_end, chrom_len)
@@ -289,21 +289,21 @@ def _stored_seq_and_pads(
 ) -> tuple[np.ndarray, int, int, int, int]:
     """Build the stored sequence for one record, plus its central and stored-window pad counts.
 
-    The stored sequence spans ``input_length + 2 * shift_pad`` bp (the model input plus the flank
+    The stored sequence spans `input_length + 2 * shift_pad` bp (the model input plus the flank
     the dataset-side stochastic shift crops within). It is derived from the central
-    ``input_length`` window by extending ``shift_pad`` bases on each side (not re-centred), as in
-    :func:`regrex.data.preparation.zarr_build.write_species`, so the central ``input_length`` slice of the stored
-    array is exactly the unshifted model input. ``(left_pad, right_pad)`` describe that central
+    `input_length` window by extending `shift_pad` bases on each side (not re-centred), as in
+    `regrex.data.preparation.zarr_build.write_species()`, so the central `input_length` slice of the stored
+    array is exactly the unshifted model input. `(left_pad, right_pad)` describe that central
     window (the geometry coords and target validity are defined on);
-    ``(wide_left_pad, wide_right_pad)`` describe the full stored row, so a crop at any shift can
+    `(wide_left_pad, wide_right_pad)` describe the full stored row, so a crop at any shift can
     mark contig-end fill in the flanks.
 
     The record's own sequence can only be used when it already spans the full stored width, i.e.
-    an ``index``-encoded source at ``input_length == tfr_seq_length`` with ``shift_pad == 0``;
+    an `index`-encoded source at `input_length == tfr_seq_length` with `shift_pad == 0`;
     otherwise the sequence is re-extracted from the genome FASTA.
 
     Returns:
-        ``(stored_idx, left_pad, right_pad, wide_left_pad, wide_right_pad)``.
+        `(stored_idx, left_pad, right_pad, wide_left_pad, wide_right_pad)`.
     """
     l_wide = input_length + 2 * shift_pad
     needs_extraction = spec.seq_encoding == "onehot" or input_length != tfr_seq_length or shift_pad > 0
@@ -338,8 +338,8 @@ def _target_invalid_counts(
 ) -> tuple[int, int]:
     """Return leading/trailing invalid target bins for a centred target window.
 
-    The target window is the central ``target_bins`` of the ``input_length // bin_size`` input
-    bins (:func:`~regrex.utils.crop_geometry.center_crop_bins_to_bp`), the bins a model that
+    The target window is the central `target_bins` of the `input_length // bin_size` input
+    bins (`center_crop_bins_to_bp()`), the bins a model that
     crops its binned output predicts.
     """
     if target_bins * bin_size > input_length:
@@ -364,7 +364,7 @@ TRACK_PARAM_COLUMNS = ("clip", "clip_soft", "scale", "sum_stat", "strand_pair")
 
 
 def _read_targets_txt(species_dir: str | Path, num_targets: int) -> tuple[list[str], list[str], pd.DataFrame]:
-    """Read ``targets.txt``; return ``(identifiers, descriptions, targets_df)``, asserting the count."""
+    """Read `targets.txt`; return `(identifiers, descriptions, targets_df)`, asserting the count."""
     targets = pd.read_csv(_join(species_dir, "targets.txt"), sep="\t")
     if len(targets) != num_targets:
         msg = f"targets.txt has {len(targets)} rows, statistics.json says num_targets={num_targets}"
@@ -385,7 +385,7 @@ def _ordered_split_labels(labels: pd.Series) -> list[str]:
 
 
 def _fold_to_int(label: str) -> int:
-    """Parse a ``foldN`` cross-validation label into its integer index."""
+    """Parse a `foldN` cross-validation label into its integer index."""
     m = re.fullmatch(r"fold(\d+)", str(label))
     if m is None:
         msg = f"expected a 'foldN' label, got {label!r}"
@@ -395,7 +395,7 @@ def _fold_to_int(label: str) -> int:
 
 
 def _build_fold_split_map(labels: Sequence[str], val_folds: Sequence[int], test_folds: Sequence[int]) -> dict[str, str]:
-    """Map ``foldN`` labels to ``{train, val, test}`` for one cross-validation replicate."""
+    """Map `foldN` labels to `{train, val, test}` for one cross-validation replicate."""
     val_set, test_set = set(val_folds), set(test_folds)
     overlap = val_set & test_set
     if overlap:
@@ -411,7 +411,7 @@ def _build_fold_split_map(labels: Sequence[str], val_folds: Sequence[int], test_
 def _with_fold_splits(
     coords: pd.DataFrame, val_folds: Sequence[int], test_folds: Sequence[int], source: str
 ) -> tuple[pd.DataFrame, dict[str, int]]:
-    """Return ``coords`` with ``split`` regenerated from its ``fold`` column, plus split counts."""
+    """Return `coords` with `split` regenerated from its `fold` column, plus split counts."""
     if "fold" not in coords.columns:
         msg = f"{source} has no 'fold' column; cannot reassign splits"
         logger.error(msg)
@@ -426,18 +426,18 @@ def _with_fold_splits(
 def assign_dataset_splits_from_folds(
     store_path: str | Path, species: str, val_folds: Sequence[int], test_folds: Sequence[int]
 ) -> dict[str, int]:
-    """Regenerate a dataset's ``split`` variable from its ``fold`` variable, keeping it consistent.
+    """Regenerate a dataset's `split` variable from its `fold` variable, keeping it consistent.
 
-    Reads the species' registered ``sequences`` annotation, recomputes ``split`` from its ``fold``
-    variable, and replaces the ``split`` variable in place via
-    :func:`regrex.data.storage.annotation_access.set_annotation_variables`. Only the ``split`` variable is touched, never
+    Reads the species' registered `sequences` annotation, recomputes `split` from its `fold`
+    variable, and replaces the `split` variable in place via
+    [`regrex.data.storage.annotation_access.set_annotation_variables()`][regrex.data.storage.annotation_access.set_annotation_variables]. Only the `split` variable is touched, never
     the sequence/target arrays or any other annotation variable.
 
     Args:
-        store_path: The ``*.zarr`` store of the dataset.
-        species: Species group whose ``sequences`` annotation to update.
-        val_folds: Fold indices assigned to ``val``.
-        test_folds: Fold indices assigned to ``test``.
+        store_path: The `*.zarr` store of the dataset.
+        species: Species group whose `sequences` annotation to update.
+        val_folds: Fold indices assigned to `val`.
+        test_folds: Fold indices assigned to `test`.
 
     Returns:
         Per-split window counts.
@@ -486,50 +486,50 @@ def convert_species(
     """Convert one species of a TFRecord dataset into a RegRex zarr group.
 
     Args:
-        species_dir: Directory with ``statistics.json``, ``targets.txt``, ``sequences.bed``,
-            and ``tfrecords/``. May be a local path or an fsspec URL (e.g.
-            ``gs://s2f-data/borzoi-paper/data/hg38``).
-        species_name: Name of the zarr group to create (e.g. ``"human"``).
-        genome_index: Genome index in Basenji shard names (``{split}-{genome_index}-*``);
-            ``None`` for Borzoi's ``{fold}-*`` names (species already in separate dirs).
+        species_dir: Directory with `statistics.json`, `targets.txt`, `sequences.bed`,
+            and `tfrecords/`. May be a local path or an fsspec URL (e.g.
+            `gs://s2f-data/borzoi-paper/data/hg38`).
+        species_name: Name of the zarr group to create (e.g. `"human"`).
+        genome_index: Genome index in Basenji shard names (`{split}-{genome_index}-*`);
+            `None` for Borzoi's `{fold}-*` names (species already in separate dirs).
         out_zarr: Path to the zarr store (a group is created/overwritten under it). Local path
-            or fsspec URL (``gs://s2f-data/.../dataset.zarr``); GCS writes need ``gcsfs``.
-        source: Key into :data:`SOURCE_SPECS` (``"enformer"`` or ``"borzoi"``).
-        input_length: Stored sequence length (bp). For ``enformer`` (> stored 131072) the
-            sequence is re-extracted from ``fasta_path``; must equal the stored length for
-            ``borzoi``.
-        bin_size: Base pairs per target bin (must match ``statistics.json`` ``pool_width``).
+            or fsspec URL (`gs://s2f-data/.../dataset.zarr`); GCS writes need `gcsfs`.
+        source: Key into `SOURCE_SPECS` (`"enformer"` or `"borzoi"`).
+        input_length: Stored sequence length (bp). For `enformer` (> stored 131072) the
+            sequence is re-extracted from `fasta_path`; must equal the stored length for
+            `borzoi`.
+        bin_size: Base pairs per target bin (must match `statistics.json` `pool_width`).
         fasta_path: Genome FASTA, required when re-extraction/verification is needed.
-        target_dtype: On-disk dtype for the ``target`` array (``"float16"`` or ``"float32"``).
-        split_map: Explicit raw-bed-label -> ``{train, val, test}`` mapping. For Enformer this
-            defaults to the source's ``default_split_map``. Takes precedence over
-            ``val_folds``/``test_folds``.
-        val_folds: For fold-based sources (Borzoi), fold indices assigned to ``val``; the rest
-            (minus ``test_folds``) become ``train``. Borzoi folds are a cross-validation
+        target_dtype: On-disk dtype for the `target` array (`"float16"` or `"float32"`).
+        split_map: Explicit raw-bed-label -> `{train, val, test}` mapping. For Enformer this
+            defaults to the source's `default_split_map`. Takes precedence over
+            `val_folds`/`test_folds`.
+        val_folds: For fold-based sources (Borzoi), fold indices assigned to `val`; the rest
+            (minus `test_folds`) become `train`. Borzoi folds are a cross-validation
             partition, *not* a fixed split -- each published replicate holds out different
-            folds. The ``fold`` column is stored as ground truth so the ``split`` column can be
-            regenerated for any replicate via :func:`assign_dataset_splits_from_folds` without
+            folds. The `fold` column is stored as ground truth so the `split` column can be
+            regenerated for any replicate via `assign_dataset_splits_from_folds()` without
             re-converting the arrays.
-        test_folds: For fold-based sources, fold indices assigned to ``test``.
-        shift_pad: Flank (bp) stored on each side of ``input_length`` so the dataset-side
+        test_folds: For fold-based sources, fold indices assigned to `test`.
+        shift_pad: Flank (bp) stored on each side of `input_length` so the dataset-side
             stochastic-shift augmentation crops within real genomic sequence instead of padding.
-            The stored ``seq`` is ``input_length + 2*shift_pad`` wide and its central
-            ``input_length`` window is the unshifted model input; coords and target validity stay
-            defined on that central window. ``>0`` requires ``fasta_path`` for every source (the
-            records carry no flank beyond their own window) and caps the usable ``max_shift``.
+            The stored `seq` is `input_length + 2*shift_pad` wide and its central
+            `input_length` window is the unshifted model input; coords and target validity stay
+            defined on that central window. `>0` requires `fasta_path` for every source (the
+            records carry no flank beyond their own window) and caps the usable `max_shift`.
         chunk_size: Windows per zarr chunk. Use 1 for Borzoi (a single record's target is
             ~90 MB, so multi-record chunks are unwieldy and hurt random-access training).
-        chunk_tracks: Tracks per target chunk; defaults to ``min(512, num_targets)``. Pass
-            ``num_targets`` for Borzoi so each record's target is one chunk object (no track
+        chunk_tracks: Tracks per target chunk; defaults to `min(512, num_targets)`. Pass
+            `num_targets` for Borzoi so each record's target is one chunk object (no track
             splitting), which is optimal when training reads all tracks.
         verify_every: FASTA-verify every Nth record (0 disables). Verification decodes the
             TFRecord sequence and checks it matches the stored/extracted sequence.
-        n_workers: Parallel workers. ``>1`` dispatches one worker per shard across a process
-            pool (writing to distinct global indices; requires ``chunk_size=1`` so no two
+        n_workers: Parallel workers. `>1` dispatches one worker per shard across a process
+            pool (writing to distinct global indices; requires `chunk_size=1` so no two
             workers touch the same chunk) -- essential for Borzoi, whose 93 MB targets are
             CPU-bound to (de)compress. Relies on a constant records-per-shard (Basenji/Borzoi
             guarantee this; short shards are caught per-shard).
-        limit: If set, only convert the first ``limit`` records (both paths; for testing).
+        limit: If set, only convert the first `limit` records (both paths; for testing).
 
     Returns:
         Summary dict with counts and per-split totals.
@@ -841,8 +841,8 @@ def _verify_record(
 ) -> bool:
     """Check the FASTA extraction agrees with the TFRecord-stored sequence over their overlap.
 
-    Extracts ``input_length`` bp centered on the window, then compares the central
-    ``tfr_seq_length`` bp against the decoded TFRecord sequence. Returns ``True`` on match.
+    Extracts `input_length` bp centered on the window, then compares the central
+    `tfr_seq_length` bp against the decoded TFRecord sequence. Returns `True` on match.
     """
     tfr_idx = decode_sequence(seq_raw, spec.seq_encoding, tfr_seq_length)
     fasta_idx, _, _ = extract_padded_indices(fa, chrom, start, end, input_length)
@@ -865,11 +865,11 @@ def _records_per_shard(tfr_dir: str, first_label: str, genome_index: int | None)
 def _process_shard(task: tuple, cfg: dict) -> tuple[list[dict], int]:
     """Worker: convert one TFRecord shard, writing records to their global zarr indices.
 
-    Each record maps to a distinct global index (``gstart + j``); with ``chunk_size=1`` every
+    Each record maps to a distinct global index (`gstart + j`); with `chunk_size=1` every
     write is a separate chunk object, so concurrent workers never touch the same chunk. Returns
-    ``(coords_rows, n_mismatches)``. Raises if the shard holds a different number of records than
-    its expected bed slice -- **too few** (short/missing shard) or, unless ``cfg["allow_extra"]``
-    (the ``limit`` test path), **too many** (extra/duplicate record) -- either of which would
+    `(coords_rows, n_mismatches)`. Raises if the shard holds a different number of records than
+    its expected bed slice -- **too few** (short/missing shard) or, unless `cfg["allow_extra"]`
+    (the `limit` test path), **too many** (extra/duplicate record) -- either of which would
     misalign the arrays.
     """
     import zarr as _zarr
@@ -961,7 +961,7 @@ def _convert_parallel(
 ) -> tuple[list[dict], int]:
     """Dispatch one worker per shard across a process pool; return (coords_rows, mismatches).
 
-    Shard *i* of a fold starts at within-fold offset ``i * rps`` (records/shard is constant),
+    Shard *i* of a fold starts at within-fold offset `i * rps` (records/shard is constant),
     so each shard's global index range is exact without a counting pass.
     """
     cfg = {

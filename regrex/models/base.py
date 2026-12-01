@@ -7,7 +7,7 @@ compatibility with training, inference, generation, and finetuning pipelines.
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
@@ -62,14 +62,14 @@ def resolve_output_geometry(model: nn.Module) -> tuple[OutputGeometry | None, st
 
 
 def raise_constraint_violations(subject: str, problems: list[str]) -> None:
-    """Raise one ``ValueError`` listing every geometry problem found for ``subject``.
+    """Raise one `ValueError` listing every geometry problem found for `subject`.
 
     Args:
-        subject: What was checked, e.g. ``"AlphaGenomeWrapper at 'encoder'"``.
+        subject: What was checked, e.g. `"AlphaGenomeWrapper at 'encoder'"`.
         problems: Violation messages, each naming the rule and its fix. Empty = valid.
 
     Raises:
-        ValueError: If ``problems`` is non-empty.
+        ValueError: If `problems` is non-empty.
     """
     if not problems:
         return
@@ -83,19 +83,19 @@ class ModelConstraints:
     """Geometry rules an architecture (or a cut point, or a head) imposes.
 
     Only rules verified against the architecture are declared; an undeclared rule is not
-    checked. Subclass and extend :meth:`violations` for unusual rules.
+    checked. Subclass and extend `violations()` for unusual rules.
 
     Parameters
     ----------
     output_geometry
-        ``"scalar"`` (one output bin) or ``"profile"`` (binned output whose bins must fit
-        in the input: ``output_bins <= input_length // bin_size``).
+        `"scalar"` (one output bin) or `"profile"` (binned output whose bins must fit
+        in the input: `output_bins <= input_length // bin_size`).
     bin_size
-        Bin size fixed by the architecture, or ``None`` when it is configurable.
+        Bin size fixed by the architecture, or `None` when it is configurable.
     min_input_length
-        Smallest input length in bp the architecture can process, or ``None``.
+        Smallest input length in bp the architecture can process, or `None`.
     input_length_multiple
-        Required divisor of the input length in bp, or ``None``.
+        Required divisor of the input length in bp, or `None`.
     """
 
     output_geometry: OutputGeometry
@@ -121,8 +121,8 @@ class ModelConstraints:
         Args:
             input_length: Input length in bp.
             bin_size: Base pairs per output bin.
-            output_bins: Number of output bins, or ``None`` when the bin count is derived
-                from ``input_length`` (a cut point) and so needs no output-bin rules.
+            output_bins: Number of output bins, or `None` when the bin count is derived
+                from `input_length` (a cut point) and so needs no output-bin rules.
 
         Returns:
             Violation messages; empty when the geometry is valid.
@@ -161,9 +161,31 @@ class ModelConstraints:
         return problems
 
     def check(self, *, input_length: int, bin_size: int, output_bins: int | None, subject: str = "model") -> None:
-        """Raise one ``ValueError`` listing every violated rule (see :meth:`violations`)."""
+        """Raise one `ValueError` listing every violated rule (see `violations()`)."""
         raise_constraint_violations(
             subject, self.violations(input_length=input_length, bin_size=bin_size, output_bins=output_bins)
+        )
+
+
+@dataclass(frozen=True)
+class KernelGroup:
+    """Select kernels by module path, with optional species ownership.
+
+    Paths and excluded subtrees are relative to the declaring model. Only `weight`
+    parameters of the specified module types participate; biases and normalization do not.
+    """
+
+    paths: tuple[str, ...]
+    module_types: tuple[type[nn.Module], ...] = (nn.Conv1d, nn.Linear)
+    exclude: tuple[str, ...] = ()
+    species: str | None = None
+
+    def prefixed(self, prefix: str) -> "KernelGroup":
+        """Rebase a declaration when its model is wrapped without registering aliases."""
+        return replace(
+            self,
+            paths=tuple(f"{prefix}.{path}" if path else prefix for path in self.paths),
+            exclude=tuple(f"{prefix}.{path}" if path else prefix for path in self.exclude),
         )
 
 
@@ -171,9 +193,9 @@ class ModelConstraints:
 class CutPoint:
     """A named point inside a backbone where a new head can attach.
 
-    :meth:`BaseModel.embed` returns the representation at the cut point as
-    ``(B, input_bins, channels)`` with ``input_bins = ceil(input_length / bin_size)``.
-    The implicit ``"output"`` point (the whole model) is not declared here.
+    `BaseModel.embed()` returns the representation at the cut point as
+    `(B, input_bins, channels)` with `input_bins = ceil(input_length / bin_size)`.
+    The implicit `"output"` point (the whole model) is not declared here.
 
     Parameters
     ----------
@@ -183,24 +205,35 @@ class CutPoint:
         Channel width of the cut-point representation.
     constraints
         Input rules that apply when a head attaches here, instead of the backbone's
-        full-model constraints; ``None`` declares none.
+        full-model constraints; `None` declares none.
     freezing
         Freezing groups (group name -> backbone module paths) for a model whose head
-        attaches here; the attached model adds its own ``"head"`` group.
+        attaches here; the attached model adds its own `"head"` group.
+    regularization_groups
+        Kernel groups executed up to this cut, relative to the backbone. `None`
+        means L2 is unsupported at this cut; an empty mapping explicitly selects only
+        the replacement readout.
     """
 
     bin_size: int
     channels: int
     constraints: ModelConstraints | None = None
     freezing: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    regularization_groups: Mapping[str, tuple[KernelGroup, ...]] | None = None
 
     def __post_init__(self) -> None:
         # Store a read-only copy so later edits to the caller's mapping cannot change it.
         frozen = MappingProxyType({group: tuple(paths) for group, paths in self.freezing.items()})
         object.__setattr__(self, "freezing", frozen)
+        if self.regularization_groups is not None:
+            object.__setattr__(
+                self,
+                "regularization_groups",
+                MappingProxyType({name: tuple(groups) for name, groups in self.regularization_groups.items()}),
+            )
 
     def input_bins(self, input_length: int) -> int:
-        """Number of bins the cut point produces for ``input_length`` bp (ceil)."""
+        """Number of bins the cut point produces for `input_length` bp (ceil)."""
         return -(-input_length // self.bin_size)
 
 
@@ -212,44 +245,44 @@ class BaseModel(ABC, nn.Module):
 
     Forward paths
     -------------
-    ``forward(x)``
-        Training path. Takes integer-encoded ``(B, L)`` input.
+    `forward(x)`
+        Training path. Takes integer-encoded `(B, L)` input.
         Non-differentiable w.r.t. input (integers have no gradient).
 
-    ``forward_onehot(x)``
-        Design/generation path. Takes channels-last one-hot ``(B, L, 4)``
+    `forward_onehot(x)`
+        Design/generation path. Takes channels-last one-hot `(B, L, 4)`
         input.  **Must** preserve gradient flow so that gradient-based
         design methods (e.g. Ledidi) can optimise through the model.
         This is abstract — every subclass must implement it.
 
     Properties
     ----------
-    - ``target_names``: list of output track names
-    - ``input_length``: expected input sequence length in bp
-    - ``bin_size``: base pairs per output bin (1 for scalar/GAP models)
-    - ``output_bins``: number of output bins (1 for scalar/GAP models)
+    - `target_names`: list of output track names
+    - `input_length`: expected input sequence length in bp
+    - `bin_size`: base pairs per output bin (1 for scalar/GAP models)
+    - `output_bins`: number of output bins (1 for scalar/GAP models)
 
     Input convention
     ----------------
-    Integer-encoded sequences: shape ``(B, L)``, values in ``{0,1,2,3}``
-    for A,C,G,T.  ``4`` = N, ``-1`` = padding.
+    Integer-encoded sequences: shape `(B, L)`, values in `{0,1,2,3}`
+    for A,C,G,T.  `4` = N, `-1` = padding.
     Models convert to one-hot internally using
-    :func:`~regrex.utils.sequence_encoding.indices_to_onehot`.
+    [`indices_to_onehot()`][regrex.utils.sequence_encoding.indices_to_onehot].
 
-    One-hot sequences: shape ``(B, L, 4)`` channels-last.
-    Encoding follows :mod:`~regrex.utils.sequence_encoding`
-    constants (``ONEHOT_N``, ``ONEHOT_PAD``).
+    One-hot sequences: shape `(B, L, 4)` channels-last.
+    Encoding follows `sequence_encoding`
+    constants (`ONEHOT_N`, `ONEHOT_PAD`).
 
     Output convention
     -----------------
-    Predictions of shape ``(B, output_bins, C)``.
-    For scalar models (e.g., GAP pooling), ``output_bins=1``.
+    Predictions of shape `(B, output_bins, C)`.
+    For scalar models (e.g., GAP pooling), `output_bins=1`.
 
     Geometry declarations
     ---------------------
-    ``constraints`` (default ``None``: no pre-build checks) declares the verified
-    geometry rules of the whole model. ``cut_points`` names the points where a new
-    head can attach; :meth:`embed` returns the representation at one of them.
+    `constraints` (default `None`: no pre-build checks) declares the verified
+    geometry rules of the whole model. `cut_points` names the points where a new
+    head can attach; `embed()` returns the representation at one of them.
     """
 
     constraints: ClassVar[ModelConstraints | None] = None
@@ -258,6 +291,19 @@ class BaseModel(ABC, nn.Module):
     #: and provenance; see :mod:`regrex.training.run_metadata`). Checkpoint loaders set it;
     #: ``None`` for a built or borrowed module and for checkpoints written without it.
     run_metadata: Mapping[str, Any] | None = None
+    #: The load record of the published pretrained artifact this module was built from: artifact
+    #: and dependency identity, the heads whose saved tensors were verified (with their digests)
+    #: and the audit outcome. Only a verified native-weight loader sets it (see
+    #: :func:`regrex.models._borzoi_loading.load_verified_borzoi`); it describes the weights at
+    #: load time, not edits made since; :func:`regrex.training.run_metadata.pretrained_starts`
+    #: checks it against the live tensors when a run starts. ``None`` for built and borrowed
+    #: modules; checkpoint loaders and ``adopt_checkpoint`` clear it.
+    pretrained_load: Mapping[str, Any] | None = None
+
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Declare eligible kernel groups; undeclared models support only disabled L2."""
+        return {}
 
     @abstractmethod
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -267,11 +313,11 @@ class BaseModel(ABC, nn.Module):
         Parameters
         ----------
         x
-            Integer-encoded sequence tensor of shape ``(B, L)``.
+            Integer-encoded sequence tensor of shape `(B, L)`.
 
         Returns
         -------
-        Predictions of shape ``(B, output_bins, C)``.
+        Predictions of shape `(B, output_bins, C)`.
         """
         ...
 
@@ -281,7 +327,7 @@ class BaseModel(ABC, nn.Module):
         Forward pass on one-hot input (design/generation path).
 
         This is the differentiable path used by gradient-based sequence
-        design methods (e.g. Ledidi).  Unlike ``forward()``, this accepts
+        design methods (e.g. Ledidi).  Unlike `forward()`, this accepts
         a float one-hot tensor so that gradients flow back to the input.
 
         Every subclass **must** implement this.
@@ -289,8 +335,8 @@ class BaseModel(ABC, nn.Module):
         Parameters
         ----------
         x
-            One-hot encoded sequence, channels-last: ``(B, L, 4)``.
-            Encoding must follow :mod:`~regrex.utils.sequence_encoding`
+            One-hot encoded sequence, channels-last: `(B, L, 4)`.
+            Encoding must follow `sequence_encoding`
             conventions.
         species
             For multi-species models, which species head to use.
@@ -298,7 +344,7 @@ class BaseModel(ABC, nn.Module):
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, C)``.
+        Model predictions: `(B, output_bins, C)`.
         """
         ...
 
@@ -308,7 +354,7 @@ class BaseModel(ABC, nn.Module):
         """Names of output tracks.
 
         Returns a flat list for single-species models or a
-        ``{species: [names]}`` dict for multi-species models.
+        `{species: [names]}` dict for multi-species models.
         """
         ...
 
@@ -335,7 +381,7 @@ class BaseModel(ABC, nn.Module):
         """Number of output tracks.
 
         Returns an int for single-species models or a
-        ``{species: count}`` dict for multi-species models.
+        `{species: count}` dict for multi-species models.
         """
         names = self.target_names
         if isinstance(names, dict):
@@ -345,8 +391,8 @@ class BaseModel(ABC, nn.Module):
     def track_names_for_species(self, species: str | None = None) -> list[str]:
         """Return output track names for the selected species as a fresh list.
 
-        Multi-species models require a known species, otherwise ``ValueError``
-        is raised. Single-species models accept and ignore ``species``.
+        Multi-species models require a known species, otherwise `ValueError`
+        is raised. Single-species models accept and ignore `species`.
         """
         return track_helpers.track_names_for_species(self.target_names, species)
 
@@ -359,29 +405,29 @@ class BaseModel(ABC, nn.Module):
 
         Mixed names/indices, repetitions, and empty sequences are allowed;
         explicit-selection and uniqueness policies belong to the caller.
-        Unknown names raise ``KeyError``, non-integer indices (including bools)
-        raise ``TypeError``, and out-of-range indices raise ``IndexError``.
-        Species validation follows :meth:`track_names_for_species`.
+        Unknown names raise `KeyError`, non-integer indices (including bools)
+        raise `TypeError`, and out-of-range indices raise `IndexError`.
+        Species validation follows `track_names_for_species()`.
         """
         return track_helpers.resolve_tracks(tracks, self.track_names_for_species(species))
 
     def validate_track_indices(self, indices: Sequence[int], species: str | None = None) -> list[int]:
         """Validate indices for a species and return them in order, with repeats.
 
-        Non-integers (including bools) raise ``TypeError``; indices outside
-        ``[0, C)`` raise ``IndexError``. Species validation follows
-        :meth:`track_names_for_species`. Every validation error is logged.
+        Non-integers (including bools) raise `TypeError`; indices outside
+        `[0, C)` raise `IndexError`. Species validation follows
+        `track_names_for_species()`. Every validation error is logged.
         """
         return track_helpers.validate_track_indices(indices, len(self.track_names_for_species(species)))
 
     @property
     def consumes_content_mask(self) -> bool:
-        """Whether the forward paths accept and use a sequence ``content_mask``.
+        """Whether the forward paths accept and use a sequence `content_mask`.
 
-        Default ``False``: the model ignores content masks and its ``forward`` /
-        ``forward_onehot`` take only the sequence. Length-pooling models (e.g.
-        :class:`~regrex.models.dilated_cnn.DilatedCNN`) override this to ``True`` and
-        accept an optional ``content_mask`` of shape ``(B, L)`` (``True`` = real
+        Default `False`: the model ignores content masks and its `forward` /
+        `forward_onehot` take only the sequence. Length-pooling models (e.g.
+        [`DilatedCNN`][regrex.models.dilated_cnn.DilatedCNN]) override this to `True` and
+        accept an optional `content_mask` of shape `(B, L)` (`True` = real
         content) so that padding positions are excluded from global pooling. Batch
         processors pass the resolved mask only to models that consume it.
         """
@@ -397,7 +443,7 @@ class BaseModel(ABC, nn.Module):
         """Return the geometry rules a model built from resolved model *config* must satisfy.
 
         Read from the config alone, so declarations can be checked without building.
-        Defaults to the class ``constraints``; architectures override it for rules that
+        Defaults to the class `constraints`; architectures override it for rules that
         depend on configured hyperparameters, such as a receptive-field minimum.
         """
         del config
@@ -408,8 +454,8 @@ class BaseModel(ABC, nn.Module):
         """Architectural minimum context in base pairs.
 
         The smallest input window the architecture can process. Used by
-        :meth:`predict_on_design` to fail loudly when a model is configured with a
-        window below its floor. Read from ``constraints.min_input_length``; without a
+        `predict_on_design()` to fail loudly when a model is configured with a
+        window below its floor. Read from `constraints.min_input_length`; without a
         declared minimum it is one output bin.
         """
         constraints = type(self).constraints
@@ -418,24 +464,24 @@ class BaseModel(ABC, nn.Module):
         return self.bin_size
 
     def embed(self, x: torch.Tensor, at: str) -> torch.Tensor:
-        """Return the differentiable representation at cut point ``at``.
+        """Return the differentiable representation at cut point `at`.
 
         Parameters
         ----------
         x
-            One-hot sequence, channels-last: ``(B, L, 4)``.
+            One-hot sequence, channels-last: `(B, L, 4)`.
         at
-            Name of a declared cut point (see ``cut_points``).
+            Name of a declared cut point (see `cut_points`).
 
         Returns
         -------
-        Representation of shape ``(B, input_bins, channels)`` with
-        ``input_bins = ceil(L / cut.bin_size)``.
+        Representation of shape `(B, input_bins, channels)` with
+        `input_bins = ceil(L / cut.bin_size)`.
 
         Raises
         ------
         ValueError
-            If the model does not declare the cut point ``at``.
+            If the model does not declare the cut point `at`.
         """
         msg = (
             f"{type(self).__name__} declares no cut point {at!r}; declared cut points: {tuple(type(self).cut_points)}."
@@ -460,7 +506,7 @@ class BaseModel(ABC, nn.Module):
         This is optional; models without freezing_structure defined will
         require explicit freezing_structure to be passed to freezing utilities.
 
-        Example for a CNN model::
+        Example for a CNN model:
 
             {
                 "backbone": ["conv_tower"],
@@ -468,7 +514,7 @@ class BaseModel(ABC, nn.Module):
                 "head": ["final_conv", "classifier"],
             }
 
-        Example for Enformer::
+        Example for Enformer:
 
             {
                 "backbone": ["model"],
@@ -489,19 +535,50 @@ class BaseModel(ABC, nn.Module):
         Returns
         -------
         Sorted list of fully-qualified module names (e.g.
-        ``"model.transformer"``).
+        `"model.transformer"`).
         """
         return sorted(name for name, _ in self.named_modules() if name)
+
+    @property
+    def gradient_checkpointing(self) -> bool:
+        """Whether activation (gradient) checkpointing is currently enabled.
+
+        Default ``False``. Models that support checkpointing override this together with
+        :meth:`set_gradient_checkpointing`, so callers can switch it off for a scoped
+        operation and restore the previous setting afterwards.
+        """
+        return False
+
+    def set_gradient_checkpointing(self, enabled: bool) -> None:  # noqa: B027 — default no-op; see docstring
+        """Turn activation checkpointing on or off in place.
+
+        The default implementation is a no-op for models without checkpointing. Overrides
+        must keep :attr:`gradient_checkpointing` in step.
+        """
+
+    def gradient_checkpointing_state(self) -> object:
+        """Snapshot of the checkpointing configuration, for :meth:`restore_gradient_checkpointing`.
+
+        The default is the :attr:`gradient_checkpointing` flag. A model whose components are
+        switched separately overrides this pair so a scoped change, such as
+        :func:`regrex.interpretation.tangermeme.wrappers.gradient_checkpointing_disabled`, puts
+        every component back as it was rather than switching them all on.
+        """
+        return self.gradient_checkpointing
+
+    def restore_gradient_checkpointing(self, state: object) -> None:
+        """Put checkpointing back as :meth:`gradient_checkpointing_state` recorded it."""
+        self.set_gradient_checkpointing(bool(state))
 
     def disable_gradient_checkpointing(self) -> None:
         """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
 
         Gradient checkpointing is incompatible with attribution methods that require
-        multiple backward passes through the same activations.
-
-        The default implementation is a no-op. Override in subclasses that enable
-        gradient checkpointing (e.g., ``EnformerWrapper``, ``BorzoiWrapper``).
+        multiple backward passes through the same activations. Prefer
+        `regrex.interpretation.tangermeme.wrappers.gradient_checkpointing_disabled()`,
+        which restores the previous setting afterwards.
         """
+        self.set_gradient_checkpointing(False)
 
     def predict_on_design(
         self,
@@ -518,10 +595,10 @@ class BaseModel(ABC, nn.Module):
         """
         Run inference on a short design sequence with a configurable fill strategy.
 
-        Takes a one-hot encoded sequence shorter than the model's ``input_length``,
+        Takes a one-hot encoded sequence shorter than the model's `input_length`,
         fills the flanks out to the required length using a selectable, reproducible
-        strategy (see :mod:`regrex.utils.fill_strategies`), runs the forward pass via
-        :meth:`forward_onehot` (preserving gradient flow through the insert), extracts
+        strategy (see `regrex.utils.fill_strategies`), runs the forward pass via
+        `forward_onehot()` (preserving gradient flow through the insert), extracts
         the output bins for the design region, and optionally reduces across bins and
         selects specific tracks.
 
@@ -531,54 +608,54 @@ class BaseModel(ABC, nn.Module):
         Parameters
         ----------
         x
-            One-hot encoded sequence, channels-first: ``(B, 4, design_length)``.
+            One-hot encoded sequence, channels-first: `(B, 4, design_length)`.
             This is the format Ledidi works with during optimization.
         padding_mode
-            Shorthand fill-strategy name (``'random'``, ``'N'``, ``'genomic'``, ...).
-            Ignored when ``fill`` is provided; passing both a non-default
-            ``padding_mode`` and ``fill`` raises.
+            Shorthand fill-strategy name (`'random'`, `'N'`, `'genomic'`, ...).
+            Ignored when `fill` is provided; passing both a non-default
+            `padding_mode` and `fill` raises.
         reduce
-            How to reduce across output bins: ``'mean'``, ``'sum'``, ``'max'``, or
-            ``None`` to keep all bins.
+            How to reduce across output bins: `'mean'`, `'sum'`, `'max'`, or
+            `None` to keep all bins.
         target_tracks
-            Indices of tracks to return.  ``None`` returns all tracks.
+            Indices of tracks to return.  `None` returns all tracks.
         species
             For multi-species models, which species head to use.  Ignored by
             single-species models.
         fill
-            :class:`~regrex.utils.fill_strategies.FillConfig` selecting the fill
+            `FillConfig` selecting the fill
             strategy, insert placement, seed, per-strategy kwargs, and
-            ``include_fill_in_signal``.  ``None`` builds ``FillConfig(strategy=padding_mode)``
+            `include_fill_in_signal`.  `None` builds `FillConfig(strategy=padding_mode)`
             for backward compatibility.
         return_content_mask
-            If ``True``, also return the bp-resolution ``content_mask`` ``(B, input_length)``
-            (``True`` = insert, ``False`` = fill).
+            If `True`, also return the bp-resolution `content_mask` `(B, input_length)`
+            (`True` = insert, `False` = fill).
         source_mask
-            Optional authoritative boolean ``(1|B, design_length)`` mask. Placement
+            Optional authoritative boolean `(1|B, design_length)` mask. Placement
             preserves it independently of base encoding, including masked ordinary bases.
         fill_template
-            Optional fixed context ``(1|B, input_length, 4)`` materialized by a
+            Optional fixed context `(1|B, input_length, 4)` materialized by a
             generation oracle. The current insert replaces its insert positions.
 
         Returns
         -------
-        The prediction tensor (``(B, n_tracks)`` if ``reduce`` is set, else
-        ``(B, design_bins, n_tracks)``), or ``(prediction, content_mask)`` when
-        ``return_content_mask=True``.
+        The prediction tensor (`(B, n_tracks)` if `reduce` is set, else
+        `(B, design_bins, n_tracks)`), or `(prediction, content_mask)` when
+        `return_content_mask=True`.
 
         Notes
         -----
-        ``include_fill_in_signal`` (on ``fill``) controls whether the extracted output
+        `include_fill_in_signal` (on `fill`) controls whether the extracted output
         includes fill positions:
 
-        - binned models (``output_bins > 1``): ``None``/``False`` extract the insert
-          bins only (historical behaviour); ``True`` returns all output bins.
-        - scalar/GAP models (``output_bins == 1``): models that consume content masks
-          exclude fill for ``None``/``False`` and include it for ``True``. Models without
-          masked pooling include fill for ``None``/``True`` and reject explicit ``False``.
+        - binned models (`output_bins > 1`): `None`/`False` extract the insert
+          bins only (the default); `True` returns all output bins.
+        - scalar/GAP models (`output_bins == 1`): models that consume content masks
+          exclude fill for `None`/`False` and include it for `True`. Models without
+          masked pooling include fill for `None`/`True` and reject explicit `False`.
 
-        Non-``center`` placement is only defined when the output spans the full input
-        (``output_bins * bin_size == input_length``) for binned models; otherwise it raises.
+        Non-`center` placement is only defined when the output spans the full input
+        (`output_bins * bin_size == input_length`) for binned models; otherwise it raises.
         """
         from regrex.utils.fill_strategies import (
             FillConfig,

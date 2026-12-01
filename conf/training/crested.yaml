@@ -1,0 +1,6 @@
+# @package _global_
+defaults:
+  - default
+  - /regularization/crested@_global_.regularization
+  - override /optimizer: adam
+  - _self_

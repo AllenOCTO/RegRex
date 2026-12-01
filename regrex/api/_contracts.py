@@ -1,4 +1,4 @@
-"""Private helpers for the contract-only Python API."""
+"""Private helpers shared by the Python API declarations."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ _OMITTED = _Omitted()
 
 
 def _unsupported(operation: str) -> NoReturn:
-    message = f"{operation} is not implemented: the Python API is contract-only scaffolding."
+    message = f"{operation} is not implemented."
     logger.error(message)
     raise NotImplementedError(message)
 

@@ -1,6 +1,6 @@
 # Data Preparation Overview
 
-Learn how to prepare your genomic data for training Enformer models.
+Learn how to prepare your genomic data for training any RegRex model.
 
 !!! note "Looking for inference-time data handling?"
     This page covers building **Zarr datasets used during training**. If you
@@ -145,17 +145,24 @@ Parquet annotations, see the [conversion instructions](conversion.md).
 
 ## Data Preparation Tools
 
-Datasets are built through the Hydra-configured `zarr_build` entry point, not a direct
-function call: the build reads a `preprocess` config (genome, regions, bigWigs, window and
-bin sizes) from `conf/` and writes the store with its registered `sequences`/`tracks` annotations.
+Build a dataset from Python or from the command line:
+
+- **Python:** `Data.from_bigwigs()` builds a store from a genome, regions, and bigWigs;
+  see [single-species](single-species.md).
+- **CLI:** the Hydra-configured `zarr_build` entry point reads a `preprocess` config
+  (genome, regions, bigWigs, window and bin sizes) and writes the store with its
+  registered `sequences`/`tracks` annotations. The demo preset builds the toy dataset;
+  for your own data, write `conf/preprocess/<name>.yaml` and pass `preprocess=<name>`.
 
 ```bash
-uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species
 ```
 
-See the [single-species](single-species.md), [multi-species](multi-species.md), and
-[published TFRecords](published-tfrecords.md) guides for the config fields and end-to-end
-steps; use `open_dataset` (above) to load and inspect the result.
+Other inputs have their own guides: [Supervised Sequence Tables](tables.md) for
+sequence-and-label tables, and [Published TFRecords](published-tfrecords.md) for the
+Enformer and Borzoi training data. See the [single-species](single-species.md) and
+[multi-species](multi-species.md) guides for the config fields and end-to-end steps;
+use `open_dataset` (above) to load and inspect the result.
 
 ## Best Practices
 
@@ -167,9 +174,25 @@ steps; use `open_dataset` (above) to load and inspect the result.
 
 ### Data Splits
 
-- **Train/Val/Test**: Use chromosome-based splits (recommended)
-- **Held-out Chromosomes**: Reserve chr1-chr3 for validation/testing
-- **Balance**: Ensure similar amounts of data per split
+<div class="regrex-guide-intro" markdown="1">
+
+<div markdown="1">
+
+- **Train/Val/Test**: Use separate chromosome groups, chosen for your dataset and model.
+- **Validation**: Use validation data for tuning and model selection.
+- **Test**: Keep test data out of fitting and model selection; evaluate after those choices are fixed.
+- **Balance**: Check the size and target coverage of each split.
+
+</div>
+
+<figure class="regrex-pose" markdown="1">
+
+![Professor Rex raises a hand beside two sample boxes, with one behind a striped barrier](../../assets/rex-held-out-matched.png){ width="340" height="320" loading="lazy" }
+
+<figcaption>Keep test data out of fitting and model selection.</figcaption>
+</figure>
+
+</div>
 
 ### Quality Control
 
@@ -189,10 +212,18 @@ steps; use `open_dataset` (above) to load and inspect the result.
 
 **Chromosome name mismatch:**
 
-```python
-# FASTA uses "chr1", but BED/BigWig use "1"
-# Solution: Use chromosome name mapping
-chromosome_mapping = {"1": "chr1", "2": "chr2", ...}
+FASTA uses `chr1`, but BED or bigWig files use `1`. Write a tab-separated file
+without a header, with the old name and the new name on each row, and point the
+species' `chrom_mapping` field in the `preprocess` config at it:
+
+```bash
+printf '1\tchr1\n2\tchr2\n' > chrom_mapping.tsv
+```
+
+```yaml
+species:
+  Homo_sapiens:
+    chrom_mapping: /path/to/chrom_mapping.tsv
 ```
 
 **BigWig coverage gaps:**

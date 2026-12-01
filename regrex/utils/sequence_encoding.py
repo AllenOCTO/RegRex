@@ -13,29 +13,29 @@ Encoding standard (integer indices):
 
 One-hot encoding (single source of truth — all paths must use these constants):
 
-- A,C,G,T → standard one-hot, shape ``(4,)``
-- N → :data:`ONEHOT_N` = ``[0, 0, 0, 0]``
-- padding → :data:`ONEHOT_PAD` = ``[0.25, 0.25, 0.25, 0.25]``
+- A,C,G,T → standard one-hot, shape `(4,)`
+- N → `ONEHOT_N` = `[0, 0, 0, 0]`
+- padding → `ONEHOT_PAD` = `[0.25, 0.25, 0.25, 0.25]`
 
-All model code and utilities should import ``ONEHOT_N`` / ``ONEHOT_PAD`` from
+All model code and utilities should import `ONEHOT_N` / `ONEHOT_PAD` from
 here rather than hardcoding values.  To convert an integer-encoded tensor to
-one-hot in PyTorch, use :func:`indices_to_onehot`.
+one-hot in PyTorch, use `indices_to_onehot()`.
 
 Content mask polarity
 ---------------------
 
-A ``content_mask`` (shape ``(B, L)``, dtype ``bool``) records *which positions are
+A `content_mask` (shape `(B, L)`, dtype `bool`) records *which positions are
 real biological content*, independent of *what value fills the non-content
 positions*.  The polarity is fixed across the codebase:
 
-- ``True`` (:data:`CONTENT_MASK_CONTENT`) marks a real biological base.
-- ``False`` (:data:`CONTENT_MASK_FILL`) marks a fill/padding position.
+- `True` (`CONTENT_MASK_CONTENT`) marks a real biological base.
+- `False` (`CONTENT_MASK_FILL`) marks a fill/padding position.
 
-This decouples validity from the pad value: unlike ``seq != PADDING_INDEX``, a
-content mask is correct even when padding is filled with ``N`` (:data:`N_INDEX`),
-where a real ``N`` base and an ``N`` pad share the same index.  Build one from the
+This decouples validity from the pad value: unlike `seq != PADDING_INDEX`, a
+content mask is correct even when padding is filled with `N` (`N_INDEX`),
+where a real `N` base and an `N` pad share the same index.  Build one from the
 same centre pad/crop geometry via
-:func:`regrex.utils.sequence_utils.content_mask_for_length`.
+[`regrex.utils.sequence_utils.content_mask_for_length()`][regrex.utils.sequence_utils.content_mask_for_length].
 """
 
 import numpy as np
@@ -111,10 +111,10 @@ def indices_to_seq(indices: np.ndarray) -> str:
         indices: Integer array where A=0, C=1, G=2, T=3, N=4, padding=-1
 
     Returns:
-        str: DNA sequence string. ``N`` positions become ``'N'`` and
-        padding positions (:data:`PADDING_INDEX`) become ``'.'`` so that
+        str: DNA sequence string. `N` positions become `'N'` and
+        padding positions (`PADDING_INDEX`) become `'.'` so that
         the original encoding can be round-tripped without information
-        loss. Any other out-of-range values become ``'N'``.
+        loss. Any other out-of-range values become `'N'`.
 
     Examples:
         >>> indices_to_seq(np.array([0, 1, 2, 3]))
@@ -140,13 +140,13 @@ def to_one_hot(idx: np.ndarray) -> np.ndarray:
     """
     Convert indices to one-hot encoding (numpy-based).
 
-    Uses :data:`ONEHOT_N` and :data:`ONEHOT_PAD` constants so that all
+    Uses `ONEHOT_N` and `ONEHOT_PAD` constants so that all
     encoding paths share a single source of truth.
 
     Encoding rules:
     - A,C,G,T (0-3): standard one-hot
-    - N (4): :data:`ONEHOT_N`
-    - '.' or negative (-1): :data:`ONEHOT_PAD`
+    - N (4): `ONEHOT_N`
+    - '.' or negative (-1): `ONEHOT_PAD`
 
     Args:
         idx: Integer array of indices
@@ -183,21 +183,21 @@ def indices_to_onehot(t: torch.Tensor, padding: int = PADDING_INDEX) -> torch.Te
     Convert integer-encoded DNA sequence to one-hot (PyTorch, differentiable-safe).
 
     This is the **canonical torch encoding function** for model forward passes.
-    It replaces direct calls to ``enformer_pytorch.seq_indices_to_one_hot``
+    It replaces direct calls to `enformer_pytorch.seq_indices_to_one_hot`
     so that N and padding encoding are controlled by the project's constants
-    (:data:`ONEHOT_N`, :data:`ONEHOT_PAD`).
+    (`ONEHOT_N`, `ONEHOT_PAD`).
 
     Parameters
     ----------
     t
-        Integer-encoded sequence tensor, values in ``{0..4}`` for A/C/G/T/N,
-        and ``padding`` (default -1) for padding positions.
+        Integer-encoded sequence tensor, values in `{0..4}` for A/C/G/T/N,
+        and `padding` (default -1) for padding positions.
     padding
-        Integer value that marks padding positions.  Default :data:`PADDING_INDEX`.
+        Integer value that marks padding positions.  Default `PADDING_INDEX`.
 
     Returns
     -------
-    One-hot tensor of shape ``(*t.shape, 4)``, channels-last.
+    One-hot tensor of shape `(*t.shape, 4)`, channels-last.
 
     Examples
     --------
@@ -235,8 +235,8 @@ def one_hot_to_indices(one_hot: np.ndarray | torch.Tensor) -> np.ndarray:
     """
     Convert one-hot encoding back to indices.
 
-    Canonical :data:`ONEHOT_N` rows become :data:`N_INDEX` and canonical :data:`ONEHOT_PAD`
-    rows become :data:`PADDING_INDEX`; every other row maps to its argmax base.
+    Canonical `ONEHOT_N` rows become `N_INDEX` and canonical `ONEHOT_PAD`
+    rows become `PADDING_INDEX`; every other row maps to its argmax base.
 
     Args:
         one_hot: One-hot encoded array of shape (..., 4)
@@ -286,7 +286,7 @@ def seq_to_one_hot_torch(seq: str, channels_first: bool = True) -> torch.Tensor:
     """
     Convert DNA sequence to one-hot encoding (PyTorch tensor).
 
-    Uses :data:`ONEHOT_N` and :data:`ONEHOT_PAD` constants for consistency
+    Uses `ONEHOT_N` and `ONEHOT_PAD` constants for consistency
     with the numpy path and all other encoding utilities.
 
     Args:
@@ -383,19 +383,19 @@ def reverse_complement(seq: torch.Tensor) -> torch.Tensor:
 
     Supports both integer-encoded and one-hot-encoded sequences.
 
-    For integer-encoded tensors ``(L,)`` or ``(B, L)``:
-        Reverses the sequence and complements standard bases via ``3 - idx``
+    For integer-encoded tensors `(L,)` or `(B, L)`:
+        Reverses the sequence and complements standard bases via `3 - idx`
         (A↔T, C↔G). Special indices (N=4, padding=-1) are preserved.
 
-    For one-hot tensors ``(L, 4)`` or ``(B, L, 4)`` (float dtype):
+    For one-hot tensors `(L, 4)` or `(B, L, 4)` (float dtype):
         Reverses positions and flips the channel axis (ACGT→TGCA).
 
     A 2-D tensor is treated as one-hot only when it has a floating-point
     dtype **and** last dim == 4. Integer 2-D tensors are always treated
-    as batched index-encoded sequences, even when ``L == 4``.
+    as batched index-encoded sequences, even when `L == 4`.
 
     Args:
-        seq: Integer-encoded ``(L,)``/``(B, L)`` or one-hot ``(L, 4)``/``(B, L, 4)`` tensor.
+        seq: Integer-encoded `(L,)`/`(B, L)` or one-hot `(L, 4)`/`(B, L, 4)` tensor.
 
     Returns:
         Reverse-complemented tensor with same shape and dtype.

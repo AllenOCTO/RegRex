@@ -175,7 +175,7 @@ def _verify_sequence_integrity(
 def check_sequence_integrity(ds: xr.Dataset, group: zarr.Group, *, label: str) -> xr.Dataset:
     """Return a validated sequence annotation after a read-only integrity check.
 
-    Hashes are derived from the stored ``seq`` array, the default duplicate policy is persisted in
+    Hashes are derived from the stored `seq` array, the default duplicate policy is persisted in
     memory, and the same duplicate rules used during registered reads are applied. The store is not
     modified.
     """

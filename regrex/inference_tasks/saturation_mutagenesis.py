@@ -33,7 +33,7 @@ def run_saturation_mutagenesis(
     Args:
         model: Model implementing BaseModel.
         seq_data: Encoded sequences and optional metadata.
-        cfg: Full config with saturation mutagenesis parameters in ``method``.
+        cfg: Full config with saturation mutagenesis parameters in `method`.
         output_dir: Directory for saved outputs.
     """
     from tangermeme.saturation_mutagenesis import saturation_mutagenesis
@@ -136,20 +136,23 @@ def _resolve_devices(ism_cfg, device: str) -> list[str]:
 
 def _save_ism_logo(attr_i, i, target_name, plot_region, output_dir, *, dpi: int) -> None:
     """Save ISM sequence logo plot."""
-    from tangermeme.plot import plot_logo as _plot_logo
+    from regrex.plotting import plot_contribution_scores
 
+    start_bp = 0
     if plot_region is not None:
         start_bp, end_bp = int(plot_region[0]), int(plot_region[1])
         logo_slice = attr_i[:, start_bp:end_bp]
     else:
         logo_slice = attr_i
 
-    fig, ax = plt.subplots(figsize=(max(10, logo_slice.shape[1] // 50), 3))
-    _plot_logo(logo_slice, ax=ax)
-    ax.set_title(f"ISM — sequence {i} — {target_name}", fontsize=11)
-    ax.set_xlabel("Position (bp)")
-    ax.set_ylabel("ISM score")
-    fig.tight_layout()
+    # attr_i is channels-first (4, L) from tangermeme; the logo takes (L, 4).
+    fig = plot_contribution_scores(
+        np.asarray(logo_slice).T,
+        title=f"ISM — sequence {i} — {target_name}",
+        start=start_bp,
+        ylabel="ISM score",
+        figsize=(max(10, logo_slice.shape[1] // 50), 3),
+    )
     png_path = output_dir / f"saturation_mutagenesis_{i}.png"
     fig.savefig(png_path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)

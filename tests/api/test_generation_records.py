@@ -6,6 +6,7 @@ joined up rather than only in isolation. The oracle is random, so these tests
 assert about bookkeeping and never about a sequence being good.
 """
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -62,8 +63,8 @@ def _design(oracle, output_dir: Path, *, seed: int = 0, on_target=("cellA",)) ->
         n_candidates=4,
         seed=seed,
         output_dir=output_dir,
-        ledidi={
-            "max_iter": 3,
+        max_iter=3,
+        method_params={
             "batch_size": 2,
             "lr": 0.5,
             "input_loss": "l1",
@@ -263,12 +264,20 @@ def test_an_unknown_run_id_is_rejected(sweep):
 
 
 def test_every_candidate_carries_its_runs_settings(sweep):
-    """This is what replaces a regex over the experiment directory name."""
+    """Runs are found from their own records, not by parsing the experiment directory name."""
     table = sweep.candidates
 
     assert len(table) == 12
     assert "config.seed" in table.columns
     assert table["config.seed"].notna().all()
+
+
+def test_the_collection_table_is_built_without_fragmenting(sweep):
+    """Every flattened setting becomes a column; adding them one at a time warned in notebooks."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        table = sweep.candidates
+    assert table.columns.is_unique
 
 
 def test_the_whole_sweep_becomes_one_container(sweep, oracle):
@@ -320,8 +329,8 @@ def test_captured_trajectory_is_readable_after_reopening(oracle, tmp_path):
         seed=0,
         trajectory=1,
         output_dir=tmp_path / "with-trajectory",
-        ledidi={
-            "max_iter": 3,
+        max_iter=3,
+        method_params={
             "batch_size": 2,
             "input_loss": "l1",
             "output_loss": "poisson",
@@ -337,7 +346,7 @@ def test_captured_trajectory_is_readable_after_reopening(oracle, tmp_path):
 
 
 def test_repeated_settings_do_not_multiply_the_collection_table(oracle, tmp_path):
-    """Review finding T44-R6: a join on the shared run_id made a Cartesian product.
+    """Regression: a join on the shared run_id made a Cartesian product.
 
     run_id deliberately ignores where a run wrote, so one configuration run twice
     shares an id. Joining settings on it paired every candidate with both runs'
@@ -382,7 +391,7 @@ def test_a_root_that_does_not_exist_fails(tmp_path):
 
 
 def test_a_model_with_a_different_window_is_refused(design, tmp_path):
-    """Review finding T44-R5: from_model would centre-pad the designs instead."""
+    """Regression: from_model would centre-pad the designs instead."""
     torch.manual_seed(1)
     wider = create_dilated_cnn(TRACKS, input_length=LENGTH * 2, output_bins=1, **_ARCHITECTURE, **_TINY)
 
@@ -407,7 +416,7 @@ def test_the_refusal_names_what_differs_from_the_recorded_oracle(design):
 
 
 def test_a_model_that_renames_the_tracks_is_refused(design):
-    """Review finding T44-R5: same geometry, different quantities, same column labels."""
+    """Regression: same geometry, different quantities, same column labels."""
     torch.manual_seed(0)
     renamed = create_dilated_cnn(
         [f"other{name[-1]}" for name in TRACKS], input_length=LENGTH, output_bins=1, **_ARCHITECTURE, **_TINY
@@ -438,7 +447,8 @@ def _short_design(oracle, output_dir: Path, fill) -> GenerationResult:
         output_dir=output_dir,
         fill=fill,
         record_fill_context=True,
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     ).run()
 
 
@@ -519,7 +529,7 @@ def test_a_collection_places_each_design_through_its_own_run(oracle, tmp_path):
 
 
 def test_a_collection_refuses_an_oracle_its_runs_did_not_use(oracle, tmp_path):
-    """The single-run API refuses this; a collection used to accept it."""
+    """A collection refuses this, as the single-run API does."""
     _design(oracle, tmp_path / "runs" / "design")
     runs = GenerationCollection.open(tmp_path / "runs")
     torch.manual_seed(0)
@@ -533,11 +543,11 @@ def test_a_collection_refuses_an_oracle_its_runs_did_not_use(oracle, tmp_path):
 
 @pytest.mark.parametrize("strategy", ["random", "pad_token"])
 def test_a_selected_candidate_keeps_the_mask_its_reference_had(oracle, tmp_path, strategy):
-    """T45's witness: a padded reference, selected back out of a saved run.
+    """A padded reference, selected back out of a saved run.
 
-    The container used to mark all 64 positions as biological content, although
-    the reference carried real bases in only part of its window: the designs went
-    through a string round trip that had no way to say "not content here".
+    The reference carries real bases in only part of its window, and the selected
+    container marks only those as biological content; a string round trip could not
+    say "not content here" and would mark all 64 positions.
     """
     half = LENGTH // 2
     reference = torch.full((1, half), -1, dtype=torch.long)
@@ -554,7 +564,8 @@ def test_a_selected_candidate_keeps_the_mask_its_reference_had(oracle, tmp_path,
         output_dir=tmp_path / "short",
         fill=FillConfig(strategy=strategy, placement="center"),
         record_fill_context=True,
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     ).run()
 
     container = result.select(result.candidates["candidate_id"][:1], model=oracle)
@@ -647,7 +658,8 @@ def test_mixed_length_collection_keeps_exact_authoritative_masks(oracle, tmp_pat
             fill="random",
             record_fill_context=True,
             output_dir=tmp_path / str(length),
-            ledidi={"max_iter": 2, "batch_size": 1, "input_loss": "l1", "output_loss": "poisson"},
+            max_iter=2,
+            method_params={"batch_size": 1, "input_loss": "l1", "output_loss": "poisson"},
         ).run()
         runs.append(GenerationResult.open(result.run_dir))
         placed_offset = (LENGTH - length) // 2 + offset
@@ -684,8 +696,9 @@ def test_matching_multispecies_oracles_uses_each_recorded_species():
         (32, "pad_token", "right"),
     ],
 )
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
 def test_authoritative_mask_reaches_optimization_and_container_forward(
-    oracle, tmp_path, monkeypatch, length, strategy, placement
+    oracle, tmp_path, monkeypatch, length, strategy, placement, method
 ):
     from regrex.models.dilated_cnn import DilatedCNN
 
@@ -719,9 +732,15 @@ def test_authoritative_mask_reaches_optimization_and_container_forward(
         output_dir=tmp_path,
         fill=FillConfig(strategy=strategy, placement=placement),
         record_fill_context=True,
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        method=method,
+        max_iter=3,
+        method_params=(
+            {"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"}
+            if method == "ledidi"
+            else {"beam_size": 4, "max_rollout_len": 2, "n_rollouts_per_root": 1}
+        ),
     ).run()
-    assert observed, "observe a real differentiable Ledidi forward"
+    assert observed, f"observe a real differentiable {method} forward"
     for actual in observed:
         assert actual is not None
         torch.testing.assert_close(actual.cpu(), expected.expand(actual.shape[0], -1))
@@ -765,13 +784,13 @@ def _legacy_engine_run(oracle, output_dir, *, reverse=False):
     or captured contexts.
     """
     from regrex.data.inputs.sequences import SequenceDataProvider
-    from regrex.generating.generator import LedidiGenerator
+    from regrex.generating.generator import SequenceGenerator
     from regrex.utils.global_state import preserved_module_state
 
     bases = [3, 2, 1, 0] if reverse else [0, 1, 2, 3]
     sequences = SequenceData.from_integer_encoded(torch.tensor([bases * 8]), input_length=32, bin_size=1)
     with preserved_module_state([oracle]):
-        generator = LedidiGenerator(
+        generator = SequenceGenerator(
             models=[oracle],
             sequence_provider=SequenceDataProvider(sequences),
             target_configs={
@@ -779,8 +798,8 @@ def _legacy_engine_run(oracle, output_dir, *, reverse=False):
                 "sparsity_mode": "zero",
                 "fill": FillConfig(strategy="random", placement="left"),
             },
-            ledidi_params={
-                "max_iter": 3,
+            max_iter=3,
+            method_params={
                 "batch_size": 2,
                 "n_samples": 2,
                 "input_loss": torch.nn.L1Loss(),
@@ -881,7 +900,8 @@ def test_frozen_noncanonical_positions_survive_real_optimization(oracle, tmp_pat
         seed=0,
         trajectory=1,
         output_dir=tmp_path,
-        ledidi={"max_iter": 3, "batch_size": 2, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "input_loss": "l1", "output_loss": "poisson"},
     ).run()
     original = indices_to_seq(encoded[0].numpy())
     for candidate in result.sequences:
@@ -896,7 +916,7 @@ def test_frozen_noncanonical_positions_survive_real_optimization(oracle, tmp_pat
 
 def test_all_track_report_uses_the_optimization_context(oracle, tmp_path, monkeypatch):
     from regrex.data.inputs.sequences import SequenceDataProvider
-    from regrex.generating.generator import DesignOracle, LedidiGenerator
+    from regrex.generating.generator import DesignOracle, SequenceGenerator
     from regrex.utils.global_state import preserved_module_state
 
     encoded = torch.zeros((1, 32), dtype=torch.long)
@@ -913,7 +933,7 @@ def test_all_track_report_uses_the_optimization_context(oracle, tmp_path, monkey
 
     monkeypatch.setattr(DesignOracle, "forward", observe)
     with preserved_module_state([oracle]):
-        results = LedidiGenerator(
+        results = SequenceGenerator(
             models=[oracle],
             sequence_provider=SequenceDataProvider(source),
             target_configs={
@@ -921,8 +941,8 @@ def test_all_track_report_uses_the_optimization_context(oracle, tmp_path, monkey
                 "sparsity_mode": "ignore",
                 "fill": FillConfig(strategy="random", placement="left"),
             },
-            ledidi_params={
-                "max_iter": 3,
+            max_iter=3,
+            method_params={
                 "batch_size": 2,
                 "n_samples": 2,
                 "input_mask": list(range(28)),

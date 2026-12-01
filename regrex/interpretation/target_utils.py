@@ -30,15 +30,15 @@ def load_target_metadata(species: str = "human", source: str = "enformer") -> pd
 
     Args:
         species: Species name ('human' or 'mouse')
-        source: Which published track set to read, one of :data:`TARGETS_DIRS`. Borzoi's
-            table additionally carries the ``clip_soft`` and ``strand_pair`` columns needed
-            by :class:`regrex.data.targets.target_transforms.SoftClipParams`.
+        source: Which published track set to read, one of `TARGETS_DIRS`. Borzoi's
+            table additionally carries the `clip_soft` and `strand_pair` columns needed
+            by `regrex.data.targets.target_transforms.SoftClipParams`.
 
     Returns:
-        The packaged table verbatim; columns depend on ``source``. Enformer:
-        ``index, genome, identifier, file, clip, scale, sum_stat, description``. Borzoi has an
-        unnamed leading index column and no ``genome``, and adds ``clip_soft``/``strand_pair``:
-        ``identifier, file, clip, clip_soft, scale, sum_stat, strand_pair, description``.
+        The packaged table verbatim; columns depend on `source`. Enformer:
+        `index, genome, identifier, file, clip, scale, sum_stat, description`. Borzoi has an
+        unnamed leading index column and no `genome`, and adds `clip_soft`/`strand_pair`:
+        `identifier, file, clip, clip_soft, scale, sum_stat, strand_pair, description`.
 
     Raises:
         FileNotFoundError: If targets file doesn't exist

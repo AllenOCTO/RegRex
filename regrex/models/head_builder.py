@@ -1,8 +1,8 @@
 """Shared head resolution and attachment for finetuning.
 
-One builder serves the CLI (``BaseLightningModule._build_finetuning_model``) and the
-Python API. A head config names the head class in ``_target_`` and, optionally, the
-backbone cut point it attaches at (``attach``; default ``"output"``, the whole model)::
+One builder serves the CLI (`BaseLightningModule._build_finetuning_model`) and the
+Python API. A head config names the head class in `_target_` and, optionally, the
+backbone cut point it attaches at (`attach`; default `"output"`, the whole model):
 
     _target_: regrex.models.readout_head.ScalarReadoutHead
     attach: encoder
@@ -11,15 +11,15 @@ backbone cut point it attaches at (``attach``; default ``"output"``, the whole m
       n_bins: auto
     hidden_sizes: [1024]
 
-The builder fills ``in_channels`` (from the cut point), ``num_tracks`` (from the data
+The builder fills `in_channels` (from the cut point), `num_tracks` (from the data
 targets) and the input length (from the data); head configs never set them. A pooling
-parameter listed in the pooling class's ``auto_params`` may be written ``auto`` and
-resolves to the cut point's bin count, ``ceil(input_length / cut.bin_size)``. The
-resolved config (for example ``n_bins: 3`` for 281 bp) is what a checkpoint saves, so a
+parameter listed in the pooling class's `auto_params` may be written `auto` and
+resolves to the cut point's bin count, `ceil(input_length / cut.bin_size)`. The
+resolved config (for example `n_bins: 3` for 281 bp) is what a checkpoint saves, so a
 reload needs no data.
 
-Geometry rules are evaluated per composition: a head at ``output`` keeps the backbone's
-geometry and its ``constraints``; a head at a cut point takes the data length under the
+Geometry rules are evaluated per composition: a head at `output` keeps the backbone's
+geometry and its `constraints`; a head at a cut point takes the data length under the
 cut point's and the head's own constraints instead.
 """
 
@@ -31,7 +31,7 @@ import torch
 import torch.nn as nn
 from omegaconf import OmegaConf
 
-from regrex.models.base import BaseModel, CutPoint, ModelConstraints, raise_constraint_violations
+from regrex.models.base import BaseModel, CutPoint, KernelGroup, ModelConstraints, raise_constraint_violations
 from regrex.models.head_adapters import (
     BaseAdapter,
     DilatedCNNAdapter,
@@ -53,14 +53,14 @@ _BUILDER_KEYS = ("in_channels", "num_tracks", "input_length")
 
 
 def _plain_copy(head_config: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a resolved, plain-container deep copy of ``head_config``."""
+    """Return a resolved, plain-container deep copy of `head_config`."""
     if OmegaConf.is_config(head_config):
         return cast(dict[str, Any], OmegaConf.to_container(head_config, resolve=True))
     return cast(dict[str, Any], OmegaConf.to_container(OmegaConf.create(dict(head_config)), resolve=True))
 
 
 def _head_class(config: Mapping[str, Any]) -> type:
-    """Return the head class named by ``config['_target_']``, which must declare its backbones."""
+    """Return the head class named by `config['_target_']`, which must declare its backbones."""
     target = config.get("_target_")
     if not isinstance(target, str):
         msg = (
@@ -83,7 +83,7 @@ def _declared_cut_points(backbone_cls: type[BaseModel]) -> tuple[str, ...]:
 
 
 def _check_backbone(head_cls: type, backbone_cls: type[BaseModel], attach: str) -> CutPoint | None:
-    """Check the head accepts the backbone at ``attach``; return the cut point (``None`` at output)."""
+    """Check the head accepts the backbone at `attach`; return the cut point (`None` at output)."""
     accepted = head_cls.accepted_backbones()  # type: ignore[attr-defined]
     if attach == OUTPUT_CUT_POINT:
         if accepted is None:
@@ -114,9 +114,9 @@ def _check_backbone(head_cls: type, backbone_cls: type[BaseModel], attach: str) 
 
 
 def _fill_auto(node: Any, input_bins: int | None, missing: str, head_name: str, auto_keys: tuple[str, ...] = ()) -> Any:
-    """Replace ``auto`` values of the owning class's ``auto_params`` with ``input_bins``.
+    """Replace `auto` values of the owning class's `auto_params` with `input_bins`.
 
-    ``missing`` is the error for an ``auto`` that cannot resolve (``{key}`` is filled in).
+    `missing` is the error for an `auto` that cannot resolve (`{key}` is filled in).
     """
     if isinstance(node, Mapping):
         if "_target_" in node:
@@ -147,7 +147,7 @@ def _head_params(config: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _instantiate_params(config: Mapping[str, Any]) -> dict[str, Any]:
-    """Head-class keyword arguments: format keys dropped, nested ``_target_`` configs instantiated."""
+    """Head-class keyword arguments: format keys dropped, nested `_target_` configs instantiated."""
     return {
         key: hydra.utils.instantiate(value) if isinstance(value, Mapping) and "_target_" in value else value
         for key, value in _head_params(config).items()
@@ -162,7 +162,7 @@ def _check_cut_path(
     cut: CutPoint,
     input_length: int,
 ) -> None:
-    """Raise one ``ValueError`` listing every cut-point and head rule ``input_length`` violates."""
+    """Raise one `ValueError` listing every cut-point and head rule `input_length` violates."""
     head_constraints: ModelConstraints | None = head_cls.constraints_for(params, cut)  # type: ignore[attr-defined]
     if head_constraints is None or head_constraints.output_geometry != "scalar":
         msg = f"Head {head_cls.__name__} at cut point {attach!r}: only scalar-output heads attach at cut points."
@@ -181,21 +181,21 @@ def resolve_head_config(
     *,
     input_length: int | None,
 ) -> dict[str, Any]:
-    """Check a head config against a backbone class and resolve its ``auto`` parameters.
+    """Check a head config against a backbone class and resolve its `auto` parameters.
 
     Args:
-        head_config: Head block (``_target_``, optional ``attach``, head parameters).
+        head_config: Head block (`_target_`, optional `attach`, head parameters).
         backbone_cls: Class of the backbone the head attaches to.
-        input_length: Effective input length in bp (from the data), or ``None`` when
-            unknown; then ``auto`` parameters raise and length rules are not checked.
+        input_length: Effective input length in bp (from the data), or `None` when
+            unknown; then `auto` parameters raise and length rules are not checked.
 
     Returns:
-        A plain-container copy with every ``auto`` replaced by its integer value.
+        A plain-container copy with every `auto` replaced by its integer value.
         Nothing is instantiated: head constraints read the config parameters.
 
     Raises:
         ValueError: The head class is missing or does not accept the backbone, the cut
-            point is not declared, a builder-owned key is set, ``auto`` cannot be
+            point is not declared, a builder-owned key is set, `auto` cannot be
             resolved, or the composition violates a geometry rule (one combined message).
     """
     config = _plain_copy(head_config)
@@ -228,7 +228,7 @@ def resolve_head_config(
 
 
 def check_model_geometry(model: BaseModel) -> None:
-    """Check a built model's own geometry against its class ``constraints`` (if declared)."""
+    """Check a built model's own geometry against its class `constraints` (if declared)."""
     constraints = type(model).constraints
     if constraints is None:
         return
@@ -243,8 +243,8 @@ def check_model_geometry(model: BaseModel) -> None:
 def replaces_saved_head(backbone: BaseModel, head_config: Mapping[str, Any]) -> bool:
     """Whether *head_config* may replace the head *backbone* already carries.
 
-    Only a :class:`~regrex.models.head_adapters.DilatedCNNAdapter` replaced by another
-    ``DilatedCNNAdapter`` at ``output`` is supported: the saved readout is discarded and
+    Only a `DilatedCNNAdapter` replaced by another
+    `DilatedCNNAdapter` at `output` is supported: the saved readout is discarded and
     the backbone is kept. Other saved heads (and any head at a cut point) are not.
     """
     config = _plain_copy(head_config)
@@ -262,20 +262,20 @@ def attach_head(
     num_tracks: int,
     input_length: int | None,
 ) -> tuple[BaseAdapter, dict[str, Any]]:
-    """Build the finetuning model for ``backbone`` and ``head_config``.
+    """Build the finetuning model for `backbone` and `head_config`.
 
     Args:
-        backbone: Loaded backbone; a head at ``output`` replaces its prediction head in place.
-            A saved ``DilatedCNNAdapter`` is unwrapped first when the new head is also one
-            (see :func:`replaces_saved_head`).
+        backbone: Loaded backbone; a head at `output` replaces its prediction head in place.
+            A saved `DilatedCNNAdapter` is unwrapped first when the new head is also one
+            (see `replaces_saved_head()`).
         head_config: Head block; see the module docstring.
-        num_tracks: Output track count ``C`` of the new head.
+        num_tracks: Output track count `C` of the new head.
         input_length: Effective input length in bp from the data. Required for a head at
-            a cut point; ``None`` otherwise skips nothing (output heads keep the
+            a cut point; `None` otherwise skips nothing (output heads keep the
             backbone's geometry).
 
     Returns:
-        ``(model, resolved_head_config)``; save the resolved config for reconstruction.
+        `(model, resolved_head_config)`; save the resolved config for reconstruction.
     """
     if replaces_saved_head(backbone, head_config):
         # Reuse the backbone; the saved readout is replaced below, so adapters never nest.
@@ -307,25 +307,25 @@ def attach_head(
 
 
 def select_outputs(model: BaseModel, names: Sequence[str]) -> tuple[BaseAdapter, dict[str, Any]]:
-    """Keep only the learned outputs called *names*, in that order, rebuilt by :func:`attach_head`.
+    """Keep only the learned outputs called *names*, in that order, rebuilt by `attach_head()`.
 
     Supports a DilatedCNN, or a saved DilatedCNNAdapter over one, with a plain linear
     readout, saved distinct track names and an element-wise output activation
-    (:func:`~regrex.models.head_adapters.dilated_cnn_output_rows` checks all of it before
+    (`dilated_cnn_output_rows()` checks all of it before
     anything changes). The head config that rebuilds this readout over the same
-    checkpoint (``DilatedCNNAdapter`` with the saved ``dense_bias``) is attached like any
+    checkpoint (`DilatedCNNAdapter` with the saved `dense_bias`) is attached like any
     head, then every new readout parameter is overwritten with the saved rows of *names*.
     So the result keeps the learned weights, biases (or their absence) and activation, the
     global RNG is untouched, and that config plus the saved weights reload it exactly.
 
-    *model*'s backbone is reused and its ``output_linear`` replaced, as with any head.
+    *model*'s backbone is reused and its `output_linear` replaced, as with any head.
 
     Returns:
-        ``(model, resolved_head_config)``, as :func:`attach_head`; save the config for
-        reconstruction together with ``target_names == list(names)``.
+        `(model, resolved_head_config)`, as `attach_head()`; save the config for
+        reconstruction together with `target_names == list(names)`.
 
     Raises:
-        ValueError: See :func:`~regrex.models.head_adapters.dilated_cnn_output_rows`.
+        ValueError: See `dilated_cnn_output_rows()`.
     """
     rows = dilated_cnn_output_rows(model, names)
     saved = dilated_cnn_with_linear_output(model, action="select outputs of").output_linear
@@ -356,15 +356,15 @@ def select_outputs(model: BaseModel, names: Sequence[str]) -> tuple[BaseAdapter,
 
 
 class AttachedHeadModel(BaseAdapter):
-    """A scalar head attached at a backbone cut point: ``readout(base_model.embed(x, at))``.
+    """A scalar head attached at a backbone cut point: `readout(base_model.embed(x, at))`.
 
-    Submodules are ``base_model`` (the backbone, including layers after the cut point
-    that this model does not run) and ``readout`` (the head). Freezing groups are the
-    cut point's groups prefixed with ``base_model.`` plus ``head`` (``readout``).
+    Submodules are `base_model` (the backbone, including layers after the cut point
+    that this model does not run) and `readout` (the head). Freezing groups are the
+    cut point's groups prefixed with `base_model.` plus `head` (`readout`).
 
-    Output is ``(B, 1, C)``; ``input_length`` is the data length the head was built for.
-    With :class:`~regrex.models.pooling.AdaptiveAvgPoolFlatten` pooling it consumes a
-    ``content_mask``: each sample's centered biological span is extracted before
+    Output is `(B, 1, C)`; `input_length` is the data length the head was built for.
+    With `AdaptiveAvgPoolFlatten` pooling it consumes a
+    `content_mask`: each sample's centered biological span is extracted before
     encoding, and equal-length spans are encoded together, so the cut-point context does
     not depend on the surrounding fill.
     """
@@ -380,11 +380,11 @@ class AttachedHeadModel(BaseAdapter):
     ) -> None:
         """
         Args:
-            model: Backbone declaring the cut point ``attach``.
-            readout: Head mapping ``(B, input_bins, channels)`` to ``(B, 1, C)``.
+            model: Backbone declaring the cut point `attach`.
+            readout: Head mapping `(B, input_bins, channels)` to `(B, 1, C)`.
             attach: Cut point name.
             input_length: Input length in bp the head was built for.
-            num_tracks: Output track count ``C``.
+            num_tracks: Output track count `C`.
         """
         super().__init__(model, num_tracks)
         self.readout = readout
@@ -392,8 +392,20 @@ class AttachedHeadModel(BaseAdapter):
         self._cut = type(model).cut_points[attach]
         self._input_length = input_length
 
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Select only the declared cut-point backbone kernels and the executed readout."""
+        if self._cut.regularization_groups is None:
+            return {}
+        groups = {
+            name: tuple(group.prefixed("base_model") for group in selections)
+            for name, selections in self._cut.regularization_groups.items()
+        }
+        groups["kernels"] = (*groups.get("kernels", ()), KernelGroup(("readout",)))
+        return groups
+
     def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
-        """Integer-encoded ``(B, L)`` input -> ``(B, 1, C)``."""
+        """Integer-encoded `(B, L)` input -> `(B, 1, C)`."""
         return self.forward_onehot(indices_to_onehot(x), content_mask=content_mask)
 
     def forward_onehot(
@@ -406,13 +418,13 @@ class AttachedHeadModel(BaseAdapter):
         Forward pass with one-hot input; gradients are preserved.
 
         Args:
-            x: One-hot ``(B, L, 4)`` sequence.
+            x: One-hot `(B, L, 4)` sequence.
             species: Unused.
-            content_mask: Optional bp-resolution ``(B, L)`` boolean mask. With adaptive
-                pooling, ``True`` positions must form one centered, contiguous span per sample.
+            content_mask: Optional bp-resolution `(B, L)` boolean mask. With adaptive
+                pooling, `True` positions must form one centered, contiguous span per sample.
 
         Returns:
-            ``(B, 1, C)`` predictions.
+            `(B, 1, C)` predictions.
         """
         if content_mask is not None and self.consumes_content_mask:
             return self._forward_content_spans(x, content_mask)
@@ -470,6 +482,11 @@ class AttachedHeadModel(BaseAdapter):
         return isinstance(getattr(self.readout, "pooling", None), AdaptiveAvgPoolFlatten)
 
     @property
+    def cut_point(self) -> CutPoint:
+        """The backbone cut point the head reads; its constraints bound the input length, not the backbone's."""
+        return self._cut
+
+    @property
     def input_length(self) -> int:
         """Input length in bp the head was built for (the data length)."""
         return self._input_length
@@ -486,7 +503,7 @@ class AttachedHeadModel(BaseAdapter):
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
-        """Cut-point groups under ``base_model.`` plus ``head`` (the readout)."""
+        """Cut-point groups under `base_model.` plus `head` (the readout)."""
         groups = {group: [f"base_model.{path}" for path in paths] for group, paths in self._cut.freezing.items()}
         groups["head"] = ["readout"]
         return groups

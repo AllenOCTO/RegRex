@@ -1,24 +1,24 @@
 """Shared preparation of supervised sequence tables under an explicit policy.
 
-:func:`prepare_table` turns a read :class:`~regrex.data.preparation.table_source.TableSource` and a
-:class:`TableSpecification` into one authoritative :class:`PreparedTable`: the retained rows in
+`prepare_table()` turns a read `TableSource` and a
+`TableSpecification` into one authoritative `PreparedTable`: the retained rows in
 source order, their final encoded sequences and content geometry, converted targets with their
 ordered meaning, validated split membership and the record of what the policy did. Two consumers
 build on it without preparing anything again: the table datamodules
-(:mod:`regrex.data.loading.sequence_table`), whose ``setup()`` serves the prepared arrays, and table export
-(:mod:`regrex.data.preparation.table_export`), which maps them into the stored schema. This module imports no
+(`regrex.data.loading.sequence_table`), whose `setup()` serves the prepared arrays, and table export
+(`regrex.data.preparation.table_export`), which maps them into the stored schema. This module imports no
 persistence or Lightning code.
 
 Ownership: the source frame is read here and nowhere later. The result is self-contained: it owns
 every array it holds (sequences, geometry, targets, membership, resolved IDs and parsed annotation
-values) and keeps only the source's frame-free :class:`~regrex.data.preparation.table_source.TableIdentity`,
+values) and keeps only the source's frame-free `TableIdentity`,
 so a consumer can drop the source, or the file can change, without affecting what the result
 describes. Neither the specification nor its splitter is retained: the names and settings the
 export needs (length, split column, strategy) are copied into the result, and annotation metadata
 is deep-copied, so editing the caller's objects after preparation changes nothing. The source and
 the specification are never mutated. Built-in splitters are
 deterministic for the explicit seed and do not mutate their input (see
-:class:`~regrex.data.preparation.splitters.Splitter`).
+`Splitter`).
 """
 
 from __future__ import annotations
@@ -124,14 +124,14 @@ TargetKind = Literal["continuous", "categorical"]
 
 @dataclass(frozen=True)
 class ContinuousTargets:
-    """Ordered continuous target columns; each becomes one track, ``target`` is ``(N, 1, C)`` float32."""
+    """Ordered continuous target columns; each becomes one track, `target` is `(N, 1, C)` float32."""
 
     columns: Sequence[str]
 
 
 @dataclass(frozen=True)
 class CategoricalTarget:
-    """One label column one-hot encoded over ``class_order``; ``None`` records the sorted labels."""
+    """One label column one-hot encoded over `class_order`; `None` records the sorted labels."""
 
     column: str
     class_order: Sequence[str] | None = None
@@ -166,7 +166,7 @@ def supplied_ids(values: npt.ArrayLike, column: str, *, label: str, row: RowLabe
 
 
 def generated_ids(source_rows: npt.ArrayLike, n_source_rows: int, source_sha256: str) -> list[str]:
-    """Deterministic row IDs naming the original source row: :data:`GENERATED_ID_FORMAT`.
+    """Deterministic row IDs naming the original source row: `GENERATED_ID_FORMAT`.
 
     Args:
         source_rows: 0-based data row in the source table of each retained row, in order.
@@ -188,10 +188,10 @@ class AnnotationColumn:
     """A source column carried into the sequences annotation.
 
     Attributes:
-        kind: ``"str"`` keeps the text; ``"int"`` and ``"float"`` parse it. A coordinate column
-            (``chromosome``, ``start``, ``end``) takes its kind from the annotation schema.
+        kind: `"str"` keeps the text; `"int"` and `"float"` parse it. A coordinate column
+            (`chromosome`, `start`, `end`) takes its kind from the annotation schema.
         description: One line saying what the values mean; coordinates default to the canonical
-            descriptions. Pass a :class:`~regrex.data.storage.annotations.VariableInfo` for attrs.
+            descriptions. Pass a [`VariableInfo`][regrex.data.storage.annotations.VariableInfo] for attrs.
     """
 
     kind: Literal["str", "int", "float"] = "str"
@@ -209,15 +209,15 @@ class TableSpecification:
 
     Attributes:
         sequence_column: Column of DNA strings.
-        sequence_length: Exact length required by ``"strict"`` preparation; the centre crop/pad
-            length of ``"configured"`` preparation (the model input length).
-        target: :class:`ContinuousTargets` or :class:`CategoricalTarget`.
+        sequence_length: Exact length required by `"strict"` preparation; the centre crop/pad
+            length of `"configured"` preparation (the model input length).
+        target: `ContinuousTargets` or `CategoricalTarget`.
         splitter: Split strategy.
         seed: Seed for a generating splitter.
         split_name: Stored split variable for a generating splitter; a
-            :class:`~regrex.data.preparation.splitters.ColumnSplitter` stores its own column name.
-        id_column: Column of unique non-blank IDs; ``None`` generates IDs naming the source row
-            (:data:`GENERATED_ID_FORMAT`).
+            `ColumnSplitter` stores its own column name.
+        id_column: Column of unique non-blank IDs; `None` generates IDs naming the source row
+            (`GENERATED_ID_FORMAT`).
         annotations: Further source columns the prepared result carries, by name, each with its
             declared kind and description.
     """
@@ -243,7 +243,7 @@ class TableSpecification:
 
     @property
     def split_column(self) -> str:
-        """The stored split variable: the supplied column's name, or ``split_name`` when generated."""
+        """The stored split variable: the supplied column's name, or `split_name` when generated."""
         return self.column_splitter.split_column if self.column_splitter is not None else self.split_name
 
 
@@ -252,8 +252,8 @@ class PreparedAnnotation:
     """A requested column of the retained rows, parsed under its declared kind, with its stored description.
 
     Attributes:
-        values: One value per retained row, ``(N,)``: text as written, or parsed integers/floats.
-        info: The description (and role) stored with the variable; ``None`` only for a coordinate
+        values: One value per retained row, `(N,)`: text as written, or parsed integers/floats.
+        info: The description (and role) stored with the variable; `None` only for a coordinate
             column whose canonical description the annotation schema supplies.
     """
 
@@ -274,32 +274,32 @@ class PreparedTable:
     Attributes:
         source: The identity of the table that was read (path, fingerprint, size, delimiter, rows).
         preparation: The policy applied.
-        sequence_length: Stored sequence length ``L`` every row was prepared to.
-        split_column: The split variable's name: the supplied column, or the generated ``split_name``.
+        sequence_length: Stored sequence length `L` every row was prepared to.
+        split_column: The split variable's name: the supplied column, or the generated `split_name`.
         split_from_column: Whether the split was read from a supplied column (its original-text
             companion name is then reserved).
         split_strategy: The splitter's class name.
         split_label: The splitter's one-line description.
         seed: The seed a generating splitter ran from.
-        source_rows: Original 0-based data row of each retained row, ``(N,)``.
-        dropped: Rows removed per reason (``blank_sequence_or_target``, ``unassigned_split``).
-        ids: Unique row IDs ``(N,)``: the declared column's text as written, or generated from the
+        source_rows: Original 0-based data row of each retained row, `(N,)`.
+        dropped: Rows removed per reason (`blank_sequence_or_target`, `unassigned_split`).
+        ids: Unique row IDs `(N,)`: the declared column's text as written, or generated from the
             source row.
-        seq: Canonical integer DNA ``(N, sequence_length)``; ``N`` fill where padded.
-        content_lengths: Biological positions per row, ``min(source length, sequence_length)``;
-            the content is centred, so :meth:`padding` and :meth:`content_masks` follow from the
+        seq: Canonical integer DNA `(N, sequence_length)`; `N` fill where padded.
+        content_lengths: Biological positions per row, `min(source length, sequence_length)`;
+            the content is centred, so `padding()` and `content_masks()` follow from the
             canonical centre geometry, never from nucleotide values.
-        splits: Canonical ``train``/``val``/``test`` per row.
+        splits: Canonical `train`/`val`/`test` per row.
         split_indices: Row positions per split, relative to the retained rows, in the splitter's
             order (a custom strategy's ordering is kept).
         split_source_values: The supplied split column's original text per row when the tolerant
-            matching changed any retained value; ``None`` when values are stored as supplied or generated.
-        target_kind: ``"continuous"`` or ``"categorical"``.
+            matching changed any retained value; `None` when values are stored as supplied or generated.
+        target_kind: `"continuous"` or `"categorical"`.
         track_ids: Ordered track IDs: the target columns, or the resolved class order.
-        target: ``float32`` ``(N, 1, C)``.
-        class_labels: Class index per row for a categorical target, else ``None``.
+        target: `float32` `(N, 1, C)`.
+        class_labels: Class index per row for a categorical target, else `None`.
         annotations: The declared annotation columns' values and descriptions, by name.
-        provenance: ``source``, ``columns``, ``rows``, ``sequence``, ``target``, ``split`` and ``ids``
+        provenance: `source`, `columns`, `rows`, `sequence`, `target`, `split` and `ids`
             records describing what this preparation did (not the table itself).
     """
 
@@ -337,7 +337,7 @@ class PreparedTable:
         return pairs[:, 0], pairs[:, 1]
 
     def content_masks(self) -> npt.NDArray[np.bool_]:
-        """Boolean ``(N, sequence_length)`` content masks, ``True`` at biological positions."""
+        """Boolean `(N, sequence_length)` content masks, `True` at biological positions."""
         masks = [content_mask_for_length(int(content), self.sequence_length) for content in self.content_lengths]
         return np.asarray(masks, dtype=bool).reshape(self.n_rows, self.sequence_length)
 
@@ -350,7 +350,7 @@ class PreparedTable:
 def exact_sequences(
     frame: pd.DataFrame, column: str, length: int, *, label: str, row: RowLabel
 ) -> npt.NDArray[np.int8]:
-    """Validate exact uppercase ``ACGTN`` strings of ``length`` bp and encode them as ``(N, length)``.
+    """Validate exact uppercase `ACGTN` strings of `length` bp and encode them as `(N, length)`.
 
     Nothing is trimmed, case-folded, cropped or padded.
 
@@ -388,7 +388,7 @@ def _configured_rows(
 ) -> tuple[pd.DataFrame, npt.NDArray[np.int64], dict[str, int]]:
     """The table datamodules' cleaning: strip sequence whitespace, trim targets, drop blank rows.
 
-    Works on a new frame holding the sequence, target and ``carried_columns`` (the splitter's, ID and
+    Works on a new frame holding the sequence, target and `carried_columns` (the splitter's, ID and
     annotation columns); the source frame is not touched. Sequences lose *all* whitespace (wrapped or
     copy-pasted newlines are not biological); target cells are trimmed at the edges only, so internal
     spaces in labels survive; carried columns are kept as written. Rows with a blank sequence or any
@@ -417,14 +417,14 @@ def _configured_rows(
 def _configured_sequences(
     values: pd.Series, column: str, length: int, *, label: str, row: RowLabel
 ) -> tuple[npt.NDArray[np.int8], npt.NDArray[np.int64]]:
-    """Encode cleaned sequences and centre crop/pad them to ``length`` with ``N`` fill, as the loader does.
+    """Encode cleaned sequences and centre crop/pad them to `length` with `N` fill, as the loader does.
 
-    Uses the same :func:`~regrex.utils.sequence_utils.center_pad_or_crop` call as
-    :class:`~regrex.data.inputs.sequence_data.SequenceData`; ``content_lengths`` is each sequence's length
-    capped at ``length``, from which the content mask follows.
+    Uses the same [`center_pad_or_crop()`][regrex.utils.sequence_utils.center_pad_or_crop] call as
+    [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData]; `content_lengths` is each sequence's length
+    capped at `length`, from which the content mask follows.
 
     Raises:
-        ValueError: A sequence holds a character other than ``ACGTN`` (either case).
+        ValueError: A sequence holds a character other than `ACGTN` (either case).
     """
     values = values.astype(str)
     malformed = np.flatnonzero(~values.str.fullmatch(_CLEANED_PATTERN).to_numpy(dtype=bool))
@@ -448,7 +448,7 @@ def _check_exact_split_values(frame: pd.DataFrame, splitter: ColumnSplitter, *, 
 
     Raises:
         ValueError: The splitter maps other labels, or a row's value is not exactly one of
-            :data:`~regrex.data.storage.annotations.SPLIT_NAMES`.
+            `SPLIT_NAMES`.
     """
     if tuple(splitter.split_labels) != SPLIT_NAMES:
         _fail(
@@ -498,12 +498,12 @@ def _prepared_annotation(
     label: str,
     row: RowLabel,
 ) -> PreparedAnnotation:
-    """Parse requested column ``name`` of the retained rows under its declared kind and settle its description.
+    """Parse requested column `name` of the retained rows under its declared kind and settle its description.
 
-    Coordinates keep their canonical meaning and role; under ``configured`` preparation the
+    Coordinates keep their canonical meaning and role; under `configured` preparation the
     description says they locate the source sequence before the centre crop/pad, because the
     stored window is not rewritten into genomic coordinates. A supplied
-    :class:`~regrex.data.storage.annotations.VariableInfo` is deep-copied (its ``attrs`` included), so the
+    [`VariableInfo`][regrex.data.storage.annotations.VariableInfo] is deep-copied (its `attrs` included), so the
     caller's object is not shared with the result.
 
     Raises:
@@ -536,7 +536,7 @@ def _prepared_annotation(
 
 
 def _remapped(indices: np.ndarray | None, kept: npt.NDArray[np.int64]) -> np.ndarray | None:
-    """Positions of ``indices`` (all members of the sorted ``kept``) within ``kept``, in the same order."""
+    """Positions of `indices` (all members of the sorted `kept`) within `kept`, in the same order."""
     if indices is None:
         return None
     positions = np.searchsorted(kept, np.asarray(indices, dtype=np.int64))
@@ -580,16 +580,16 @@ def prepare_table(
 ) -> PreparedTable:
     """Prepare a read table under one explicit policy; the table datamodules and the export share it.
 
-    See :data:`PREPARATION_MODES` for what each policy does and in which order. Rows keep their
+    See `PREPARATION_MODES` for what each policy does and in which order. Rows keep their
     source order; the result records which source rows were retained and why others were left
-    out. ``source`` must be the unchanged snapshot :func:`~regrex.data.preparation.table_source.read_table`
+    out. `source` must be the unchanged snapshot `read_table()`
     returned: a frame modified afterwards is rejected, because the recorded provenance would
     otherwise claim the modified values came from the file. This is the only place the frame is
     read: the retained rows' IDs are resolved and their declared annotation columns parsed here,
     so the result stands on its own. Duplicate sequences are not examined here.
 
     Raises:
-        ValueError: ``preparation`` is unknown; ``sequence_length`` is not positive; the source frame
+        ValueError: `preparation` is unknown; `sequence_length` is not positive; the source frame
             was modified after reading; a declared column is missing or serves two roles; the
             splitter needs an absent column; every row is blank; a retained row's sequence, target or
             label is invalid under the policy; a strict split value is not canonical; a fold strategy

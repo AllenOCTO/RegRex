@@ -1,6 +1,6 @@
 """Poisson-multinomial loss (Borzoi) for exact baskerville parity.
 
-Ported to PyTorch from Calico's baskerville ``poisson_multinomial``:
+Ported to PyTorch from Calico's baskerville `poisson_multinomial`:
 https://github.com/calico/baskerville/blob/main/src/baskerville/metrics.py
 (baskerville is Apache-2.0, (c) 2023 Calico LLC).
 
@@ -14,12 +14,11 @@ Significant changes from the reference:
 On an unpadded window the loss matches the baskerville reference bit-for-bit.
 
 A cross-cell-type specificity term (normalizing over the cell-type axis instead
-of positions) is intentionally out of scope here; the choice of specificity
-metric (cross-entropy vs KL vs log-fold-change) is still under design. Such a
-term can be added later without touching the training loop: it is a structure-
-aware loss, and ``batch_utils.compute_masked_loss`` already routes the
-unflattened ``(output, target, mask)`` window to any loss that sets
-``needs_window_structure`` (see the cell-type / factorized-head roadmap issue).
+of positions) is intentionally out of scope here, and no specificity metric
+(cross-entropy, KL or log-fold-change) is chosen. Such a term needs no change to
+the training loop: it is a structure-aware loss, and
+`batch_utils.compute_masked_loss` routes the unflattened ``(output, target,
+mask)` window to any loss that sets `needs_window_structure``.
 """
 
 import math
@@ -37,17 +36,17 @@ logger = setup_logger(__name__)
 class PoissonMultinomial(nn.Module):
     r"""Poisson-multinomial loss (Borzoi), matching baskerville.
 
-    The loss decomposes each ``(B, bins, C)`` prediction into a per-track total
-    (magnitude) and a per-position distribution (shape)::
+    The loss decomposes each `(B, bins, C)` prediction into a per-track total
+    (magnitude) and a per-position distribution (shape):
 
         loss = multinomial_pos                       # shape term over positions (axis -2)
              + total_weight * poisson_total          # magnitude term on per-track totals
 
     * **poisson_total** is a Poisson NLL on the per-track sums over bins.
     * **multinomial_pos** normalizes each position by its per-track total to a
-      distribution over positions, scored ``-sum_pos y_true * log p_pred``.
+      distribution over positions, scored `-sum_pos y_true * log p_pred`.
 
-    Note on ``total_weight``: at ``total_weight == 1`` the ``s_true * log s_pred``
+    Note on `total_weight`: at `total_weight == 1` the `s_true * log s_pred`
     contributions cancel and the loss is algebraically equal to plain elementwise
     Poisson NLL, so up-weighting the position-shape term (Borzoi trains at 0.2) is
     the entire point of the decomposition.
@@ -55,17 +54,17 @@ class PoissonMultinomial(nn.Module):
     Args:
         total_weight: Weight of the Poisson total (magnitude) term. Default 0.2
             (Borzoi's training value); the baskerville reference defaults to 1.
-        epsilon: Small value added to valid positions to avoid ``log(0)``.
-        weight_range: Position-weighting range (>= 1). ``1`` (default) gives
+        epsilon: Small value added to valid positions to avoid `log(0)`.
+        weight_range: Position-weighting range (>= 1). `1` (default) gives
             uniform position weights, matching Borzoi training.
         weight_exp: Exponent of the position-weighting kernel (reference default 4).
-        rescale: If True, rescale the loss by ``2 / (1 + total_weight)``.
+        rescale: If True, rescale the loss by `2 / (1 + total_weight)`.
 
     Shape:
-        * ``y_pred``, ``y_true``: ``(B, bins, C)`` (batch, positions/bins, cell types).
-        * ``mask``: optional ``(B, bins, C)`` boolean/float validity mask, assumed
+        * `y_pred`, `y_true`: `(B, bins, C)` (batch, positions/bins, cell types).
+        * `mask`: optional `(B, bins, C)` boolean/float validity mask, assumed
           channel-uniform (a bin is valid across all cell types or fully masked).
-          If ``None``, all bins are valid.
+          If `None`, all bins are valid.
     """
 
     #: Signals batch_utils to pass the unflattened ``(B, bins, C)`` tensors + mask
@@ -93,9 +92,9 @@ class PoissonMultinomial(nn.Module):
         self.rescale = rescale
 
     def _position_weights(self, seq_len: int, device: torch.device, dtype: torch.dtype) -> torch.Tensor:
-        """Positional weight kernel ``(1, seq_len, 1)`` matching baskerville.
+        """Positional weight kernel `(1, seq_len, 1)` matching baskerville.
 
-        ``weight_range == 1`` yields uniform (all-ones) weights.
+        `weight_range == 1` yields uniform (all-ones) weights.
         """
         if self.weight_range == 1:
             return torch.ones((1, seq_len, 1), device=device, dtype=dtype)
@@ -110,9 +109,9 @@ class PoissonMultinomial(nn.Module):
         """Compute the loss.
 
         Args:
-            y_pred: Predictions ``(B, bins, C)``, non-negative.
-            y_true: Targets ``(B, bins, C)``, non-negative.
-            mask: Optional validity mask ``(B, bins, C)``; ``None`` treats all bins valid.
+            y_pred: Predictions `(B, bins, C)`, non-negative.
+            y_true: Targets `(B, bins, C)`, non-negative.
+            mask: Optional validity mask `(B, bins, C)`; `None` treats all bins valid.
 
         Returns:
             Scalar loss.

@@ -474,8 +474,8 @@ class TargetPipeline:
     def fingerprint(self) -> str:
         """Stable SHA-256 fingerprint of ordered stage identity.
 
-        Built from each stage's ``identity()`` (not ``to_dict()``) so provenance such as
-        ``generator`` and ``regrex_version`` does not change what the pipeline is.
+        Built from each stage's `identity()` (not `to_dict()`) so provenance such as
+        `generator` and `regrex_version` does not change what the pipeline is.
         """
         identity = {
             "schema_version": TARGET_PROCESSING_SCHEMA_VERSION,

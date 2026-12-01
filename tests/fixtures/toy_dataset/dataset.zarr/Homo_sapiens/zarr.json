@@ -1,12 +1,11 @@
 {
   "attributes": {
-    "celltype_names": [
-      "celltype_A",
-      "celltype_B"
-    ],
-    "n_celltypes": 2
+    "regrex_target_metadata": {
+      "target": {
+        "kind": "continuous"
+      }
+    }
   },
   "zarr_format": 3,
-  "consolidated_metadata": null,
   "node_type": "group"
 }

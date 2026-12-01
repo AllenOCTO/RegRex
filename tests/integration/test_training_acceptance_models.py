@@ -11,8 +11,8 @@ validation batch.
 Enformer and Borzoi run reduced-width real wrappers. AlphaGenome has no size options, so
 its cases build the full ~450M-parameter architecture with random weights and are marked
 ``slow`` and ``heavy``: they run only with ``--run-heavy`` (see ``tests/conftest.py``).
-Nothing here downloads weights; pretrained launches and the evidence matrix are in
-``docs/guides/training_acceptance.md``.
+Nothing here downloads weights; the cases, their resources and the pretrained launches are
+described in ``docs/contributing/training-acceptance.md``.
 """
 
 import importlib.util
@@ -133,7 +133,8 @@ class _Recording(BaseLightningModule):
         self.runs.append(self)
 
     def on_train_start(self) -> None:
-        self.initial = {name: value.detach().clone() for name, value in self.model.state_dict().items()}
+        # Snapshots live on the CPU, where every later comparison happens whatever device trained.
+        self.initial = {name: value.detach().clone().cpu() for name, value in self.model.state_dict().items()}
 
     def on_train_batch_start(self, batch, batch_idx: int) -> None:
         if not self.modes:
@@ -142,7 +143,7 @@ class _Recording(BaseLightningModule):
     def on_after_backward(self) -> None:
         if not self.first_grads:
             self.first_grads = {
-                name: p.grad.detach().clone() for name, p in self.model.named_parameters() if p.grad is not None
+                name: p.grad.detach().clone().cpu() for name, p in self.model.named_parameters() if p.grad is not None
             }
 
 
@@ -163,9 +164,14 @@ def _isolated() -> Iterator[None]:
         np.random.set_state(numpy_state)
 
 
+# The example configs stay CPU-bound so that the guide's commands run anywhere; with a CUDA device
+# (the nightly Beaker job) every fit adds the guide's GPU overrides and tests bf16 mixed precision.
+_DEVICE_OVERRIDES = ["trainer.accelerator=gpu", "trainer.precision=bf16-mixed"] if torch.cuda.is_available() else []
+
+
 def _fit(config_name: str, overrides: list[str], run_dir: Path) -> Run:
     """Run ``regrex.train.main`` on an acceptance config and return what it did."""
-    cfg = _compose(config_name, overrides)
+    cfg = _compose(config_name, [*overrides, *_DEVICE_OVERRIDES])
     with open_dict(cfg):
         cfg.hydra.runtime.output_dir = str(run_dir)
     runs: list[_Recording] = []
@@ -180,7 +186,8 @@ def _fit(config_name: str, overrides: list[str], run_dir: Path) -> Run:
     (module,) = runs
     (checkpoint,) = (run_dir / "checkpoints").glob("*.ckpt")
     metrics = {name: float(value) for name, value in module.trainer.callback_metrics.items()}
-    return Run(module.eval(), module.initial, module.first_grads, module.modes, metrics, checkpoint, batch)
+    # Comparisons with the CPU batch, snapshots and reloaded checkpoint happen on the CPU.
+    return Run(module.eval().cpu(), module.initial, module.first_grads, module.modes, metrics, checkpoint, batch)
 
 
 def _store(root: Path, family: str, track_ids: tuple[str, ...] = make_store.TRACK_IDS) -> str:

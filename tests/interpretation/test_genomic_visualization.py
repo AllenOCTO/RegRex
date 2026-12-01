@@ -59,3 +59,59 @@ def test_compute_coordinates_follow_the_model_bin_grid() -> None:
     assert coords["pred_start"] == 1512
     assert coords["pred_end"] == 1512 + 7 * 128
     np.testing.assert_allclose(coords["pred_bin_centers"][0], 1512 + 64)
+
+
+def _variant_figure(window_end: int) -> visualization.plt.Figure:
+    """Plot four 10 bp output bins with the variant at window position 50."""
+    return visualization.plot_variant_effect(
+        chrom="chr1",
+        window_start=1000,
+        window_end=window_end,
+        var_pos=50,
+        ref_base="A",
+        alt_allele="G",
+        wt_bins=np.zeros(4),
+        alt_bins=np.array([0.0, 0.0, 1.0, 0.0]),
+        bin_size=10,
+        dpi=60,
+    )
+
+
+def test_variant_effect_tracks_are_centred_in_a_cropped_window() -> None:
+    # A 100 bp window predicted as four 10 bp bins leaves 30 bp uncropped on each side, as Enformer
+    # crops its output; the bins cover 1030-1070 and the changed bin holds the variant at 1050.
+    fig = _variant_figure(window_end=1100)
+    wt_line = fig.axes[0].lines[0]
+    np.testing.assert_array_equal(wt_line.get_xdata(), [1035.0, 1045.0, 1055.0, 1065.0])
+    visualization.plt.close(fig)
+
+
+def test_variant_effect_bins_follow_the_model_bin_grid() -> None:
+    # 2,048 bp as sixteen 128 bp bins, seven kept: the model crops bins 4-10 (512-1408 bp), so the
+    # first centre is 576 bp in, not the 640 bp a base-pair crop would give.
+    fig = visualization.plot_variant_effect(
+        chrom="chr1",
+        window_start=0,
+        window_end=2048,
+        var_pos=1024,
+        ref_base="A",
+        alt_allele="G",
+        wt_bins=np.zeros(7),
+        alt_bins=np.zeros(7),
+        bin_size=128,
+        dpi=60,
+    )
+    assert fig.axes[0].lines[0].get_xdata()[0] == 576
+    visualization.plt.close(fig)
+
+
+def test_variant_effect_rejects_bins_wider_than_the_window() -> None:
+    with pytest.raises(ValueError, match="do not fit"):
+        _variant_figure(window_end=1030)
+
+
+def test_genomic_title_keeps_cell_type_and_output_region() -> None:
+    title = visualization._format_genomic_title(
+        "chr7", 0, 196_608, 40_960, 155_648, "Microglia", 0, 196_608, OmegaConf.create({})
+    )
+    assert title == "Microglia: chr7:41k-155.6k"

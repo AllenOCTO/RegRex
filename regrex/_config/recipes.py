@@ -1,8 +1,8 @@
 """Typed recipe families over the existing config groups.
 
-Training recipes are ``task/`` options (composed by :mod:`regrex._config.task`).
-Inference recipes are ``method/`` options whose runner (``method.name``) has a bundled
-canonical preset declaring ``recipe.family: inference``. That capability metadata is
+Training recipes are `task/` options (composed by `regrex._config.task`).
+Inference recipes are `method/` options whose runner (`method.name`) has a bundled
+canonical preset declaring `recipe.family: inference`. That capability metadata is
 the only family discriminator: interpretation methods declare none, and an external
 preset may reuse an inference runner but never defines or changes its metadata.
 """
@@ -39,7 +39,7 @@ _RUNNER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _canonical_method(name: object) -> dict[str, Any] | None:
-    """Return the bundled canonical preset of method runner *name*, or ``None`` if none is bundled."""
+    """Return the bundled canonical preset of method runner *name*, or `None` if none is bundled."""
     if not isinstance(name, str) or _RUNNER.fullmatch(name) is None:
         return None
     path = _config_root().joinpath("method", f"{name}.yaml")
@@ -63,7 +63,7 @@ class _InferenceRunner:
 
 
 def _inference_runner(node: Mapping[str, Any]) -> _InferenceRunner | None:
-    """Resolve the runner of a composed method *node* once; ``None`` when it is not an inference runner."""
+    """Resolve the runner of a composed method *node* once; `None` when it is not an inference runner."""
     runner = node.get("name")
     canonical = _canonical_method(runner)
     recipe = None if canonical is None else canonical.get(_RECIPE_KEY)
@@ -134,7 +134,7 @@ def _compose_inference(config: str, options: Mapping[str, object], context: _Con
 
 
 def _inference_config(node: dict[str, Any], source: str, runner: _InferenceRunner | None = None) -> DictConfig:
-    """Validate a plain method *node* as an inference recipe; return a read-only ``{"method": node}``.
+    """Validate a plain method *node* as an inference recipe; return a read-only `{"method": node}`.
 
     The runner's canonical preset defines the valid keys, the capability metadata and
     the values of keys an external preset omits; the result records all of them.
@@ -170,7 +170,7 @@ def _inference_options(config: DictConfig, source: str) -> dict[str, Any]:
 
 
 def _inference_options_on_path(context: _ConfigContext) -> list[str]:
-    """Return the ``method/`` options on *context*'s search path that are inference recipes, in order."""
+    """Return the `method/` options on *context*'s search path that are inference recipes, in order."""
     names = []
     for name in _group_options("method", context, nested=True):
         node = _compose_option("method", "method", name, context)

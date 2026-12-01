@@ -1,14 +1,13 @@
 """Callback that runs the LR finder and logs the curve (W&B, or a PNG file without W&B)."""
 
 import matplotlib.pyplot as plt
-import seaborn as sns
 from lightning.pytorch.callbacks import LearningRateFinder
 
 from regrex.training.callbacks._figure_logging import log_figure
 
 
 class LearningRateFinderWithPlot(LearningRateFinder):
-    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve with ``log_figure``."""
+    """Run Lightning's LR finder at fit start and log the loss-vs-LR curve with `log_figure`."""
 
     def on_fit_start(self, trainer, pl_module):
         """Execute LR range test and log the resulting plot."""
@@ -18,49 +17,28 @@ class LearningRateFinderWithPlot(LearningRateFinder):
         if self.optimal_lr is not None:
             results = self.optimal_lr.results
 
-            # Set seaborn style
-            sns.set_style("whitegrid")
-            sns.set_context("notebook", font_scale=1.2)
+            from regrex.plotting import SIGNAL_COLORS, publication_style
 
-            fig, ax = plt.subplots(figsize=(12, 7))
+            with publication_style():  # stays active while drawing, so every font matches
+                fig, ax = plt.subplots(figsize=(5.0, 3.2))
+                ax.plot(results["lr"], results["loss"], color=SIGNAL_COLORS["predicted"])
+                ax.set_xscale("log")
+                ax.set_xlabel("Learning rate")
+                ax.set_ylabel("Loss")
+                ax.set_title("Learning rate finder")
 
-            # Plot with seaborn color palette
-            color = sns.color_palette("husl", 1)[0]
-            ax.plot(results["lr"], results["loss"], linewidth=2.5, color=color, alpha=0.8)
+                if hasattr(self.optimal_lr, "suggestion"):
+                    suggested_lr = self.optimal_lr.suggestion()
+                    ax.axvline(
+                        x=suggested_lr,
+                        color=SIGNAL_COLORS["highlight"],
+                        linestyle="--",
+                        label=f"Suggested LR: {suggested_lr:.2e}",
+                    )
+                    ax.axvspan(
+                        suggested_lr * 0.5, suggested_lr * 2, alpha=0.15, color=SIGNAL_COLORS["highlight"], linewidth=0
+                    )
+                    ax.legend()
 
-            ax.set_xscale("log")
-            ax.set_xlabel("Learning Rate", fontsize=14, fontweight="bold")
-            ax.set_ylabel("Loss", fontsize=14, fontweight="bold")
-            ax.set_title("Learning Rate Finder", fontsize=16, fontweight="bold", pad=20)
-
-            # Improve grid
-            ax.grid(True, alpha=0.3, linestyle="--", linewidth=0.7)
-
-            # Mark the suggested LR if available
-            if hasattr(self.optimal_lr, "suggestion"):
-                suggested_lr = self.optimal_lr.suggestion()
-                ax.axvline(
-                    x=suggested_lr,
-                    color=sns.color_palette("Set1")[0],  # Red from Set1 palette
-                    linestyle="--",
-                    linewidth=2.5,
-                    label=f"Suggested LR: {suggested_lr:.2e}",
-                    alpha=0.8,
-                )
-
-                # Add a subtle background highlight
-                ax.axvspan(suggested_lr * 0.5, suggested_lr * 2, alpha=0.1, color=sns.color_palette("Set1")[0])
-
-                ax.legend(fontsize=12, frameon=True, shadow=True, fancybox=True)
-
-            # Improve tick labels
-            ax.tick_params(labelsize=11)
-
-            # Add a subtle border
-            for spine in ax.spines.values():
-                spine.set_edgecolor("#CCCCCC")
-                spine.set_linewidth(1.5)
-
-            plt.tight_layout()
-
-            log_figure(trainer, "lr_finder_curve", fig)
+                fig.tight_layout()
+                log_figure(trainer, "lr_finder_curve", fig)

@@ -7,6 +7,7 @@ from regrex.evaluation.manifest import (
     EvalEntry,
     EvaluationManifest,
     ValidatedEnhancerEntry,
+    validate_validated_enhancer_cohorts,
 )
 
 
@@ -17,6 +18,7 @@ class TestEvalEntry:
         assert entry.metrics == list(DEFAULT_METRICS)
         assert entry.eval_species is None
         assert entry.model_species is None
+        assert entry.eval_tracks is None
 
     def test_custom_fields(self) -> None:
         entry = EvalEntry(
@@ -31,6 +33,10 @@ class TestEvalEntry:
         assert entry.splits == ["val", "test"]
         assert entry.metrics == ["mae", "mse"]
         assert entry.eval_species == ["Homo_sapiens"]
+
+    def test_direct_entry_rejects_duplicate_eval_tracks(self) -> None:
+        with pytest.raises(ValueError, match="eval_tracks"):
+            EvalEntry(name="test", model="model.ckpt", dataset="toy", eval_tracks=["a", "a"])
 
 
 class TestStage1Manifest:
@@ -82,6 +88,26 @@ class TestStage1Manifest:
         assert [e.dataset for e in manifest.entries] == ["demo/single_species", "demo/single_species"]
         assert manifest.entries[0].metrics == ["mae"]
         assert manifest.entries[1].metrics == ["mse"]
+
+    def test_eval_tracks_inherit_and_can_be_overridden(self) -> None:
+        cfg = {
+            "manifest": {
+                "model": "/tmp/a.ckpt",
+                "dataset": "demo/single_species",
+                "eval_tracks": ["b", "a"],
+                "entries": [{}, {"eval_tracks": None}, {"eval_tracks": ["c"]}],
+            }
+        }
+        entries = EvaluationManifest.from_config(cfg).stage1_entries
+        assert [entry.eval_tracks for entry in entries] == [["b", "a"], None, ["c"]]
+
+    @pytest.mark.parametrize("tracks", [[], "a", ["a", "a"], [""], ["a", 1]])
+    def test_invalid_eval_tracks_are_rejected(self, tracks: object) -> None:
+        cfg = {
+            "manifest": {"entries": [{"model": "/tmp/a.ckpt", "dataset": "demo/single_species", "eval_tracks": tracks}]}
+        }
+        with pytest.raises(ValueError, match="eval_tracks"):
+            EvaluationManifest.from_config(cfg)
 
     def test_from_config_empty_raises(self) -> None:
         with pytest.raises(ValueError, match="at least one entry"):
@@ -319,3 +345,122 @@ class TestModelGroups:
         cfg = {"manifest": {"entries": [_validated_entry_cfg(signal_summary="median")]}}
         with pytest.raises(ValueError, match="signal_summary"):
             EvaluationManifest.from_config(cfg)
+
+
+class TestValidatedEnhancerCohortDeclarations:
+    """Config-time checks of the ``cohort`` field (issue #345)."""
+
+    def test_cohort_defaults_to_none_and_is_inherited_by_a_model_fan_out(self) -> None:
+        cfg = {
+            "manifest": {
+                "cohort": "paper",
+                "entries": [
+                    _validated_groups_cfg(model=["m1", "m2"], target_to_track={"L5_ET": "X"}),
+                    _validated_groups_cfg(model="m3", target_to_track={"L5_ET": "X"}, cohort=None),
+                ],
+            }
+        }
+        entries = EvaluationManifest.from_config(cfg).validated_enhancer_entries
+        assert [(e.model, e.cohort) for e in entries] == [("m1", "paper"), ("m2", "paper"), ("m3", None)]
+
+    def test_model_groups_inherit_the_entry_cohort(self) -> None:
+        cfg = {
+            "manifest": {
+                "entries": [
+                    _validated_groups_cfg(
+                        cohort="vocab",
+                        model_groups=[
+                            {"models": ["enf_a"], "target_to_track": {"L5_ET": "ENF_X"}},
+                            {"models": ["cnn_1"], "target_to_track": {"L5_ET": "L5_ET"}},
+                        ],
+                    )
+                ]
+            }
+        }
+        entries = EvaluationManifest.from_config(cfg).validated_enhancer_entries
+        assert {e.cohort for e in entries} == {"vocab"}
+
+    @pytest.mark.parametrize("bad", ["", "   ", 3, ["a"]])
+    def test_cohort_must_be_a_non_blank_string(self, bad: object) -> None:
+        cfg = {"manifest": {"entries": [_validated_groups_cfg(model="m1", target_to_track={"L5_ET": "X"}, cohort=bad)]}}
+        with pytest.raises(ValueError, match="'cohort' must be a non-blank string"):
+            EvaluationManifest.from_config(cfg)
+
+    def test_duplicate_entry_names_are_rejected(self) -> None:
+        cfg = {
+            "manifest": {
+                "model": ["m1", "m2"],
+                "entries": [_validated_groups_cfg(name="motor_cortex", target_to_track={"L5_ET": "X"})],
+            }
+        }
+        with pytest.raises(ValueError, match=r"share the name\(s\) \['motor_cortex'\]"):
+            EvaluationManifest.from_config(cfg)
+
+    def test_independent_entries_may_differ_in_everything(self) -> None:
+        cfg = {
+            "manifest": {
+                "entries": [
+                    _validated_groups_cfg(model="m1", target_to_track={"L5_ET": "X"}),
+                    _validated_groups_cfg(
+                        model="m2",
+                        enhancer_table="/tmp/other.csv",
+                        target_column="Label",
+                        restrict_to_shared_targets=True,
+                        target_to_track={"L5_ET": "X"},
+                    ),
+                ]
+            }
+        }
+        entries = EvaluationManifest.from_config(cfg).validated_enhancer_entries
+        assert [e.cohort for e in entries] == [None, None]
+
+    @pytest.mark.parametrize(
+        ("field", "other"),
+        [
+            ("enhancer_table", "/tmp/other.csv"),
+            ("enhancer_id_column", "ID"),
+            ("target_column", "Label"),
+            ("restrict_to_shared_targets", True),
+        ],
+    )
+    def test_cohort_members_must_agree_on_row_identity_fields(self, field: str, other: object) -> None:
+        cfg = {
+            "manifest": {
+                "entries": [
+                    _validated_groups_cfg(model="m1", cohort="pair", target_to_track={"L5_ET": "X"}),
+                    _validated_groups_cfg(model="m2", cohort="pair", target_to_track={"L5_ET": "X"}, **{field: other}),
+                ]
+            }
+        }
+        with pytest.raises(ValueError, match=rf"Cohort 'pair' members disagree on '{field}' \(m1=.*, m2=.*\)"):
+            EvaluationManifest.from_config(cfg)
+
+    def test_separate_cohorts_are_independent_of_each_other(self) -> None:
+        cfg = {
+            "manifest": {
+                "entries": [
+                    _validated_groups_cfg(model="m1", cohort="a", target_to_track={"L5_ET": "X"}),
+                    _validated_groups_cfg(model="m2", cohort="a", target_to_track={"L5_ET": "X"}),
+                    _validated_groups_cfg(
+                        model="m3", cohort="b", enhancer_table="/tmp/other.csv", target_to_track={"L5_ET": "X"}
+                    ),
+                ]
+            }
+        }
+        entries = EvaluationManifest.from_config(cfg).validated_enhancer_entries
+        assert [e.cohort for e in entries] == ["a", "a", "b"]
+
+    def test_directly_constructed_entries_normalize_cohort_like_config(self) -> None:
+        def entry(name: str, cohort: str, **overrides: object) -> ValidatedEnhancerEntry:
+            return ValidatedEnhancerEntry(
+                entry_type="validated_enhancer_eval", model=name, name=name, cohort=cohort, **overrides
+            )
+
+        assert entry("a", " pair ").cohort == "pair"
+        with pytest.raises(ValueError, match=r"Entry 'a': 'cohort' must be a non-blank string"):
+            entry("a", "   ")
+        # Padded and unpadded spellings name one cohort, so its shared-field check applies.
+        with pytest.raises(ValueError, match=r"Cohort 'pair' members disagree on 'target_column'"):
+            validate_validated_enhancer_cohorts(
+                [entry("a", "pair", target_column="x"), entry("b", " pair ", target_column="y")]
+            )

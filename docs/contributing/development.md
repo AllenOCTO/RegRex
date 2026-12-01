@@ -33,6 +33,10 @@ uv run pytest --cov-report=html
 
 Coverage threshold is set to 55% in `pyproject.toml`. Every new function or bug fix should include tests.
 
+Tests marked `heavy` build full-width models or download pretrained weights and run only with
+`--run-heavy`. [Training acceptance tests](training-acceptance.md) describes that opt-in, the
+training and finetuning acceptance cases and their resource requirements.
+
 ## Pre-commit hooks
 
 Pre-commit runs automatically on `git commit`. You can also run manually:
@@ -92,7 +96,7 @@ We use squash-merge, and Release Please generates `CHANGELOG.md` from the squash
 
 1. **What** changed?
 2. **Why** this change? Link the issue if there is one.
-3. If you added an entry point, provide a command to run it. If you trained a model or tested code, describe how and what convinced you the outcome is correct (we don't have integration tests yet, so manual verification matters).
+3. If you added an entry point, provide a command to run it. If you trained a model or tested code, describe how and what convinced you the outcome is correct; integration tests do not cover every workflow, so manual verification matters.
 4. **Anything reviewers should watch for?** Edge cases, performance concerns, known limitations.
 
 If you notice something that needs work but is outside the scope of the current PR, create an issue to log it instead of expanding scope.
@@ -202,7 +206,7 @@ input_length: 1000
 ### Step 4: Use it
 
 ```bash
-uv run python regrex/train.py model=my_model data=your_data name=test
+uv run regrex-train model=my_model data=your_data name=test
 ```
 
 ### Step 4b: Register in the model zoo (optional, recommended)
@@ -247,7 +251,7 @@ finetuning with `checkpoint@finetuning.pretrained_model=my_model`.
 
 The base class also provides `predict_on_design()` for free, which handles padding short sequences and extracting design-region predictions. This is used by the generation pipeline.
 
-For a complete, runnable walkthrough of all these steps see `tutorials/implement_new_model.py`.
+For a complete, runnable walkthrough of all these steps see `tutorials/custom_model/implement_new_model.py`.
 
 ### Step 5: Write tests
 
@@ -267,7 +271,7 @@ Create `tests/models/test_my_model.py` with at minimum:
 
 ## PR workflow
 
-1. Create a feature branch from `main`:
+1. Create a feature branch from `dev` (pull requests target `dev`):
 
     ```text
     feat/new-model
@@ -299,7 +303,7 @@ Existing API pages:
 | `docs/api/data.md` | DataModule, datasets, sequence providers |
 | `docs/api/models.md` | BaseModel, architectures, Lightning modules |
 | `docs/api/training.md` | Callbacks, schedulers, metrics, batch utilities |
-| `docs/api/generating.md` | LedidiGenerator, oracle, design utilities |
+| `docs/api/generating.md` | SequenceGenerator, oracle, design utilities |
 | `docs/api/interpretation.md` | Attribution methods, embeddings, interpretation utilities |
 | `docs/api/utils.md` | Encoding, logging, track/sequence utilities |
 

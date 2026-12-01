@@ -65,7 +65,7 @@ def _touch(name: str) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# R1/R3: zoo and checkpoint configs
+# Zoo and checkpoint configs (sources 1 and 2)
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize(("name", "kind"), [(ZOO_NAME, "zoo"), (CONFIG_NAME, "config")])
 def test_registered_names_win_over_same_named_file(calls: Calls, name: str, kind: str) -> None:
@@ -140,7 +140,7 @@ def test_malformed_registry_fails_even_for_local_file(calls: Calls, monkeypatch:
 
 
 # ---------------------------------------------------------------------------
-# R2/R4: Hugging Face
+# Hugging Face (source 4)
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("name", ["best.ckpt", "org/model"])
 def test_positive_hf_probe_wins_over_same_named_file(calls: Calls, name: str) -> None:
@@ -200,7 +200,7 @@ def test_hf_load_uses_source_loader_once(calls: Calls) -> None:
 
 
 # ---------------------------------------------------------------------------
-# S3 and R5
+# S3 (source 3) and unmatched references
 # ---------------------------------------------------------------------------
 def test_s3_bypasses_hf_and_local(calls: Calls) -> None:
     uri = "s3://bucket/key.ckpt"
@@ -334,7 +334,7 @@ def test_corrupt_local_file_raises_load_error(monkeypatch: pytest.MonkeyPatch, t
 
 
 # ---------------------------------------------------------------------------
-# O2/F2: fresh modules from a real synthetic checkpoint
+# Fresh modules from a real synthetic checkpoint
 # ---------------------------------------------------------------------------
 @pytest.fixture()
 def tiny_checkpoint(tmp_path: Path) -> Path:
@@ -407,7 +407,7 @@ def test_local_reference_matches_load_model(tiny_checkpoint: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Public load_model follows the same resolution (D23/D33)
+# Public load_model follows the same resolution
 # ---------------------------------------------------------------------------
 HUB_ERRORS = [RepositoryNotFoundError("404 Repository Not Found"), GatedRepoError("403 gated repo")]
 

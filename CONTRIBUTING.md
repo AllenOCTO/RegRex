@@ -19,7 +19,7 @@ uv sync --group dev
 uv run pre-commit install
 ```
 
-Optional dependency groups are defined in `pyproject.toml`. Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --group notebooks` for tutorials.
+Optional extras (user-facing, pip-installable) and dependency groups (checkout-only) are defined in `pyproject.toml`; see [Optional dependencies](docs/getting-started/installation.md#optional-dependencies). Install only those required for your work, for example `uv sync --group docs` for documentation or `uv sync --extra notebooks` for tutorials.
 
 ## Branch and pull-request workflow
 
@@ -39,7 +39,7 @@ fix/broken-dataloader
 refactor/simplify-checkpoint-loading
 ```
 
-Open the PR against `dev`. The repository squash-merges normal PRs, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation; the back-merge PR is the one PR into `dev` that lands as a merge commit (see [Generated changelog](#generated-changelog)).
+Open the PR against `dev`. The `dev` ruleset allows only squash merges, so the PR title becomes the commit that lands on `dev`. Releases from `main` and the subsequent `main` → `dev` back-merge are handled by repository automation; the back-merge is the one change that lands on `dev` as a merge commit (see [Generated changelog](#generated-changelog)).
 
 ### Stacked pull requests
 
@@ -134,7 +134,7 @@ Keep the subject under 72 characters and make it specific. Add a body when the r
 
 Release Please reads each squash commit on `main`. The title gives the type, scope and entry text. `!` in the title, or a `BREAKING CHANGE:` footer in the commit body, lists the entry under breaking changes; the footer text becomes the note, and with `!` alone the title is used. With this repository's merge settings the squash title defaults to the PR title (the commit title when the PR has a single commit) and the body to the list of the PR's commit messages, not the PR description, so a footer written only in the PR description is not picked up. Two separate fixes exist. Editing the title and body in the squash dialog when merging changes the commit recorded in Git, and Release Please reads that. Putting a Conventional Commit message between `BEGIN_COMMIT_OVERRIDE` and `END_COMMIT_OVERRIDE` lines in the PR description changes only what Release Please parses for the changelog; the recorded squash commit is unchanged, so prefer the squash dialog when the commit message itself should be right.
 
-Releases keep `main` and `dev` sharing history. `dev` reaches `main` through a merge-commit PR, so Release Please reads each `dev` squash commit. After a release, the workflow opens a `release-back-merge/<tag>` PR into `dev` and the release app immediately merges it with a merge commit, bypassing review and CI. The app has pull-request-only bypass of the `dev` ruleset; normal PRs still require review and squash merging. If the automatic merge fails, resolve the issue and use **Create a merge commit**, never squash. A squash copies the release files without `main`'s history, so the next `dev` → `main` PR can conflict on `CHANGELOG.md` and `regrex/__init__.py` or merge `uv.lock` incorrectly. The `Release history` check reports whether a PR branch contains `main` when it runs; if it fails, merge `main` into that branch with a merge commit.
+Releases keep `main` and `dev` sharing history. `dev` reaches `main` through a merge-commit PR, so Release Please reads each `dev` squash commit. The `dev` ruleset allows only squash merges, and normal PRs require review. After a release, the workflow opens a `release-back-merge/<tag>` PR into `dev` as a record, and the release app, which has "Always" bypass of the `dev` ruleset, immediately pushes a merge commit of the release tag to `dev`, bypassing review and CI; GitHub then marks the PR merged. If the PR stays open, the automatic merge failed: resolve any conflicts on its branch, temporarily allow merge commits in the `dev` ruleset, merge with **Create a merge commit**, never squash, and restore squash-only. A squash copies the release files without `main`'s history, so the next `dev` → `main` PR can conflict on `CHANGELOG.md` and `regrex/__init__.py` or merge `uv.lock` incorrectly. The `Release history` check reports whether a PR branch contains `main` when it runs; if it fails, merge `main` into that branch with a merge commit.
 
 ## Pull requests
 
@@ -174,19 +174,22 @@ During development, run the narrowest relevant test target without enforcing rep
 uv run pytest path/to/test_file.py -q --no-cov --tb=short
 ```
 
-CI runs one of two suites:
+CI runs one of three suites:
 
 | Suite | When CI runs it | Command |
 |---|---|---|
 | `fast`: excludes `slow`, `integration` and `heavy`, no coverage | Every push to a PR into `dev` | `uv run pytest tests/ -m "not slow and not integration and not heavy" --no-cov` |
 | `all-cpu`: every test a CPU runner can run, all but `heavy` | Once when a PR is opened ready for review or marked ready; every push to a PR into `main`; every push to `dev` and `main` | `uv run pytest tests/` |
+| `gpu-heavy`: the whole suite on a two-GPU Beaker job, `heavy` tests included | Nightly on `dev` (`gpu-tests-beaker.yaml`); by hand with `gh workflow run gpu-tests-beaker.yaml -f ref=<branch>` | `uv run pytest tests/ -m "not heavy"`, then `uv run pytest tests/ -m heavy --run-heavy` |
 
 New lightweight tests enter `fast` automatically. Profile test execution and fixture setup
 before marking expensive tests `slow`; mark individual cases or parameters where a module
 also contains lightweight checks. Distributed launches, fresh-process training and costly
 real-model passes belong in `all-cpu`, which still runs slow tests with coverage.
 
-To run the `all-cpu` suite again after late pushes to a ready PR, convert it to draft and mark it ready again (`gh pr ready --undo <number> && gh pr ready <number>`). Once the workflow is on `main`, `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` also works; its results appear on the branch's latest commit. Neither suite runs tests marked `heavy` (see [the acceptance guide](docs/guides/training_acceptance.md#resource-opt-in-heavy-tests)).
+To run the `all-cpu` suite again after late pushes to a ready PR, convert it to draft and mark it ready again (`gh pr ready --undo <number> && gh pr ready <number>`). `gh workflow run tests.yaml --ref <branch> -f suite=all-cpu` also works; its results appear on the branch's latest commit. Neither hosted suite runs tests marked `heavy` (see [Training acceptance tests](docs/contributing/training-acceptance.md#resource-opt-in-heavy-tests)).
+
+The `gpu-heavy` suite is the only CI run of `heavy`, CUDA-only and TFRecord tests. `scripts/submit_beaker_workload.py gpu-tests` submits it to Beaker (`ai1/RegRex-CI`, two GPUs on `ai1/octo.ai-aws-g6e`), waits, and writes the passed, skipped and failed counts of both passes, the GPU type and the wall time to the run's step summary; the JUnit reports are uploaded as a run artifact. There, the training-run and acceptance fits use the GPU with `bf16-mixed` precision instead of the CPU fp32 pins they keep on hosted runners. Before pytest, `scripts/check_gpu_preflight.py` must allocate on both GPUs from the same environment and find NCCL, so a job whose CUDA setup is broken fails instead of skipping its GPU tests. The check fails on any failed test or missing report. A skipped test there was not run: read the listed skip reasons before treating a green run as coverage of a GPU path.
 
 Partial test runs do not exercise the whole package, so an overall coverage-threshold failure from a partial run is not evidence that the changed code failed. Add `@pytest.mark.slow` to expensive tests and `@pytest.mark.integration` to tests requiring external resources.
 
@@ -208,7 +211,7 @@ Pre-commit runs Ruff formatting and linting, standard file checks, lock-file val
 Update user-facing documentation whenever behavior, configuration, an entry point, or a public interface changes. Extend an appropriate existing page where possible.
 
 - API documentation is generated from docstrings with mkdocstrings. Add a `:::` directive to the appropriate `docs/api/*.md` page for new public APIs.
-- Tutorials use Jupytext percent-format `.py` files as their source of truth. Edit the `.py` source, not the generated `.ipynb`, and regenerate the notebook with `uv run jupytext --to notebook tutorials/my_tutorial.py` when required.
+- Tutorials use Jupytext percent-format `.py` files as their source of truth. Edit the `.py` source, not the generated `.ipynb`, and regenerate the notebook with `uv run jupytext --to notebook tutorials/<section>/my_tutorial.py` when required.
 - Add a new Markdown page only when the material does not fit an existing page, and register it in `mkdocs.yml`.
 
 Build documentation as CI does:

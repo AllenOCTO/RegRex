@@ -1,15 +1,15 @@
 """Private Model declarations: offline config capture, geometry fill and seeded construction.
 
-:func:`_declare` composes the model (and head) config under a captured config context,
-fills values derived from plain :class:`_DataFacts` and checks every known geometry
-rule without building, loading or reaching the network. :func:`_materialize` builds a
+`_declare()` composes the model (and head) config under a captured config context,
+fills values derived from plain `_DataFacts` and checks every known geometry
+rule without building, loading or reaching the network. `_materialize()` builds a
 new module from a declaration under a seed and checks the built module against it;
-:mod:`regrex.models._model_state` calls it once per declaration and owns the result.
+`regrex.models._model_state` calls it once per declaration and owns the result.
 
 Geometry rules follow the path a head creates: without a head, or with a head at the
-backbone's ``output``, the backbone's constraints apply and a checkpoint keeps its
+backbone's `output`, the backbone's constraints apply and a checkpoint keeps its
 saved length; a head at a cut point takes the Data length under the cut point's and
-the head's own rules instead (:mod:`regrex.models.head_builder`).
+the head's own rules instead (`regrex.models.head_builder`).
 """
 
 from __future__ import annotations
@@ -80,11 +80,11 @@ class _DataFacts:
 class _Checkpoint:
     """A checkpoint reference classified locally; it is resolved and loaded at materialization.
 
-    ``reference`` is the string as given, an absolute path for ``local`` (explicit
-    local spellings and ``Path`` arguments), or the loader descriptor for ``mapping``.
-    ``unprobed`` is a valid Hugging Face repo ID that may also name a local file under
-    ``checkpoint_source="auto"``; D23's probe decides at load. ``huggingface`` is a repo
-    ID read with ``checkpoint_source="huggingface"``, also probed only at load.
+    `reference` is the string as given, an absolute path for `local` (explicit
+    local spellings and `Path` arguments), or the loader descriptor for `mapping`.
+    `unprobed` is a valid Hugging Face repo ID that may also name a local file under
+    `checkpoint_source="auto"`; the Hugging Face probe decides at load. `huggingface` is a repo
+    ID read with `checkpoint_source="huggingface"`, also probed only at load.
     """
 
     kind: _CheckpointKind
@@ -93,7 +93,7 @@ class _Checkpoint:
     context: _ConfigContext
 
     def config(self) -> dict[str, Any]:
-        """Return the ``Model.config["checkpoint"]`` record."""
+        """Return the `Model.config["checkpoint"]` record."""
         return {"reference": copy.deepcopy(self.reference), "kind": self.kind, "checkpoint_source": self.source}
 
 
@@ -101,14 +101,14 @@ class _Checkpoint:
 class _Declaration:
     """Everything a Model declaration knows before any module exists.
 
-    ``model_config`` is the resolved plain model config: Data-filled for a config-only
+    `model_config` is the resolved plain model config: Data-filled for a config-only
     model; with a checkpoint, the architecture config plus explicit geometry only.
-    ``model_class`` is the declared architecture class, or ``None`` for an undeclared
-    factory (no pre-build checks). ``head`` is the head config, with ``auto`` values
-    resolved when ``length`` is known. ``length`` is the required input length: the
-    Data length (``data_length``), else an explicit ``input_length``, else ``None``.
-    ``output_tracks`` are the checkpoint's learned outputs to keep, in this order, or
-    ``None``; they are looked up by name when the checkpoint is loaded.
+    `model_class` is the declared architecture class, or `None` for an undeclared
+    factory (no pre-build checks). `head` is the head config, with `auto` values
+    resolved when `length` is known. `length` is the required input length: the
+    Data length (`data_length`), else an explicit `input_length`, else `None`.
+    `output_tracks` are the checkpoint's learned outputs to keep, in this order, or
+    `None`; they are looked up by name when the checkpoint is loaded.
     """
 
     name: str
@@ -122,6 +122,7 @@ class _Declaration:
     data_length: int | None
     track_ids: tuple[str, ...] | None
     output_tracks: tuple[str, ...] | None = None
+    regularization_defaults: Mapping[str, Any] | None = None
 
     @property
     def keeps_saved_head(self) -> bool:
@@ -130,7 +131,7 @@ class _Declaration:
 
     @property
     def attach(self) -> str | None:
-        """The head's cut point, ``"output"``, or ``None`` without a head."""
+        """The head's cut point, `"output"`, or `None` without a head."""
         return None if self.head is None else self.head.get("attach", OUTPUT_CUT_POINT)
 
     @property
@@ -139,7 +140,7 @@ class _Declaration:
         return self.attach not in (None, OUTPUT_CUT_POINT)
 
     def describe(self) -> str:
-        """Return a short ``Model(...)`` spelling for messages."""
+        """Return a short `Model(...)` spelling for messages."""
         parts = [repr(self.name)]
         if self.checkpoint is not None:
             parts.append("checkpoint=...")
@@ -177,7 +178,8 @@ def _declare(
     _check_params(config, config_params, checkpoint is not None)
     selected = _check_output_tracks(output_tracks, checkpoint is not None, head is not None, track_ids)
 
-    model_node = _compose_node(_MODEL_GROUP, config, context)
+    root = _compose_group(_MODEL_GROUP, config, context)
+    model_node = root[_MODEL_GROUP]
     model_config = cast(dict[str, Any], OmegaConf.to_container(model_node, resolve=False))
     # A from-scratch factory receives only declared keys (plus the Data-filled ones); with a
     # checkpoint, geometry keys are assertions checked against the loaded module.
@@ -220,6 +222,9 @@ def _declare(
     else:
         # The checkpoint's loader builds the architecture; record only explicit geometry.
         model_config = _fill(model_node, config_params, None, None, None)
+    regularization_node = root.get("model_regularization")
+    if regularization_node is not None and not isinstance(regularization_node, DictConfig):
+        _fail(TypeError, f"Model config {config!r} must declare model_regularization as a mapping.")
     declaration = _Declaration(
         name=config,
         context=context,
@@ -232,6 +237,11 @@ def _declare(
         data_length=data_length,
         track_ids=track_ids,
         output_tracks=selected,
+        regularization_defaults=(
+            None
+            if regularization_node is None
+            else cast(dict[str, Any], OmegaConf.to_container(regularization_node, resolve=True))
+        ),
     )
     _check_output_architecture(declaration)
     _check_declared_geometry(declaration, conflicts)
@@ -241,7 +251,7 @@ def _declare(
 def _check_output_tracks(
     output_tracks: Sequence[str] | None, has_checkpoint: bool, has_head: bool, track_ids: tuple[str, ...] | None
 ) -> tuple[str, ...] | None:
-    """Validate ``output_tracks`` offline: ordered distinct names, a checkpoint, no head, agreeing Data.
+    """Validate `output_tracks` offline: ordered distinct names, a checkpoint, no head, agreeing Data.
 
     Whether the checkpoint has these outputs is checked when it is loaded.
     """
@@ -285,7 +295,7 @@ def _check_output_tracks(
 
 
 def _check_output_architecture(declaration: _Declaration) -> None:
-    """Reject ``output_tracks`` for an architecture with no output-selection implementation."""
+    """Reject `output_tracks` for an architecture with no output-selection implementation."""
     from regrex.models.dilated_cnn import DilatedCNN
 
     model_class = declaration.model_class
@@ -335,28 +345,30 @@ def _check_target_accepts(config: str, target: str, keys: set[str]) -> None:
 
 
 def _compose_node(group: str, name: str, context: _ConfigContext) -> DictConfig:
-    """Compose ``group/name`` under *context*, unresolved, keeping its interpolation root.
+    """Compose `group/name` under *context*, unresolved, keeping its interpolation root."""
+    return _compose_group(group, name, context)[group]
 
-    Unknown names list the options.
-    """
+
+def _compose_group(group: str, name: str, context: _ConfigContext) -> DictConfig:
+    """Compose a named preset and retain nodes it adds outside its own group."""
     options = _group_options(group, context)
     if name not in options:
         close = difflib.get_close_matches(name, options, n=3)
         hint = f" Did you mean {close}?" if close else ""
         _fail(ValueError, f"Unknown {group} config {name!r}.{hint} Available {group} configs: {sorted(options)}.")
-    return cast(DictConfig, _compose_config(overrides=[f"+{group}={name}"], context=context)[group])
+    return _compose_config(overrides=[f"+{group}={name}"], context=context)
 
 
 def _compose_named(group: str, name: str, context: _ConfigContext) -> dict[str, Any]:
-    """Compose ``group/name`` under *context* as a resolved plain dict (see :func:`_compose_node`)."""
+    """Compose `group/name` under *context* as a resolved plain dict (see `_compose_node()`)."""
     return cast(dict[str, Any], OmegaConf.to_container(_compose_node(group, name, context), resolve=True))
 
 
 def _model_class(config: str, target: object) -> type[BaseModel] | None:
-    """Return the architecture class a model ``_target_`` declares, or ``None`` if undeclared.
+    """Return the architecture class a model `_target_` declares, or `None` if undeclared.
 
     A class target is the class; a factory declares its annotated return class. A
-    factory annotated with a ``BaseModel`` base (``BaseModel``, ``nn.Module``) or not
+    factory annotated with a `BaseModel` base (`BaseModel`, `nn.Module`) or not
     annotated is undeclared: it is filled from Data and checked after building only.
     """
     if not isinstance(target, str):
@@ -434,7 +446,7 @@ def _declare_head(
     length: int | None,
     context: _ConfigContext,
 ) -> dict[str, Any]:
-    """Compose a head config and check it against the backbone class; resolve ``auto`` if possible."""
+    """Compose a head config and check it against the backbone class; resolve `auto` if possible."""
     if isinstance(head, str):
         head_config = _compose_named(_HEAD_GROUP, head, context)
     elif isinstance(head, Mapping):
@@ -461,9 +473,9 @@ def _declare_head(
 def _classify_checkpoint(
     checkpoint: str | Path | Mapping[str, object], source: CheckpointSource, context: _ConfigContext
 ) -> _Checkpoint:
-    """Classify a checkpoint offline (K6) with the shared resolver's rules for *source*.
+    """Classify a checkpoint offline with the shared resolver's rules for *source*.
 
-    A mapping is an inline loader descriptor and a ``Path`` is always local, so an
+    A mapping is an inline loader descriptor and a `Path` is always local, so an
     explicit *source* that contradicts either form raises instead of reinterpreting it.
     """
     if isinstance(checkpoint, Mapping):
@@ -502,7 +514,7 @@ def _classify_checkpoint(
 
 
 def _check_declared_geometry(declaration: _Declaration, problems: list[str]) -> None:
-    """Raise one ``ValueError`` for Data conflicts and the backbone's known geometry rules."""
+    """Raise one `ValueError` for Data conflicts and the backbone's known geometry rules."""
     model = declaration.model_config
     model_class = declaration.model_class
     constraints = None if model_class is None else model_class.geometry_constraints(model)
@@ -525,11 +537,11 @@ PROPERTIES = ("input_length", "bin_size", "output_bins", "target_names", "output
 
 @dataclass(frozen=True)
 class _Value:
-    """A property value and its source, or ``reason`` it is not known before a build.
+    """A property value and its source, or `reason` it is not known before a build.
 
-    ``source`` is ``"data"``, ``"parameter"``, ``"config"``, ``"constraints"``, ``"head"``,
-    ``"output_tracks"`` (requested names, checked against the checkpoint when it is loaded)
-    or ``"unresolved"`` (then ``value`` is ``None`` and ``reason`` is the error message).
+    `source` is `"data"`, `"parameter"`, `"config"`, `"constraints"`, `"head"`,
+    `"output_tracks"` (requested names, checked against the checkpoint when it is loaded)
+    or `"unresolved"` (then `value` is `None` and `reason` is the error message).
     """
 
     value: Any
@@ -591,7 +603,7 @@ def _resolve(declaration: _Declaration, name: str) -> _Value:
 
 
 def _get(declaration: _Declaration, name: str) -> Any:
-    """Return property *name*, raising its ``ValueError`` (logged) when it is not known yet."""
+    """Return property *name*, raising its `ValueError` (logged) when it is not known yet."""
     resolved = _resolve(declaration, name)
     if resolved.reason is not None:
         _fail(ValueError, resolved.reason)
@@ -599,7 +611,7 @@ def _get(declaration: _Declaration, name: str) -> Any:
 
 
 def _supported_heads(backbone: type[BaseModel] | None, context: _ConfigContext) -> tuple[str, ...]:
-    """Return the head configs whose class accepts *backbone* (from ``conf/head/`` declarations)."""
+    """Return the head configs whose class accepts *backbone* (from `conf/head/` declarations)."""
     if backbone is None:
         return ()
     supported = []
@@ -634,7 +646,7 @@ def _preview(declaration: _Declaration) -> dict[str, Any]:
         if checkpoint is None
         else {
             **checkpoint.config(),
-            "resolution": "Hugging Face or local path, resolved at load (D23)"
+            "resolution": "Hugging Face repo or local path; the Hub probe decides at load"
             if checkpoint.kind == "unprobed"
             else "resolved and loaded when the model is materialized",
         },
@@ -650,7 +662,7 @@ def _materialize(declaration: _Declaration, *, seed: int) -> BaseModel:
     """Build a new module from *declaration* under *seed*, then check it against the declaration.
 
     Configured initialization and a new head's initialization follow *seed*; a
-    checkpoint is resolved (replaying the captured context and ``checkpoint_source``)
+    checkpoint is resolved (replaying the captured context and `checkpoint_source`)
     and loaded. Construction runs on the CPU: only the CPU generator is seeded, and
     its global state is restored afterwards. Every call builds another module; the
     caller owns caching it.

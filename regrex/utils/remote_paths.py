@@ -1,8 +1,8 @@
-"""Path helpers that work for both local filesystem paths and fsspec URLs (e.g. ``gs://``).
+"""Path helpers that work for both local filesystem paths and fsspec URLs (e.g. `gs://`).
 
-``pathlib.Path`` mangles URLs (``gs://b/x`` -> ``gs:/b/x``), so any code that must accept a
+`pathlib.Path` mangles URLs (`gs://b/x` -> `gs:/b/x`), so any code that must accept a
 remote store URL -- the zarr converter output and the zarr reader input -- uses these helpers
-instead of ``Path`` arithmetic. Local paths are handled via ``Path`` so behavior is unchanged.
+instead of `Path` arithmetic. Local paths are handled via `Path` so behavior is unchanged.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import BinaryIO
 
 
 def is_remote(path: str | Path) -> bool:
-    """True for fsspec URLs (``gs://``, ``s3://``, ...), False for local paths."""
+    """True for fsspec URLs (`gs://`, `s3://`, ...), False for local paths."""
     return "://" in str(path)
 
 
@@ -27,8 +27,8 @@ def rjoin(base: str | Path, *parts: str) -> str:
 def rparent(path: str | Path) -> str:
     """Parent directory, keeping fsspec URLs intact.
 
-    Preserves the ``scheme://`` prefix (naive ``rsplit`` would turn ``gs://bucket`` into
-    ``gs:/``); a bucket-root URL with no sub-path is returned unchanged (no parent above it).
+    Preserves the `scheme://` prefix (naive `rsplit` would turn `gs://bucket` into
+    `gs:/`); a bucket-root URL with no sub-path is returned unchanged (no parent above it).
     """
     s = str(path)
     if is_remote(s):
@@ -41,7 +41,7 @@ def rparent(path: str | Path) -> str:
 
 
 def path_exists(path: str | Path) -> bool:
-    """Existence check that works for local paths and fsspec URLs (``gs://``)."""
+    """Existence check that works for local paths and fsspec URLs (`gs://`)."""
     if is_remote(path):
         import fsspec
 
@@ -71,17 +71,17 @@ def rglob(pattern: str) -> list[str]:
 
 
 def rrelative(base: str | Path, path: str | Path) -> str | None:
-    """Return ``path`` expressed relative to ``base``, or ``None`` when it is not under it.
+    """Return `path` expressed relative to `base`, or `None` when it is not under it.
 
-    Local paths are compared after resolution so symlinks and ``..`` segments do not
+    Local paths are compared after resolution so symlinks and `..` segments do not
     produce spurious "outside the tree" answers. A local/remote mix is never nested.
 
     Args:
         base: Directory the result is relative to.
-        path: Path or URL to express relative to ``base``.
+        path: Path or URL to express relative to `base`.
 
     Returns:
-        A POSIX-style relative path, or ``None`` if ``path`` lies outside ``base``.
+        A POSIX-style relative path, or `None` if `path` lies outside `base`.
     """
     if is_remote(base) != is_remote(path):
         return None

@@ -8,6 +8,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch import Tensor
 
 from regrex.models.lightning_module import BaseLightningModule, _to_plain
+from tests.models.lightning_helpers import end_train_epoch
 
 
 class TestToPlain:
@@ -232,6 +233,15 @@ class TestInitialization:
         assert set(module.species) == {"human", "mouse"}
         assert module.model is not None
         assert module.loss_fn is not None
+
+    def test_target_names_preserve_checkpoint_heads(self, multi_species_config: DictConfig):
+        """Training one species can retain every head represented in a checkpoint."""
+        multi_species_config.species = ["human"]
+
+        module = BaseLightningModule(**multi_species_config)
+
+        assert module.species == ["human"]
+        assert module.model.species_list == ["human", "mouse"]
 
     def test_hyperparameters_saved(self, single_species_config: DictConfig):
         """Test that hyperparameters are saved."""
@@ -576,12 +586,13 @@ class TestMultiSpeciesMetrics:
         logged = {}
         module.log = lambda name, value, **kw: logged.update({name: value})
         module.training_step(multi_species_batch, 0)
+        end_train_epoch(module)
 
         assert "train__corr__human" in logged
         assert "train__corr__mouse" in logged
-        # Per-target keys (PearsonCorrPerSequencePerTarget is is_per_target=True)
-        assert "train__corr__human__track1" in logged
-        assert "train__corr__mouse__trackA" in logged
+        # Per-target keys (PearsonCorrPerSequencePerTarget is is_per_target=True), logged per epoch
+        assert "train__corr__human__track1_epoch" in logged
+        assert "train__corr__mouse__trackA_epoch" in logged
 
     def test_multi_species_val_metrics_logged(self, multi_species_config: DictConfig, multi_species_batch: dict):
         """Validation epoch end should log per-species metrics."""

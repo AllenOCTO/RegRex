@@ -1,11 +1,11 @@
 """Selection of source and published derived target arrays, and their declared metadata.
 
-Chunked materialization of pipelines into new Zarr arrays is a separate, deferred
-concern; this module only publishes-record identity and resolves an array by name.
+This module records the identity of published derived arrays and resolves an array by
+name; it does not materialize pipelines into new Zarr arrays.
 
-Each species group may also declare the scientific ``kind`` (and categorical
-``class_order``) of its target arrays in one group attr, :data:`TARGET_METADATA_ATTR`.
-Declarations use the :class:`TargetMetadata` schema shared with in-memory Data. An array
+Each species group may also declare the scientific `kind` (and categorical
+`class_order`) of its target arrays in one group attr, `TARGET_METADATA_ATTR`.
+Declarations use the `TargetMetadata` schema shared with in-memory Data. An array
 without an entry is undeclared; nothing is inferred from values, names or a source array.
 """
 
@@ -80,11 +80,11 @@ _TARGET_METADATA_KEYS = frozenset(_TARGET_METADATA_HINTS)
 def validate_target_metadata(name: str, entry: object, *, label: str) -> Mapping[str, object]:
     """Validate declared metadata for one target array and return a frozen, owned copy.
 
-    Shared by in-memory and stored Data so both follow one schema. ``class_order`` becomes a
-    tuple; the result holds ``kind`` and, for categorical targets only, ``class_order``.
+    Shared by in-memory and stored Data so both follow one schema. `class_order` becomes a
+    tuple; the result holds `kind` and, for categorical targets only, `class_order`.
 
     Raises:
-        TypeError: ``entry`` is not a mapping or ``class_order`` is not a sequence of names.
+        TypeError: `entry` is not a mapping or `class_order` is not a sequence of names.
         ValueError: Unknown keys, an unknown kind, or a missing, misplaced, empty or repeated
             class order.
     """
@@ -124,7 +124,7 @@ def read_target_metadata(group: zarr.Group, *, label: str) -> Mapping[str, Mappi
     """Read and validate a species group's declared target metadata, without reading values.
 
     An absent attr declares nothing, so every target array is undeclared. A present attr, including
-    JSON ``null``, must be a valid mapping.
+    JSON `null`, must be a valid mapping.
 
     Args:
         group: The species group.
@@ -155,7 +155,7 @@ def read_target_metadata(group: zarr.Group, *, label: str) -> Mapping[str, Mappi
 
 
 def _serialized(entry: Mapping[str, object]) -> dict[str, JSON]:
-    """JSON attr form of validated metadata: ``kind`` and, when present, ``class_order`` as a list."""
+    """JSON attr form of validated metadata: `kind` and, when present, `class_order` as a list."""
     serialized: dict[str, JSON] = {"kind": cast(str, entry["kind"])}
     if "class_order" in entry:
         serialized["class_order"] = list(cast("tuple[str, ...]", entry["class_order"]))
@@ -173,7 +173,7 @@ def publish_target_metadata(
 
     Validates every entry, merges it into the existing declarations and writes the group attr
     once, a single metadata-object replacement. Declarations are never inherited: a derived
-    ``target__*`` array needs its own entry. Run as the only writer while no process reads the
+    `target__*` array needs its own entry. Run as the only writer while no process reads the
     store.
 
     Args:
@@ -183,14 +183,14 @@ def publish_target_metadata(
         replace: Allow changing an entry that is already declared differently.
 
     Returns:
-        The complete declarations now stored for ``species``.
+        The complete declarations now stored for `species`.
 
     Raises:
         UnsupportedDatasetError: The store does not use the supported schema or layout.
-        KeyError: ``species`` is not a group of the store.
-        TypeError: ``entries`` or an entry has the wrong type.
+        KeyError: `species` is not a group of the store.
+        TypeError: `entries` or an entry has the wrong type.
         ValueError: An entry is invalid, names a missing target array, would change an existing
-            declaration without ``replace=True``, or the existing declarations are invalid.
+            declaration without `replace=True`, or the existing declarations are invalid.
     """
     root = open_store(store_path, mode="a")
     group = species_group(root, species)
@@ -482,11 +482,11 @@ def _validate_track_order(
 ) -> None:
     """Reject a derived array whose track order disagrees with the dataset's authoritative labels.
 
-    The dataset's authoritative track order is the tracks annotation's ``track_id``
-    (``dataset_track_names``, resolved by the caller). A derived array published in a different
+    The dataset's authoritative track order is the tracks annotation's `track_id`
+    (`dataset_track_names`, resolved by the caller). A derived array published in a different
     track order would be silently mislabeled. The record only guarantees
-    ``shape[-1] == len(track_names)``, not the order, so it is additionally checked here against
-    every per-array ``celltype_names`` attr present (group, source array, and the selected array)
+    `shape[-1] == len(track_names)`, not the order, so it is additionally checked here against
+    every per-array `celltype_names` attr present (group, source array, and the selected array)
     -- not just the first found -- since those disagreeing among themselves is itself an
     inconsistency to reject. That comparison is target-processing's own concern for internal
     consistency of a derived array's recorded attrs; it does not replace the tracks annotation as
@@ -528,7 +528,7 @@ def resolve_target_array(
         expected_pipeline_fingerprint: When resolving a derived array, the pipeline fingerprint
             it must carry.
         track_names: The dataset's authoritative track order (the tracks annotation's
-            ``track_id``), checked against a derived array's recorded track order.
+            `track_id`), checked against a derived array's recorded track order.
     """
     if array_name not in group:
         msg = f"target array {array_name!r} does not exist"
@@ -596,26 +596,26 @@ def describe_targets(
     num_tracks: int,
     require_declared: bool,
 ) -> dict[str, dict[str, object]]:
-    """Describe each of ``target_arrays`` from metadata only, never reading values.
+    """Describe each of `target_arrays` from metadata only, never reading values.
 
-    Each entry holds the declared ``kind`` (``None`` when undeclared), the array's own
-    ``output_bins``, the caller's selected ``num_tracks`` (C), any further declared keys such as
-    ``class_order`` and, for a derived array with a materialization record, ``processing``
-    (``source_array``, ``input_space``, ``output_space``, ``pipeline_fingerprint``).
+    Each entry holds the declared `kind` (`None` when undeclared), the array's own
+    `output_bins`, the caller's selected `num_tracks` (C), any further declared keys such as
+    `class_order` and, for a derived array with a materialization record, `processing`
+    (`source_array`, `input_space`, `output_space`, `pipeline_fingerprint`).
 
     Args:
         group: The species group.
         species: Species name, for messages.
         store_path: Store location, for messages.
         target_arrays: Stored target array names to describe.
-        declared: Validated declared metadata per array (:func:`read_target_metadata`).
+        declared: Validated declared metadata per array (`read_target_metadata()`).
         num_tracks: Selected track count to report; the track axis is not read.
-        require_declared: Fail instead of reporting ``kind: None`` for undeclared arrays.
+        require_declared: Fail instead of reporting `kind: None` for undeclared arrays.
 
     Raises:
-        ValueError: ``require_declared`` and an array has no declared kind; the message names
-            the arrays and the :func:`publish_target_metadata` call that declares them.
-        KeyError: A name in ``target_arrays`` is not a stored target array.
+        ValueError: `require_declared` and an array has no declared kind; the message names
+            the arrays and the `publish_target_metadata()` call that declares them.
+        KeyError: A name in `target_arrays` is not a stored target array.
     """
     label = f"[{species}]"
     undeclared = [name for name in target_arrays if name not in declared]
@@ -652,21 +652,21 @@ def describe_targets(
 
 
 def verify_materialization(group: zarr.Group, name: str, *, track_names: Sequence[str] | None = None) -> None:
-    """Check target array ``name`` against its materialization record, when it has one.
+    """Check target array `name` against its materialization record, when it has one.
 
-    ``target`` and arrays without a record pass unchanged: a ``target__*`` array may be a
+    `target` and arrays without a record pass unchanged: a `target__*` array may be a
     supplied named target whose kind is declared in the target metadata and which never had a
     pipeline. Only pipeline-derived arrays can disagree with the tracks annotation's order, and
-    those carry a record, which is checked here (fingerprint, shape, dtype and ``track_names``).
+    those carry a record, which is checked here (fingerprint, shape, dtype and `track_names`).
 
     Args:
         group: The species group.
         name: Stored target array name.
-        track_names: The dataset's track order (the tracks annotation's ``track_id``), compared
-            with a record's ``track_names``.
+        track_names: The dataset's track order (the tracks annotation's `track_id`), compared
+            with a record's `track_names`.
 
     Raises:
-        ValueError: The record disagrees with the array or with ``track_names``.
+        ValueError: The record disagrees with the array or with `track_names`.
     """
     if name == "target" or name not in get_materialization_registry(group):
         return

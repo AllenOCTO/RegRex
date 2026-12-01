@@ -1,4 +1,4 @@
-"""Public typed recipe declarations; composition, validation and evaluation live in ``regrex._config``."""
+"""Public typed recipe declarations; composition, validation and evaluation live in `regrex._config`."""
 
 from __future__ import annotations
 
@@ -22,22 +22,22 @@ if TYPE_CHECKING:
 
 
 class TrainingTask(Task):
-    """Declare a supervised training recipe from a ``task/`` preset or inline pieces.
+    """Declare a supervised training recipe from a `task/` preset or inline pieces.
 
-    This is the same declaration as ``regrex.Task``: the task supplies the loss,
-    metrics, task-owned callbacks, ``target_array`` and ``requires``. Options
-    follow ``Task``; ``list(model=..., data=...)`` filters by metadata.
+    This is the same declaration as `regrex.Task`: the task supplies the loss,
+    metrics, task-owned callbacks, `target_array` and `requires`. Options
+    follow `Task`; `list(model=..., data=...)` filters by metadata.
     """
 
 
 class InferenceTask:
-    """Declare an inference recipe from a ``method/`` preset that declares inference capability.
+    """Declare an inference recipe from a `method/` preset that declares inference capability.
 
-    ``config`` names the preset, such as ``"predict"`` (model predictions; no
-    measured targets) or ``"dilated_cnn_embeddings"`` (DilatedCNN backbone output
+    `config` names the preset, such as `"predict"` (model predictions; no
+    measured targets) or `"dilated_cnn_embeddings"` (DilatedCNN backbone output
     before the output head, pooled over content-mask positions with
-    ``pooling="mean"``). Options are the preset's own keys; options of another
-    recipe and the fixed ``recipe`` capability metadata are rejected. Interpretation
+    `pooling="mean"`). Options are the preset's own keys; options of another
+    recipe and the fixed `recipe` capability metadata are rejected. Interpretation
     methods in the same group are not inference recipes. Declaring a recipe builds
     nothing and runs nothing; shape, mask and value checks happen at execution.
     """
@@ -52,7 +52,7 @@ class InferenceTask:
         config_dirs: Sequence[str | Path] | _Omitted = _OMITTED,
         **options: object,
     ) -> None:
-        """Declare method preset *config* with recipe *options*, capturing ``config_dirs`` once."""
+        """Declare method preset *config* with recipe *options*, capturing `config_dirs` once."""
         self._declare(_capture_config_context(config_dirs), config, options)
 
     def _declare(self, context: _ConfigContext, config: str, options: Mapping[str, object]) -> None:
@@ -69,11 +69,11 @@ class InferenceTask:
     ) -> list[InferenceTask]:
         """List the inference recipes on this call's captured search path.
 
-        Only ``method/`` presets whose runner declares inference capability are
+        Only `method/` presets whose runner declares inference capability are
         listed; a preset that claims the capability but cannot be declared raises.
-        With ``model`` and/or ``data``, a recipe is kept only if every rule of its
-        ``recipe.requires`` on the supplied sides passes, from metadata only, as in
-        ``TrainingTask.list``; each exclusion is logged with its reasons.
+        With `model` and/or `data`, a recipe is kept only if every rule of its
+        `recipe.requires` on the supplied sides passes, from metadata only, as in
+        `TrainingTask.list`; each exclusion is logged with its reasons.
         """
         from regrex._config.recipes import _inference_options_on_path
 
@@ -88,7 +88,7 @@ class InferenceTask:
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> InferenceTask:
-        """Load inference recipe YAML written by ``to_yaml``, replaying its recorded search directories."""
+        """Load inference recipe YAML written by `to_yaml`, replaying its recorded search directories."""
         context, content = _load(path, "inference")
         recipe = cls.__new__(cls)
         recipe._context = context
@@ -96,7 +96,7 @@ class InferenceTask:
         return recipe
 
     def preview(self) -> Mapping[str, object]:
-        """Describe ``config``, ``requires`` and ``exportable`` without building anything."""
+        """Describe `config`, `requires` and `exportable` without building anything."""
         return {"config": _mapping(self._config), "requires": self.requires, "exportable": True}
 
     def to_yaml(self, path: str | Path) -> Path:
@@ -123,8 +123,8 @@ def _as_recipe(
 ) -> Task | InferenceTask:
     """Return *task* as a *recipe_type* recipe: the declaration itself, or a preset name declared by its constructor.
 
-    The single normalization path for operations that take ``task=``. A preset name is
-    looked up with the operation's *config_dirs*. A plain ``Task`` is a training recipe.
+    The single normalization path for operations that take `task=`. A preset name is
+    looked up with the operation's *config_dirs*. A plain `Task` is a training recipe.
     A recipe of the other family, or another object, is rejected.
     """
     family = Task if recipe_type is TrainingTask else InferenceTask

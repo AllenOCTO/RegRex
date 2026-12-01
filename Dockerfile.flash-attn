@@ -6,11 +6,13 @@
 # wheels are ABI-pinned to a specific torch minor version and raise "undefined symbol"
 # against anything else -- confirmed while investigating #111). Building from source
 # instead compiles against whatever torch actually resolves, at the cost of a slow
-# (~15-40+ min, depending on TORCH_CUDA_ARCH_LIST) build. Skip this image entirely
-# unless you need flashzoi.
+# (tens of minutes to hours, depending on FLASH_ATTN_CUDA_ARCHS and MAX_JOBS) build.
+# Skip this image entirely unless you need flashzoi.
 #
-# Build (defaults target the L40S this was validated on -- override for your GPU,
-# e.g. --build-arg TORCH_CUDA_ARCH_LIST="9.0" for H100/H200):
+# Supported GPUs with the default FLASH_ATTN_CUDA_ARCHS="80;90":
+#   A100 (8.0) and L40 / L40S (8.9) -> sm_80 kernels; H100 and H200 (9.0) -> sm_90 kernels.
+#
+# Build:
 #   docker build -f Dockerfile.flash-attn -t regrex:flash-attn .
 #
 # Run (needs the NVIDIA Container Toolkit on the host):
@@ -38,30 +40,67 @@ RUN uv python install 3.12
 
 WORKDIR /work/RegRex
 
-# GPU architectures to compile flash-attn's CUDA kernels for, and how many
-# parallel nvcc jobs to run. Both are read directly by flash-attn's setup.py.
+# Build settings, all read by flash-attn's setup.py.
 #
-# TORCH_CUDA_ARCH_LIST: defaults to 8.9 (Ada / L40S, the GPU this was validated
-# against). Widening the list (e.g. "8.0;8.9;9.0" for A100+L40S+H100/H200) makes the
-# resulting image portable across more GPU generations but roughly multiplies build
-# time by the number of archs -- pick the narrowest list that covers your fleet.
+# FLASH_ATTN_CUDA_ARCHS: GPU architectures to compile kernels for. flash-attn ignores
+# TORCH_CUDA_ARCH_LIST and accepts only these values (any other value is rejected below):
+#   80  -> Ampere and Ada: A100 (8.0), A10/A40/RTX 30xx (8.6), L4/L40/L40S (8.9)
+#   90  -> Hopper: H100, H200 (9.0)
+#   100 -> Blackwell datacenter: B200 (10.0)
+#   120 -> Blackwell consumer/workstation: RTX 50xx (12.0)
+# The image ships SASS only (no PTX), so a GPU runs only if its architecture family is
+# listed: sm_80 code runs on any 8.x GPU but not on Hopper, which needs 90. The default
+# "80;90" covers A100, L40/L40S, H100 and H200. Each value adds roughly one more full
+# build's worth of time.
 #
-# MAX_JOBS: each nvcc job can use several GB of RAM; flash-attn's own docs recommend
-# 4 on memory-constrained builders. Raise it on a beefier build host to cut wall time.
-ARG TORCH_CUDA_ARCH_LIST="8.9"
-ARG MAX_JOBS="4"
-ENV TORCH_CUDA_ARCH_LIST=${TORCH_CUDA_ARCH_LIST}
+# MAX_JOBS / NVCC_THREADS: parallel nvcc jobs, and threads per job (nvcc compiles
+# the architectures of one file in parallel, so threads above the number of
+# architectures do nothing). Peak RAM is roughly MAX_JOBS * NVCC_THREADS * 5 GB; the
+# defaults need about 20 GB. Lower MAX_JOBS on smaller build hosts; raise it on larger
+# ones to cut wall time.
+#
+# FLASH_ATTENTION_FORCE_BUILD: without it, flash-attn's setup.py tries to download a
+# prebuilt GitHub wheel and only compiles if that fails; force the source build so
+# the extension always matches the locked torch.
+ARG FLASH_ATTN_CUDA_ARCHS="80;90"
+ARG MAX_JOBS="2"
+ARG NVCC_THREADS="2"
+ENV FLASH_ATTN_CUDA_ARCHS=${FLASH_ATTN_CUDA_ARCHS}
 ENV MAX_JOBS=${MAX_JOBS}
+ENV NVCC_THREADS=${NVCC_THREADS}
+ENV FLASH_ATTENTION_FORCE_BUILD=TRUE
 
-# Base deps (including torch) first so this layer is cached unless the manifests
-# change, then the flash-attn group -- kept as its own step since it is the slow,
-# rarely-invalidated part of the build.
+# flash-attn silently skips unknown architecture values, which would produce an image
+# without kernels for that GPU. Fail early instead.
+RUN for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
+      case "$arch" in 80|90|100|120) ;; \
+        *) echo "Unsupported FLASH_ATTN_CUDA_ARCHS value '$arch'; use 80, 90, 100 and/or 120." >&2; exit 1 ;; \
+      esac; \
+    done
+
+# flash-attn builds without isolation (tool.uv.no-build-isolation-package), so its
+# build sees only what is already in the venv. torch's BuildExtension needs `ninja`
+# on PATH; without it, it falls back to a serial distutils build that ignores MAX_JOBS.
+# Put the venv on PATH so the build finds the venv's ninja.
+ENV PATH="/work/RegRex/.venv/bin:$PATH"
+
+# Base deps (including torch) plus the rest of the flash-attn extra (ninja) first,
+# so this layer is cached unless the manifests change. flash-attn itself is then
+# built in its own step since it is the slow, rarely-invalidated part of the build.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-dev
-RUN uv sync --frozen --no-install-project --no-dev --group flash-attn
+RUN uv sync --frozen --no-install-project --no-dev --extra flash-attn --no-install-package flash-attn
+RUN uv sync --frozen --no-install-project --no-dev --extra flash-attn
+
+# Confirm the built extension contains kernels for every requested architecture.
+RUN so=$(ls .venv/lib/python3.12/site-packages/flash_attn_2_cuda*.so) \
+  && built=$(cuobjdump --list-elf "$so" | grep -oE 'sm_[0-9]+' | sort -u | tr '\n' ' ') \
+  && echo "flash_attn_2_cuda kernels: $built" \
+  && for arch in ${FLASH_ATTN_CUDA_ARCHS//;/ }; do \
+       grep -qw "sm_$arch" <<<"$built" || { echo "Missing sm_$arch kernels in $so" >&2; exit 1; }; \
+     done
 
 # Copy the rest of the project and install the package into the same env.
 COPY . .
-RUN uv sync --frozen --no-dev --group flash-attn
+RUN uv sync --frozen --no-dev --extra flash-attn
 
 CMD ["/bin/bash"]

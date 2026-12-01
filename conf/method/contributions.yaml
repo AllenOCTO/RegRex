@@ -1,7 +1,7 @@
 # @package method
 name: contributions
 backend: gradient          # gradient | tangermeme
-algorithm: saliency        # saliency | integrated_gradients | ism (gradient backend only)
+algorithm: integrated_gradients  # integrated_gradients | saliency | ism (gradient backend only; same default as regrex.contributions)
 target_idx: null           # track index to explain (null = all tracks summed)
 targets: null              # int, list of ints, "all", a track name, or a regex searched in track names
                            # (names of the root species, or of species_column rows)
@@ -19,8 +19,10 @@ bins: null                 # [start, end) output-bin window to explain; null = a
 positions: null            # [start, end) input window to mutate; null = every position
 # Integrated-gradients options (used when algorithm=integrated_gradients)
 baseline_type: dinucleotide_shuffle  # dinucleotide_shuffle | shuffle (expected IG) | zeros (standard IG)
+gap_handling: segment  # segment: shuffle each run between N/padding/fill separately | join: shuffle across gaps
 num_steps: 25         # number of integration steps along the path
 num_baselines: 25     # number of shuffled baselines (ignored for baseline_type=zeros); seeded from the root seed
 # Tangermeme-specific options (used when backend=tangermeme)
+completeness: report  # report | strict | off: log DeepLIFT completeness residuals, raise on large ones, or skip them
 n_shuffles: 10
 random_state: 42

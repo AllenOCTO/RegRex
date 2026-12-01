@@ -2,14 +2,15 @@
 Multi-mode datasets for single and multi-species Enformer training.
 """
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
 import torch
-from torch.utils.data import Dataset, Sampler
+import torch.distributed as dist
+from torch.utils.data import Dataset, DistributedSampler, Sampler
 
 from regrex.data.loading.augmentations import Augmentation, CenterCrop, Cropper, build_augmentations
 from regrex.data.storage.annotation_storage import AnnotationRef, resolve
@@ -20,10 +21,11 @@ from regrex.data.storage.annotations import (
     MissingAnnotationError,
     split_variables,
 )
+from regrex.data.storage.data_view import selected_positions, selection_for_species
 from regrex.data.storage.dataset import resolve_store_path
 from regrex.data.storage.dataset_store import AnnotationInventory, open_store, read_inventory
 from regrex.data.storage.sequence_inputs import sequence_padding, validated_counts
-from regrex.data.storage.store_arrays import stored_shift_pad, validate_species_arrays
+from regrex.data.storage.store_arrays import SelectedTrackReader, stored_shift_pad, validate_species_arrays
 from regrex.data.storage.target_storage import resolve_target_array
 from regrex.data.storage.validation_session import ValidationSession
 from regrex.data.targets.target_geometry import resolve_target_coordinates
@@ -35,10 +37,13 @@ from regrex.utils.sequence_utils import content_mask_for_padding
 logger = setup_logger(__name__)
 
 
-def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str]) -> dict:
+def build_celltype_union_mapping(
+    zarr_root: str | Path, species_list: list[str], selection: Mapping[str, object] | None = None
+) -> dict:
     """Build a union mapping of track (cell type) names across species, from each species'
-    tracks annotation (see :mod:`regrex.data.storage.annotations`)."""
-    store_path = str(zarr_root)
+    tracks annotation (see `regrex.data.storage.annotations`)."""
+    store_path = resolve_store_path(zarr_root)
+    selections = selection_for_species(selection, species_list, label="Track union")
     root = open_store(store_path)
     inventory = read_inventory(root)
 
@@ -56,6 +61,18 @@ def build_celltype_union_mapping(zarr_root: str | Path, species_list: list[str])
             raise MissingAnnotationError(msg)
         tracks_ref = resolve(store_path, species, "tracks", root=root, inventory=inventory)
         celltypes = list(tracks_ref.read()["track_id"])
+        if species in selections:
+            positions = selected_positions(
+                store_path,
+                species,
+                selections[species],
+                n_tracks=len(celltypes),
+                n_sequences=root[species]["seq"].shape[0],
+                label="Track union",
+                require_nonempty=True,
+            )
+            if "tracks" in positions:
+                celltypes = [celltypes[i] for i in positions["tracks"]]
         specie_celltypes[species] = celltypes
         all_celltypes.update(celltypes)
 
@@ -96,7 +113,7 @@ class SingleSpecieDataset(Dataset):
     A registered tracks annotation is required because it is the authoritative source of target
     labels and target-axis order. The sequence annotation is optional; features that depend on
     per-window metadata (such as annotation- or chromosome-based splits and specificity
-    filtering) raise a clear ``ValueError`` when it is absent.
+    filtering) raise a clear `ValueError` when it is absent.
     """
 
     def __init__(
@@ -108,19 +125,21 @@ class SingleSpecieDataset(Dataset):
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        selection: Mapping[str, object] | None = None,
         *,
         _validation: ValidationSession | None = None,
-    ):
+    ) -> None:
         """
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it
+            zarr_root: Dataset directory or the `*.zarr` store inside it
             split: 'train', 'val', or 'test'
             species: Species name
             split_config: Split configuration (see _compute_split_indices)
             target_array: Source or published derived target array to load.
+            selection: Recorded Data selection, applied after splitting and before specificity filtering.
             augmentations: Ordered list of augmentations to apply, each either a bare
-                name (e.g. ``"reverse_complement"``) or a single-key mapping of name to
-                its params (e.g. ``{"stochastic_shift": {"max_shift": 4}}``). See
+                name (e.g. `"reverse_complement"`) or a single-key mapping of name to
+                its params (e.g. `{"stochastic_shift": {"max_shift": 4}}`). See
                 `regrex.data.loading.augmentations` for the registry of available augmentations.
                 A `StochasticShift` entry, if present, always runs first regardless of
                 its position in this list — it determines the crop window (falling back
@@ -197,17 +216,45 @@ class SingleSpecieDataset(Dataset):
                 store_path, species, "tracks", root=self.zarr_group, inventory=self.inventory, verify=verify_annotations
             )
         )
-        self.celltype_names = list(self._tracks_ref.read()["track_id"])
+        self.tracks = self._tracks_ref.read()
+        self._stored_celltype_names = list(self.tracks["track_id"])
+        positions = (
+            selected_positions(
+                store_path,
+                species,
+                selection,
+                n_tracks=len(self.tracks),
+                n_sequences=seq_len,
+                label=f"[{species}] loader",
+                require_nonempty=True,
+            )
+            if selection is not None
+            else {}
+        )
+        self.track_indices = positions["tracks"].tolist() if "tracks" in positions else None
+        if self.track_indices is not None:
+            self.tracks = self.tracks.take(self.track_indices)
+        self.celltype_names = list(self.tracks["track_id"])
 
         # Compute split indices based on configuration
         self.indices = self._compute_split_indices(split_config)
+        if "sequences" in positions:
+            split_rows = set(self.indices)
+            self.indices = [int(row) for row in positions["sequences"] if row in split_rows]
+            if split == "train" and not self.indices:
+                msg = f"[{species}] selection.sequences contains no training rows after splitting."
+                logger.error(msg)
+                raise ValueError(msg)
 
         # Optional per-sequence specificity filter (applied on top of the base split).
         self._apply_specificity_filter(split_config)
 
         # Get arrays. The required tracks annotation is the authoritative target-label source.
         self.sequences = self.specie_group["seq"]
-        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self.celltype_names)
+        self.targets = resolve_target_array(self.specie_group, target_array, track_names=self._stored_celltype_names)
+        self._read_selected_tracks = (
+            SelectedTrackReader(self.targets, self.track_indices) if self.track_indices is not None else None
+        )
 
         # shift_pad is the flank (bases) stored on each side of the model-input window.
         self.shift_pad = stored_shift_pad(self.sequences, label=f"[{species}]")
@@ -305,19 +352,19 @@ class SingleSpecieDataset(Dataset):
     def from_dataset_dir(cls, path: str | Path, species: str, split: str, **kwargs: Any) -> "SingleSpecieDataset":
         """Construct from a dataset directory (or a store path) using the canonical layout.
 
-        Resolves ``path`` to its Zarr store -- either the ``*.zarr`` store itself or a dataset
+        Resolves `path` to its Zarr store -- either the `*.zarr` store itself or a dataset
         directory containing one -- then delegates to the normal constructor, which reads the
         dataset's own registered annotations.
 
         Args:
-            path: Dataset directory or the ``*.zarr`` store path.
+            path: Dataset directory or the `*.zarr` store path.
             species: Species group to load.
-            split: ``'train'``, ``'val'``, or ``'test'``.
-            **kwargs: Forwarded to :class:`SingleSpecieDataset` (notably the required
-                ``split_config``).
+            split: `'train'`, `'val'`, or `'test'`.
+            **kwargs: Forwarded to `SingleSpecieDataset` (notably the required
+                `split_config`).
 
         Returns:
-            A :class:`SingleSpecieDataset` for the requested species and split.
+            A `SingleSpecieDataset` for the requested species and split.
         """
         store_path = resolve_store_path(path)
         return cls(zarr_root=store_path, split=split, species=species, **kwargs)
@@ -353,16 +400,16 @@ class SingleSpecieDataset(Dataset):
             split_config: Must contain {split}_chroms for each split. Chromosomes always come
                 from the dataset's own sequence annotation.
 
-                Each ``{split}_chroms`` accepts these forms:
+                Each `{split}_chroms` accepts these forms:
                 - an explicit list -> exactly those chromosomes;
-                - ``[]`` -> no windows for that split (any split);
-                - ``"auto"`` -> **train only**: every chromosome in the data not
-                  listed in ``val_chroms``/``test_chroms``. Using ``"auto"`` for
-                  ``val_chroms``/``test_chroms`` is an error.
-                Only explicit non-string collections on ``val_chroms``/``test_chroms``
-                reserve chromosomes away from an ``"auto"`` train split. A missing
-                ``val_chroms`` or ``test_chroms`` key reserves nothing; the selected
-                split's own ``{split}_chroms`` key is still required.
+                - `[]` -> no windows for that split (any split);
+                - `"auto"` -> **train only**: every chromosome in the data not
+                  listed in `val_chroms`/`test_chroms`. Using `"auto"` for
+                  `val_chroms`/`test_chroms` is an error.
+                Only explicit non-string collections on `val_chroms`/`test_chroms`
+                reserve chromosomes away from an `"auto"` train split. A missing
+                `val_chroms` or `test_chroms` key reserves nothing; the selected
+                split's own `{split}_chroms` key is still required.
 
         Returns:
             List of indices for windows on specified chromosomes
@@ -474,10 +521,10 @@ class SingleSpecieDataset(Dataset):
         """Load precomputed splits from a variable on the dataset's own sequence annotation.
 
         Args:
-            split_config: ``column`` (default ``"split"``) names the sequence-annotation
+            split_config: `column` (default `"split"`) names the sequence-annotation
                 variable holding train/val/test assignments. Naming the variable lets one
-                dataset hold several split schemes at once (e.g. ``split``, ``fold_0``, ...)
-                and a config select one. The named variable must carry role ``split``
+                dataset hold several split schemes at once (e.g. `split`, `fold_0`, ...)
+                and a config select one. The named variable must carry role `split`
                 (see `regrex.data.storage.annotations`); its values are then guaranteed by the
                 annotation's own write-time validation, so they are not re-checked here.
 
@@ -527,13 +574,13 @@ class SingleSpecieDataset(Dataset):
         return indices
 
     def _apply_specificity_filter(self, split_config: dict) -> None:
-        """Optionally restrict ``self.indices`` to specific peaks.
+        """Optionally restrict `self.indices` to specific peaks.
 
-        Reads ``split_config["specificity_filter"]`` and, when enabled and the current split is
-        listed in ``apply_to``, intersects the base split indices with rows where the (already
-        loaded) sequence annotation's ``is_specific`` variable is ``True``.
+        Reads `split_config["specificity_filter"]` and, when enabled and the current split is
+        listed in `apply_to`, intersects the base split indices with rows where the (already
+        loaded) sequence annotation's `is_specific` variable is `True`.
 
-        Split-config schema::
+        Split-config schema:
 
             specificity_filter:
               enabled: bool              # default false; no-op when false
@@ -554,7 +601,8 @@ class SingleSpecieDataset(Dataset):
         if "is_specific" not in self._sequences.columns:
             msg = (
                 f"[{self.species}] specificity_filter is enabled but the sequence annotation has "
-                "no 'is_specific' variable; run scripts/compute_specificity.py to compute it."
+                f"no 'is_specific' variable. Run Data(zarr_root).select(species={self.species!r})"
+                ".compute_specificity(persist=True) before loading this split."
             )
             logger.error(msg)
             raise ValueError(msg)
@@ -588,7 +636,7 @@ class SingleSpecieDataset(Dataset):
         """Content identity of the sequence and tracks annotations this dataset read.
 
         A verified annotation reuses its registered digest; one read with
-        ``verify_annotations=False`` is digested from disk instead and marked ``verified: False``,
+        `verify_annotations=False` is digested from disk instead and marked `verified: False`,
         so an evaluation cache is never reused when the masks or row selection it was built from
         changed without a corresponding registration.
 
@@ -605,14 +653,15 @@ class SingleSpecieDataset(Dataset):
     def target_transform_params(self) -> SoftClipParams | None:
         """Per-track soft-clip params describing the stored target space, if recorded.
 
-        ``None`` means the target space is *unknown*, not that it is raw coverage: a zarr
+        `None` means the target space is *unknown*, not that it is raw coverage: a zarr
         converted from published TFRecords before these attrs were persisted still holds
         squashed targets, and its parameters simply cannot be recovered from the store.
         Callers must not treat a missing record as "no inverse needed".
         """
         if f"{ZARR_ATTR_PREFIX}clip_soft" not in self.targets.attrs:
             return None
-        return SoftClipParams.from_zarr_attrs({**self.targets.attrs, "celltype_names": self.celltype_names})
+        params = SoftClipParams.from_zarr_attrs({**self.targets.attrs, "celltype_names": self._stored_celltype_names})
+        return params.select(self.track_indices) if self.track_indices is not None else params
 
     def __len__(self):
         return len(self.indices)
@@ -628,7 +677,9 @@ class SingleSpecieDataset(Dataset):
             # One-hot mode - keep as float32
             stored_seq = torch.from_numpy(self.sequences[zarr_idx])
 
-        target = torch.from_numpy(self.targets[zarr_idx])
+        target = torch.from_numpy(
+            self.targets[zarr_idx] if self._read_selected_tracks is None else self._read_selected_tracks(zarr_idx)
+        )
 
         # Compute geometric content_mask (L_wide,) and target_mask (T,) from
         # per-window padding stored in the sequence annotation.  The content_mask
@@ -692,15 +743,23 @@ class SingleSpecieDataset(Dataset):
         return sample
 
 
+class SpeciesRows(NamedTuple):
+    """One rank's rows of one species for a single optimizer step."""
+
+    species: str
+    rows: tuple[int, ...]
+
+
 class MultiSpecieRandomDataset(Dataset):
-    """
-    Multi-species dataset with random sampling (no orthology grouping).
+    """Bundle rows from several species, one sample per species per item.
 
     Use for: Baseline multi-species training without orthology constraints.
-    Each batch contains random sequences from all species.
 
-    Strategy: Samples independently from each species, creating bundled batches
-    of the form {specie1: batch1, specie2: batch2, ...}
+    An integer index `i` returns row `i` of every species with more than `i` rows, so
+    `range(len(dataset))` visits every row of every species exactly once; validation, test and
+    evaluation iterate this way. Training indexes with `{species: row}` mappings drawn by
+    `MultiSpecieEpochSampler`. The dataset keeps no per-epoch state, so DataLoader worker
+    copies cannot go stale.
     """
 
     def __init__(
@@ -709,37 +768,33 @@ class MultiSpecieRandomDataset(Dataset):
         split: str,
         species_list: list[str],
         split_config: dict,
-        samples_per_specie: int | None = None,
-        seed: int = 42,
         augmentations: Sequence[str | Mapping | Augmentation] | None = None,
         target_array: str = "target",
         verify_annotations: bool = True,
+        selection: Mapping[str, object] | None = None,
         *,
         _validation: ValidationSession | None = None,
-    ):
+    ) -> None:
         """
         Args:
-            zarr_root: Dataset directory or the ``*.zarr`` store inside it
+            zarr_root: Dataset directory or the `*.zarr` store inside it
             split: 'train', 'val', or 'test'
             species_list: List of species to include
             split_config: Split configuration (passed to SingleSpecieDataset)
             target_array: Source or published derived target array to load.
-            samples_per_specie: Number of samples per species per epoch.
-                              If None, uses the smallest dataset size.
-            seed: Random seed for epoch sampling
             augmentations: Forwarded to each per-species SingleSpecieDataset (see its
                 docstring). Must be a raw spec (name/mapping entries), not pre-built
                 `Augmentation` instances — each species gets its own freshly-built
                 instances so per-species state (e.g. `StochasticShift`'s effective
                 `max_shift` after `validate`) can't leak across species.
             verify_annotations: Forwarded to each per-species SingleSpecieDataset.
+            selection: Recorded Data selection, applied only to its named species.
         """
         store_path = resolve_store_path(zarr_root)
         self.zarr_root = store_path if is_remote(store_path) else Path(store_path)
         self.split = split
         self.species_list = species_list
-        self.seed = seed
-        self.epoch = 0
+        selections = selection_for_species(selection, species_list, label="Multi-species loader")
 
         # Create a SingleSpecieDataset for each species
         self.datasets = {}
@@ -755,6 +810,7 @@ class MultiSpecieRandomDataset(Dataset):
                 target_array=target_array,
                 augmentations=augmentations,
                 verify_annotations=verify_annotations,
+                selection=selections.get(species),
                 _validation=_validation,
             )
 
@@ -772,159 +828,223 @@ class MultiSpecieRandomDataset(Dataset):
             logger.error(msg)
             raise ValueError(msg)
 
-        # Bundles require one row per species; an entirely absent evaluation split has no bundles.
-        if split in ("val", "test") and len(empty_species) == len(species_list):
-            self.samples_per_specie = 0
-            logger.info("[%s] All species have empty splits; no evaluation samples.", split)
-        elif samples_per_specie is None:
-            # Use smallest dataset to avoid over-sampling any species
-            self.samples_per_specie = min(self.dataset_sizes.values())
-            logger.info(f"[{split}] Using smallest dataset size: {self.samples_per_specie}")
-        else:
-            self.samples_per_specie = samples_per_specie
-            logger.info(f"[{split}] Using custom samples_per_specie: {self.samples_per_specie}")
-
-        # Log dataset composition
         logger.info(f"[{split}] Multi-species dataset:")
         for species in species_list:
             logger.info(f"  {species}: {self.dataset_sizes[species]:,} samples")
-        logger.info(f"  Epoch length: {self.samples_per_specie:,} samples per species")
 
-        # Generate the per epoch indices for each species
-        self._generate_epoch_indices()
+    def __len__(self) -> int:
+        """Number of integer indices: the largest species' row count."""
+        return max(self.dataset_sizes.values(), default=0)
 
-    def _generate_epoch_indices(self):
+    def __getitem__(self, idx: int | Mapping[str, int] | SpeciesRows) -> Any:
+        """Return the samples selected by `idx`.
+
+        An integer index or a `{species: row}` mapping returns one `{species: sample}` bundle.
+        A `SpeciesRows` batch index, drawn by `SingleSpecieStepSampler`, returns a
+        list of one-species bundles, `[{species: sample}, ...]`, for
+        `collate_multispecies_random()` to batch.
         """
-        Generate random sampling indices for the current epoch.
+        if isinstance(idx, SpeciesRows):
+            if idx.species not in self.datasets:
+                msg = f"[{self.split}] unknown species {idx.species!r} in index; dataset holds {self.species_list}."
+                logger.error(msg)
+                raise KeyError(msg)
+            dataset = self.datasets[idx.species]
+            return [{idx.species: dataset[row]} for row in idx.rows]
+        if isinstance(idx, Mapping):
+            unknown = sorted(set(idx) - set(self.species_list))
+            if unknown:
+                msg = f"[{self.split}] unknown species {unknown} in index; dataset holds {self.species_list}."
+                logger.error(msg)
+                raise KeyError(msg)
+            rows = {species: int(row) for species, row in idx.items()}
+        else:
+            if not 0 <= idx < len(self):
+                raise IndexError(f"[{self.split}] index {idx} out of range for {len(self)} bundles")
+            rows = {species: idx for species in self.species_list if idx < self.dataset_sizes[species]}
+        return {species: self.datasets[species][row] for species, row in rows.items()}
 
-        Creates balanced sampling across species by selecting `samples_per_specie`
-        sequences from each species. This ensures:
 
-        (1) equal representation from all species per epoch,
-        (2) full data coverage: Over multiple epochs, all sequences are seen,
-        (3) DDP consistency: Deterministic sampling synchronized across all GPUs
+class MultiSpecieEpochSampler(Sampler[dict[str, int]]):
+    """Draw each training epoch's per-species rows in the main process.
 
-        Sampling Strategy
-        -----------------
-        - If N_species >= samples_per_specie: Sample WITHOUT replacement (preferred)
-        - If N_species < samples_per_specie: Sample WITH replacement (over-sampling)
+    Each epoch samples `samples_per_specie` rows of every species from `(seed, epoch)`, without
+    replacement when the species has enough rows, and yields one `{species: row}` mapping per
+    item. Lightning calls `set_epoch()` before every epoch, also through its DDP sampler wrapper,
+    so larger species contribute a new random subset each epoch and all ranks draw the same one.
+    """
 
-        Example
-        -------
-        Given:
-            - Species A: 1000 samples
-            - Species B: 800 samples
-            - Species C: 1200 samples
-            - samples_per_specie: 800 (minimum)
-
-        Result per epoch:
-            - Species A: 800 random samples (without replacement)
-            - Species B: all 800 samples
-            - Species C: 800 random samples (without replacement)
-
-        After ~2 epochs: All data from A and C seen; B seen twice
+    def __init__(self, dataset_sizes: Mapping[str, int], seed: int, samples_per_specie: int | None = None):
         """
-        # Use epoch-specific seed for reproducibility across DDP ranks
-        rng = np.random.default_rng(self.seed + self.epoch)
-
-        self.sampling_indices = {}
-
-        for species in self.species_list:
-            dataset_size = self.dataset_sizes[species]
-
-            if self.samples_per_specie <= dataset_size:
-                # Sample WITHOUT replacement (preferred)
-                indices = rng.choice(
-                    dataset_size,
-                    size=self.samples_per_specie,
-                    replace=False,
+        Args:
+            dataset_sizes: Row count of each species.
+            seed: Experiment seed; each epoch draws from `(seed, epoch)`.
+            samples_per_specie: Rows per species per epoch; `None` uses the smallest species' count.
+        """
+        self.dataset_sizes = dict(dataset_sizes)
+        self.seed = seed
+        self.epoch = 0
+        if samples_per_specie is None:
+            samples_per_specie = min(self.dataset_sizes.values(), default=0)
+            logger.info(f"Multi-species epoch: {samples_per_specie:,} samples per species (smallest species)")
+        else:
+            logger.info(f"Multi-species epoch: {samples_per_specie:,} samples per species (configured)")
+        empty = [species for species, size in self.dataset_sizes.items() if size == 0]
+        if samples_per_specie < 0 or (samples_per_specie > 0 and empty):
+            msg = (
+                f"Cannot draw {samples_per_specie} samples per species from sizes {self.dataset_sizes}. "
+                "Set samples_per_specie to a non-negative count and give every species training rows."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        self.samples_per_specie = samples_per_specie
+        for species, size in self.dataset_sizes.items():
+            if size < samples_per_specie:
+                logger.warning(
+                    f"[{species}] Only {size} samples available; sampling {samples_per_specie} with replacement"
                 )
-            else:
-                # Sample WITH replacement if needed
-                indices = rng.choice(
-                    dataset_size,
-                    size=self.samples_per_specie,
-                    replace=True,
-                )
-                if self.epoch == 0:  # Only warn once
-                    logger.warning(
-                        f"[{species}] Only {dataset_size} samples available, "
-                        f"but sampling {self.samples_per_specie} (with replacement)"
-                    )
 
-            self.sampling_indices[species] = indices
+    def __iter__(self) -> Iterator[dict[str, int]]:
+        rng = np.random.default_rng((self.seed, self.epoch))
+        n = self.samples_per_specie
+        rows = {species: rng.choice(size, size=n, replace=n > size) for species, size in self.dataset_sizes.items()}
+        for i in range(n):
+            yield {species: int(species_rows[i]) for species, species_rows in rows.items()}
 
-        logger.debug(f"[{self.split}] Generated sampling indices for epoch {self.epoch}")
-
-    def set_epoch(self, epoch: int):
-        """Set the epoch number and regenerate sampling indices.
-
-        This is called automatically by Lightning's DistributedSampler in DDP,
-        or by our custom sampler in single-GPU training."""
-        self.epoch = epoch
-        self._generate_epoch_indices()
-        logger.info(f"[{self.split}] Set epoch={epoch}, regenerated sampling indices")
-
-    def __len__(self):
-        """Length is samples_per_specie (not total across all species)."""
+    def __len__(self) -> int:
         return self.samples_per_specie
 
-    def __getitem__(self, idx) -> dict[str, dict[str, Any]]:
-        """Return bundled batch: one sample from each species."""
-        if idx >= self.samples_per_specie:
-            # Refresh indices if we've exhausted the epoch
-            self._refresh_indices()
-            idx = idx % self.samples_per_specie
-
-        bundled_sample = {}
-
-        for species in self.species_list:
-            # Get the pre-sampled index for this species
-            specie_idx = self.sampling_indices[species][idx]
-
-            # Get sample from corresponding dataset
-            sample = self.datasets[species][specie_idx]
-
-            bundled_sample[species] = sample
-
-        return bundled_sample
-
-
-class MultiSpecieEpochSampler(Sampler):
-    """
-    Sampler that propagates epoch changes to the dataset.
-
-    In DDP, Lightning will wrap this with DistributedSampler automatically,
-    which will call set_epoch() on this sampler, which then propagates to the dataset.
-
-    That is needed to ensure that epoch is updated and that the correct subsampling in the multi-species dataset is applied.
-    """
-
-    def __init__(self, dataset: MultiSpecieRandomDataset, shuffle: bool = True):
-        self.dataset = dataset
-        self.shuffle = shuffle
-        self.epoch = 0
-
-    def __iter__(self):
-        # Update dataset's epoch before iteration
-        self.dataset.set_epoch(self.epoch)
-
-        indices = list(range(len(self.dataset)))
-
-        if self.shuffle:
-            # Shuffle the order in which we access the pre-sampled indices
-            g = torch.Generator()
-            g.manual_seed(self.epoch)
-            indices = torch.randperm(len(self.dataset), generator=g).tolist()
-
-        return iter(indices)
-
-    def __len__(self):
-        return len(self.dataset)
-
-    def set_epoch(self, epoch: int):
-        """Called by Lightning's DistributedSampler in DDP."""
+    def set_epoch(self, epoch: int) -> None:
+        """Select the epoch whose rows the next iteration draws."""
         self.epoch = epoch
+
+
+class SingleSpecieStepSampler(DistributedSampler):
+    """Yield one single-species batch per optimizer step, using each training row at most once per epoch.
+
+    Use for: multi-species training where each optimizer step sees one species (Baskerville-style
+    batches), selected with `ZarrDataModule(species_batching="single")`.
+
+    Each epoch permutes every species' rows from `(seed, epoch)` and cuts each permutation into
+    global batches of `batch_size * num_replicas` rows. The global batches of all species are
+    then shuffled together from the same generator, so species interleave in a seeded order. Every
+    rank derives the same step list and takes its own contiguous slice of each global batch, so all
+    ranks train the same species at every step on disjoint rows.
+
+    No row is repeated within an epoch. Incomplete global batches: a species' last global batch
+    keeps its `r` remaining rows and is split as evenly as possible across ranks (per-rank sizes
+    differ by at most one). When `r < num_replicas` some rank would get no row, so that tail is
+    dropped: at most `num_replicas - 1` rows per species per epoch go unseen (none on a single
+    process), and the permutation makes them different rows each epoch. With `drop_last` a step
+    is also dropped when any rank's batch would be smaller than `batch_size`. Each epoch logs the
+    dropped row count per species. Uneven per-rank sizes are reweighted in the training step so the
+    gradient is the global supervised mean.
+
+    Each yielded item is a `SpeciesRows` batch index for this rank, so the DataLoader is
+    built with `batch_size=None`. Subclassing `DistributedSampler` makes
+    Lightning keep this sampler instead of wrapping it (its documented `use_distributed_sampler`
+    behaviour); Lightning calls `set_epoch()` before every epoch.
+    """
+
+    def __init__(
+        self,
+        dataset_sizes: Mapping[str, int],
+        batch_size: int,
+        seed: int,
+        *,
+        num_replicas: int | None = None,
+        rank: int | None = None,
+        drop_last: bool = False,
+    ):
+        """
+        Args:
+            dataset_sizes: Training row count of each species, in a rank-independent order.
+            batch_size: Rows per rank per step.
+            seed: Experiment seed; each epoch's order is drawn from `(seed, epoch)`.
+            num_replicas: Number of ranks; defaults to the initialised process group, else 1.
+            rank: This process's rank; defaults to the initialised process group, else 0.
+            drop_last: Drop steps whose per-rank batch would be smaller than `batch_size`.
+
+        Raises:
+            ValueError: `batch_size` is not positive, the rank is out of range, or a species has
+                fewer training rows than there are ranks.
+        """
+        distributed = dist.is_available() and dist.is_initialized()
+        if num_replicas is None:
+            num_replicas = dist.get_world_size() if distributed else 1
+        if rank is None:
+            rank = dist.get_rank() if distributed else 0
+        self.dataset_sizes = {species: int(size) for species, size in dataset_sizes.items()}
+        if batch_size < 1:
+            msg = f"Single-species steps need a positive batch_size; got {batch_size}."
+            logger.error(msg)
+            raise ValueError(msg)
+        too_small = {species: size for species, size in self.dataset_sizes.items() if size < num_replicas}
+        if too_small:
+            msg = (
+                f"Single-species steps give every one of {num_replicas} ranks a distinct row, but species "
+                f"{too_small} have fewer training rows. Use fewer ranks or drop these species."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        # DistributedSampler validates the rank and stores num_replicas/rank/seed/epoch/drop_last.
+        super().__init__(
+            range(sum(self.dataset_sizes.values())),  # type: ignore[arg-type]
+            num_replicas=num_replicas,
+            rank=rank,
+            shuffle=True,
+            seed=seed,
+            drop_last=drop_last,
+        )
+        self.batch_size = batch_size
+
+    def _counts(self, size: int) -> tuple[int, int]:
+        """Return `(steps, rows_left_out)` for a species of `size` rows, without building index arrays."""
+        full, tail = divmod(size, self.batch_size * self.num_replicas)
+        keep_tail = tail >= self.num_replicas and not self.drop_last
+        return full + int(keep_tail), 0 if keep_tail else tail
+
+    def _global_batches(self, rows: np.ndarray) -> list[np.ndarray]:
+        """Cut one species' permuted rows into this epoch's global batches (see `_counts()`)."""
+        width = self.batch_size * self.num_replicas
+        steps, _ = self._counts(len(rows))
+        return [rows[i * width : (i + 1) * width] for i in range(steps)]
+
+    def epoch_steps(self) -> list[tuple[str, np.ndarray]]:
+        """Return this epoch's `(species, global_batch_rows)` steps, identical on every rank."""
+        rng = np.random.default_rng((self.seed, self.epoch))
+        steps = [
+            (species, batch)
+            for species, size in self.dataset_sizes.items()
+            for batch in self._global_batches(rng.permutation(size))
+        ]
+        return [steps[i] for i in rng.permutation(len(steps))]
+
+    def dropped_rows_per_species(self) -> dict[str, int]:
+        """Training rows per species that this epoch's steps leave out (see the class docstring)."""
+        return {species: self._counts(size)[1] for species, size in self.dataset_sizes.items()}
+
+    def steps_per_species(self) -> dict[str, int]:
+        """Optimizer steps each species contributes per epoch."""
+        return {species: self._counts(size)[0] for species, size in self.dataset_sizes.items()}
+
+    def _rank_rows(self, batch: np.ndarray) -> tuple[int, ...]:
+        base, extra = divmod(len(batch), self.num_replicas)
+        start = self.rank * base + min(self.rank, extra)
+        return tuple(int(row) for row in batch[start : start + base + (self.rank < extra)])
+
+    def __iter__(self) -> Iterator[SpeciesRows]:  # type: ignore[override]
+        steps = self.epoch_steps()
+        if self.rank == 0:
+            logger.info(
+                f"Epoch {self.epoch}: {len(steps):,} single-species steps per rank {self.steps_per_species()}; "
+                f"rows left out {self.dropped_rows_per_species()}"
+            )
+        for species, batch in steps:
+            yield SpeciesRows(species, self._rank_rows(batch))
+
+    def __len__(self) -> int:
+        return sum(self.steps_per_species().values())
 
 
 def collate_multispecies_random(batch_list):
@@ -948,14 +1068,13 @@ def collate_multispecies_random(batch_list):
     if len(batch_list) == 0:
         return {}
 
-    # Get species list from first item
-    species_list = list(batch_list[0].keys())
+    # Evaluation bundles omit a species once its rows are exhausted, so items may differ.
+    species_list = list(dict.fromkeys(species for item in batch_list for species in item))
 
     bundled_batch = {}
 
     for species in species_list:
-        # Collect all samples for this species across the batch
-        specie_samples = [item[species] for item in batch_list]
+        specie_samples = [item[species] for item in batch_list if species in item]
 
         # Stack tensors for this species
         specie_batch = {}

@@ -6,21 +6,21 @@ head predicts in that compressed space, and its loss expects targets there too. 
 that builds targets for such a model must apply the same compression; anything that reports
 predictions in units a biologist reads must undo it.
 
-This module holds those transforms behind :class:`TargetTransform` (``forward`` maps raw
-coverage into model space, ``inverse`` maps back). Only Borzoi's squashed scale is
-implemented here. AlphaGenome uses a different parameterization that ``alphagenome-pytorch``
-already implements in ``heads.predictions_scaling`` / ``heads.targets_scaling`` -- an adapter
+This module holds those transforms behind `TargetTransform` (`forward` maps raw
+coverage into model space, `inverse` maps back). Only Borzoi's squashed scale is
+implemented here. AlphaGenome uses a different parameterization that `alphagenome-pytorch`
+already implements in `heads.predictions_scaling` / `heads.targets_scaling` -- an adapter
 should delegate to those rather than reimplement them.
 
 Borzoi's transform is applied at data-writing time (baskerville
-``scripts/hound_data_read.py``), not in the loss, so the published TFRecords -- and the zarrs
-:mod:`regrex.data.preparation.tfr_to_zarr` derives from them -- already hold squashed targets. Targets we
+`scripts/hound_data_read.py`), not in the loss, so the published TFRecords -- and the zarrs
+`regrex.data.preparation.tfr_to_zarr` derives from them -- already hold squashed targets. Targets we
 bin ourselves from bigWigs do not, and must be squashed before they can train or fine-tune a
 Borzoi head.
 
 The parameters vary per track and must never be hard-coded: across the 7611 published human
-tracks, ``(sum_stat, clip_soft, scale, clip)`` takes 14 distinct combinations, and
-``borzoi-pytorch``'s ``undo_squashed_scale`` defaults match only 89 of those tracks.
+tracks, `(sum_stat, clip_soft, scale, clip)` takes 14 distinct combinations, and
+`borzoi-pytorch`'s `undo_squashed_scale` defaults match only 89 of those tracks.
 """
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ COMPUTE_DTYPE = torch.float32
 
 
 def _require_column(df: pd.DataFrame, column: str, source: str) -> None:
-    """Raise if ``column`` is missing, naming what was found instead."""
+    """Raise if `column` is missing, naming what was found instead."""
     if column not in df.columns:
         msg = f"{source} has no '{column}' column; found {sorted(df.columns)}"
         logger.error(msg)
@@ -98,12 +98,12 @@ def _require_column(df: pd.DataFrame, column: str, source: str) -> None:
 
 
 def _power_from_sum_stat(sum_stat: Sequence[str]) -> torch.Tensor:
-    """Map per-track ``sum_stat`` labels to the power applied before soft-clipping.
+    """Map per-track `sum_stat` labels to the power applied before soft-clipping.
 
-    Only ``sum_sqrt`` tracks take the 0.75 power; ``sum`` and ``mean`` tracks skip it.
+    Only `sum_sqrt` tracks take the 0.75 power; `sum` and `mean` tracks skip it.
 
     Raises:
-        ValueError: On any label outside :data:`SUM_STAT_POWERS`. Defaulting an unknown
+        ValueError: On any label outside `SUM_STAT_POWERS`. Defaulting an unknown
             label to "no power" would scale those tracks wrongly but plausibly.
     """
     unknown = sorted({str(s) for s in sum_stat} - set(SUM_STAT_POWERS))
@@ -116,19 +116,19 @@ def _power_from_sum_stat(sum_stat: Sequence[str]) -> torch.Tensor:
 
 @dataclass(frozen=True)
 class SoftClipParams:
-    """Per-track Borzoi squashed-scale parameters, aligned to the ``C`` (track) axis.
+    """Per-track Borzoi squashed-scale parameters, aligned to the `C` (track) axis.
 
-    ``sum_stat`` is resolved to a numeric ``power`` at construction so the transform itself
-    is branch-free tensor math (``x ** 1.0`` is a no-op for ``sum``/``mean`` tracks).
+    `sum_stat` is resolved to a numeric `power` at construction so the transform itself
+    is branch-free tensor math (`x ** 1.0` is a no-op for `sum`/`mean` tracks).
 
     Attributes:
-        clip: Hard-clip ceiling per track, ``(C,)``, applied before ``scale``.
-        clip_soft: Soft-clip threshold per track, ``(C,)``.
-        scale: Multiplicative scale per track, ``(C,)``, applied last in the forward.
-        power: Pre-clip power per track, ``(C,)``; 0.75 for ``sum_sqrt``, else 1.0.
+        clip: Hard-clip ceiling per track, `(C,)`, applied before `scale`.
+        clip_soft: Soft-clip threshold per track, `(C,)`.
+        scale: Multiplicative scale per track, `(C,)`, applied last in the forward.
+        power: Pre-clip power per track, `(C,)`; 0.75 for `sum_sqrt`, else 1.0.
         sum_stat: Summary-statistic label per track, retained so the parameters round-trip
             through zarr attrs and can be checked against how coverage was pooled.
-        track_names: Track identifiers in axis order, used by :meth:`select`.
+        track_names: Track identifiers in axis order, used by `select()`.
     """
 
     clip: torch.Tensor
@@ -164,8 +164,8 @@ class SoftClipParams:
     def _validate_values(self) -> None:
         """Reject parameter values that would corrupt targets rather than fail visibly.
 
-        ``scale`` of 0 writes all-zero targets and makes the inverse divide by zero;
-        ``clip < clip_soft`` clips away the entire soft-clip branch; non-finite values
+        `scale` of 0 writes all-zero targets and makes the inverse divide by zero;
+        `clip < clip_soft` clips away the entire soft-clip branch; non-finite values
         propagate as NaN through every downstream metric.
         """
         for field_name in ("clip", "clip_soft", "scale", "power"):
@@ -193,7 +193,7 @@ class SoftClipParams:
             raise ValueError(msg)
         # power and sum_stat are both public; direct construction must not let them disagree
         # (unknown labels raise here too), or the transform and validate_binning diverge.
-        expected_power = _power_from_sum_stat(self.sum_stat)
+        expected_power = _power_from_sum_stat(self.sum_stat).to(self.power.device)
         if not torch.equal(self.power.double(), expected_power):
             bad = [self.track_names[i] for i in torch.nonzero(self.power.double() != expected_power).flatten().tolist()]
             msg = f"power contradicts sum_stat (sum_sqrt -> {SUM_SQRT_POWER}, else {NO_POWER}); tracks {bad[:5]}"
@@ -202,16 +202,16 @@ class SoftClipParams:
 
     @property
     def num_tracks(self) -> int:
-        """Number of tracks ``C`` these parameters describe."""
+        """Number of tracks `C` these parameters describe."""
         return len(self.track_names)
 
     @classmethod
     def from_targets_df(cls, targets: pd.DataFrame, name_column: str = "identifier") -> SoftClipParams:
-        """Build from a ``targets.txt`` table (baskerville format).
+        """Build from a `targets.txt` table (baskerville format).
 
         Args:
-            targets: Parsed ``targets.txt`` with ``clip``, ``clip_soft``, ``scale``,
-                ``sum_stat`` and ``name_column`` columns.
+            targets: Parsed `targets.txt` with `clip`, `clip_soft`, `scale`,
+                `sum_stat` and `name_column` columns.
             name_column: Column holding track identifiers.
 
         Returns:
@@ -231,11 +231,11 @@ class SoftClipParams:
 
     @classmethod
     def from_zarr_attrs(cls, attrs: Mapping[str, object]) -> SoftClipParams:
-        """Build from the ``target`` array attrs written by :mod:`regrex.data.preparation.tfr_to_zarr`.
+        """Build from the `target` array attrs written by `regrex.data.preparation.tfr_to_zarr`.
 
         Args:
-            attrs: Mapping holding ``track_clip``, ``track_clip_soft``, ``track_scale``,
-                ``track_sum_stat`` and ``celltype_names``.
+            attrs: Mapping holding `track_clip`, `track_clip_soft`, `track_scale`,
+                `track_sum_stat` and `celltype_names`.
 
         Returns:
             Parameters in stored track order.
@@ -283,16 +283,16 @@ class SoftClipParams:
         return cls.from_targets_df(as_frame)
 
     def select(self, tracks: Sequence[str] | Sequence[int]) -> SoftClipParams:
-        """Subset/reorder to ``tracks``, given as names or positional indices.
+        """Subset/reorder to `tracks`, given as names or positional indices.
 
         Any track subsetting downstream (per-species heads, cell-type unions) must carry the
-        parameters along, or the transform applies one assay's ``clip_soft`` to another's.
+        parameters along, or the transform applies one assay's `clip_soft` to another's.
 
         Args:
             tracks: Track names or indices, in the desired output order.
 
         Returns:
-            Parameters restricted to ``tracks``, in the given order.
+            Parameters restricted to `tracks`, in the given order.
         """
         if len(tracks) == 0:
             msg = "select() requires at least one track"
@@ -327,7 +327,7 @@ class SoftClipParams:
         )
 
     def to(self, device: torch.device | str | None = None, dtype: torch.dtype | None = None) -> SoftClipParams:
-        """Return a copy with the parameter tensors moved to ``device``/``dtype``."""
+        """Return a copy with the parameter tensors moved to `device`/`dtype`."""
         moved = {
             field: getattr(self, field).to(device=device, dtype=dtype)
             for field in ("clip", "clip_soft", "scale", "power")
@@ -335,11 +335,11 @@ class SoftClipParams:
         return SoftClipParams(sum_stat=self.sum_stat, track_names=self.track_names, **moved)
 
     def to_zarr_attrs(self) -> dict[str, list]:
-        """Serialize to the ``track_*`` zarr attrs that :meth:`from_zarr_attrs` reads.
+        """Serialize to the `track_*` zarr attrs that `from_zarr_attrs()` reads.
 
-        Uses the same keys :mod:`regrex.data.preparation.tfr_to_zarr` writes, so a store built from
+        Uses the same keys `regrex.data.preparation.tfr_to_zarr` writes, so a store built from
         bigWigs and one converted from published TFRecords describe their target space
-        identically. ``celltype_names`` is written separately by the caller.
+        identically. `celltype_names` is written separately by the caller.
         """
         return {
             f"{ZARR_ATTR_PREFIX}clip": self.clip.tolist(),
@@ -350,7 +350,7 @@ class SoftClipParams:
 
 
 class _BroadcastParams(NamedTuple):
-    """Parameter tensors reshaped to ``(1, 1, C)`` for broadcasting over ``(B, output_bins, C)``."""
+    """Parameter tensors reshaped to `(1, 1, C)` for broadcasting over `(B, output_bins, C)`."""
 
     clip: torch.Tensor
     clip_soft: torch.Tensor
@@ -361,21 +361,21 @@ class _BroadcastParams(NamedTuple):
 class BorzoiSquashedScale:
     """Borzoi's per-track soft-clip ("squashed scale") target transform and its inverse.
 
-    Forward, per track, on pooled coverage ``v``::
+    Forward, per track, on pooled coverage `v`:
 
         v = v ** power                                       # power 0.75 for sum_sqrt only
         v = v if v <= clip_soft else clip_soft + sqrt(v - clip_soft)
         v = clip(v, -clip, clip)
         y = scale * v
 
-    Inverse::
+    Inverse:
 
         v = y / scale
         v = v if v <= clip_soft else (v - clip_soft) ** 2 + clip_soft
         x = v ** (1 / power)
 
     The inverse is an exact left-inverse of the forward *except* where the hard clip bound,
-    which is lossy by construction: coverage above ``clip`` is indistinguishable in stored
+    which is lossy by construction: coverage above `clip` is indistinguishable in stored
     targets. It is also amplifying -- un-squashing stretches errors along with values, so a
     1% error in model space becomes roughly 3-5% in coverage space near the ceiling. That is
     inherent to the compression, and predictions are deliberately *not* clamped to the target
@@ -383,14 +383,14 @@ class BorzoiSquashedScale:
     signal, and clamping would shrink the boldest predictions in exactly the high-signal
     regions metrics should be honest about.
 
-    Only :data:`PUBLISHED_RECIPE` is implemented; see :data:`SQUASH_RECIPES`.
+    Only `PUBLISHED_RECIPE` is implemented; see `SQUASH_RECIPES`.
 
     Args:
-        params: Per-track parameters aligned to the ``C`` axis of the tensors passed in.
-        recipe: Which recipe to apply; only ``"published"`` is supported.
+        params: Per-track parameters aligned to the `C` axis of the tensors passed in.
+        recipe: Which recipe to apply; only `"published"` is supported.
 
     Shape:
-        * input/output: ``(B, output_bins, C)``, with ``C == params.num_tracks``.
+        * input/output: `(B, output_bins, C)`, with `C == params.num_tracks`.
     """
 
     def __init__(self, params: SoftClipParams, recipe: SquashRecipe = PUBLISHED_RECIPE) -> None:
@@ -443,7 +443,7 @@ class BorzoiSquashedScale:
         )
 
     def _broadcast(self, x: torch.Tensor) -> _BroadcastParams:
-        """Validate ``x`` against the parameters and return them shaped ``(1, 1, C)``."""
+        """Validate `x` against the parameters and return them shaped `(1, 1, C)`."""
         if x.dim() != 3:
             msg = f"expected 3-D (B, output_bins, C) input, got {tuple(x.shape)}"
             logger.error(msg)
@@ -479,15 +479,15 @@ class BorzoiSquashedScale:
 
     @staticmethod
     def _to_compute_dtype(x: torch.Tensor) -> torch.Tensor:
-        """Upcast to at least :data:`COMPUTE_DTYPE` (see there for why)."""
+        """Upcast to at least `COMPUTE_DTYPE` (see there for why)."""
         if not x.dtype.is_floating_point or x.dtype.itemsize < COMPUTE_DTYPE.itemsize:
             return x.to(COMPUTE_DTYPE)
         return x
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Squash non-negative pooled coverage ``(B, output_bins, C)`` into Borzoi's target space.
+        """Squash non-negative pooled coverage `(B, output_bins, C)` into Borzoi's target space.
 
-        Integer and reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
+        Integer and reduced-precision inputs are upcast to `COMPUTE_DTYPE`.
         """
         x = self._to_compute_dtype(x)
         p = self._broadcast(x)
@@ -502,9 +502,9 @@ class BorzoiSquashedScale:
         return p.scale * v
 
     def inverse(self, x: torch.Tensor) -> torch.Tensor:
-        """Un-squash Borzoi-space values ``(B, output_bins, C)`` back to pooled coverage.
+        """Un-squash Borzoi-space values `(B, output_bins, C)` back to pooled coverage.
 
-        Integer and reduced-precision inputs are upcast to :data:`COMPUTE_DTYPE`.
+        Integer and reduced-precision inputs are upcast to `COMPUTE_DTYPE`.
         """
         x = self._to_compute_dtype(x)
         p = self._broadcast(x)
@@ -517,16 +517,16 @@ class BorzoiSquashedScale:
         return self.params.to_zarr_attrs()
 
     def validate_binning(self, agg_name: str) -> None:
-        """Raise if the coverage aggregation contradicts the tracks' ``sum_stat``.
+        """Raise if the coverage aggregation contradicts the tracks' `sum_stat`.
 
-        ``sum_stat`` records how Borzoi pooled its coverage, so squashing mean-pooled bins
-        with ``sum_sqrt`` parameters yields a target space that only looks like Borzoi's.
+        `sum_stat` records how Borzoi pooled its coverage, so squashing mean-pooled bins
+        with `sum_sqrt` parameters yields a target space that only looks like Borzoi's.
 
         Args:
-            agg_name: Aggregation used to bin the coverage (``"mean"`` or ``"sum"``).
+            agg_name: Aggregation used to bin the coverage (`"mean"` or `"sum"`).
 
         Raises:
-            ValueError: If any track's ``sum_stat`` implies a different aggregation.
+            ValueError: If any track's `sum_stat` implies a different aggregation.
         """
         mismatched = sorted({stat for stat in self.params.sum_stat if SUM_STAT_AGGREGATION.get(stat) != agg_name})
         if mismatched:
@@ -555,28 +555,28 @@ def build_target_transform(
 
     Parameters are supplied one of two explicit ways:
 
-    * ``params``: one parameter set applied to every track (homogeneous bigWigs, e.g. all ATAC).
-    * ``targets_txt``: a baskerville ``targets.txt`` read per track and reindexed to
-      ``track_names`` (heterogeneous sets).
+    * `params`: one parameter set applied to every track (homogeneous bigWigs, e.g. all ATAC).
+    * `targets_txt`: a baskerville `targets.txt` read per track and reindexed to
+      `track_names` (heterogeneous sets).
 
-    Example::
+    Example:
 
         target_transform:
           name: borzoi_squashed_scale
           params: {sum_stat: mean, clip_soft: 32, scale: 2.0, clip: 128}
 
     Args:
-        spec: Mapping with ``name`` plus exactly one of ``params`` / ``targets_txt``; an
-            already-built transform (passed through after a track check); or ``None``.
+        spec: Mapping with `name` plus exactly one of `params` / `targets_txt`; an
+            already-built transform (passed through after a track check); or `None`.
         track_names: Track identifiers in target-axis order, used to order/subset the params.
 
     Returns:
-        The transform, or ``None`` when ``spec`` is ``None``.
+        The transform, or `None` when `spec` is `None`.
 
     Raises:
-        ValueError: On an unknown name, on neither/both of ``params`` and ``targets_txt``, or
+        ValueError: On an unknown name, on neither/both of `params` and `targets_txt`, or
             when a prebuilt transform describes different tracks than requested.
-        KeyError: If ``targets_txt`` does not cover every entry of ``track_names``.
+        KeyError: If `targets_txt` does not cover every entry of `track_names`.
     """
     if spec is None:
         return None

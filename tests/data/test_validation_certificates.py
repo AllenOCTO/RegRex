@@ -1,7 +1,9 @@
 """Certificates reuse full dataset integrity only while the file state is unchanged."""
 
 import json
+import os
 import shutil
+import time
 from unittest.mock import patch
 
 import numpy as np
@@ -11,7 +13,14 @@ import torch
 import xarray as xr
 import zarr
 
-from regrex.data.storage import annotation_storage, annotations, dataset_store, sequence_integrity, validation
+from regrex.data.storage import (
+    annotation_storage,
+    annotations,
+    dataset_store,
+    sequence_integrity,
+    validation,
+    validation_session,
+)
 from regrex.data.storage.annotation_access import add_split, set_annotation_variables
 from regrex.data.storage.annotations import TRACKS, AnnotationVariable, InvalidAnnotationError
 from regrex.data.storage.validation import VALIDATION_ATTR, finalize_dataset
@@ -146,6 +155,16 @@ def test_changed_legacy_store_cannot_reuse_run_receipt(tmp_path):
     seq[0] = (np.asarray(seq[0]) + 1) % NUM_BASES
     with pytest.raises(InvalidAnnotationError, match="does not match stored seq"):
         module.setup("test")
+
+
+def test_uncertified_setup_walks_store_files_only_to_bracket_validation(tmp_path):
+    store = _store(tmp_path / "data.zarr")
+    module = _module(store)
+    with patch.object(validation, "_file_fingerprint", wraps=validation._file_fingerprint) as walk:
+        module.model_metadata()
+        assert walk.call_count == 0
+        module.setup("fit")
+    assert walk.call_count == 2
 
 
 def test_model_discovery_does_not_hash_dna(tmp_path):
@@ -348,3 +367,64 @@ def test_certified_annotation_decoding_preserves_values_dtypes_and_metadata(tmp_
     with patch.object(annotations, "validate", side_effect=AssertionError("Schema checked")):
         module.setup("train")
     xr.testing.assert_identical(module.train_dataset._sequences_ref.dataset(), expected)
+
+
+def _bump_ctime(store):
+    """Change every file's ctime and nothing else, as Lustre does seconds after a write."""
+    before = validation._file_fingerprint(dataset_store.open_store(store))
+    for _attempt in range(2):
+        for path in store.rglob("*"):
+            if path.is_file():
+                os.chmod(path, path.stat().st_mode)
+        after = validation._file_fingerprint(dataset_store.open_store(store))
+        if after["identity"] != before["identity"]:
+            break
+        time.sleep(1.1)  # filesystems with whole-second ctime
+    assert after["contents"] == before["contents"]
+    assert after["identity"] != before["identity"]
+
+
+def _during_validation(action):
+    """Patch annotation resolution so `action` runs while validation is in progress."""
+    resolve = validation_session.ValidationSession.resolve
+
+    def wrapped(self, *args, **kwargs):
+        result = resolve(self, *args, **kwargs)
+        action()
+        return result
+
+    return patch.object(validation_session.ValidationSession, "resolve", wrapped)
+
+
+def test_ctime_only_change_during_validation_is_not_a_writer(tmp_path):
+    store = _store(tmp_path / "data.zarr")
+    module = _module(store)
+    with _during_validation(lambda: _bump_ctime(store)):
+        module.setup("fit")
+    assert module.train_dataset is not None
+
+
+def test_ctime_only_change_during_finalization_still_certifies(tmp_path):
+    store = _store(tmp_path / "data.zarr")
+    with _during_validation(lambda: _bump_ctime(store)):
+        certificate = finalize_dataset(store)
+    module = _module(store)
+    module.setup("fit")
+    assert certificate.is_file()
+    assert module.validation_report.validation_source == "certificate"
+
+
+def test_rewritten_chunk_during_validation_is_still_detected(tmp_path):
+    """Rewriting a chunk with identical bytes changes only its mtime, which only the fingerprint sees."""
+    store = _store(tmp_path / "data.zarr")
+    seq = zarr.open_group(store, mode="a")["human/seq"]
+    before = validation._file_fingerprint(dataset_store.open_store(store))
+
+    def rewrite():
+        time.sleep(1.1)  # a new mtime also on filesystems with whole-second timestamps
+        seq[0] = np.asarray(seq[0])
+
+    module = _module(store)
+    with _during_validation(rewrite), pytest.raises(ValueError, match="Dataset changed during validation"):
+        module.setup("fit")
+    assert validation._file_fingerprint(dataset_store.open_store(store))["contents"] != before["contents"]

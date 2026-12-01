@@ -1,7 +1,7 @@
-"""Utilities for parsing the custom FASTA output produced by :class:`~regrex.generating.generator.LedidiGenerator`.
+"""Utilities for parsing the custom FASTA output produced by [`SequenceGenerator`][regrex.generating.generator.SequenceGenerator].
 
-The generator writes a FASTA-like file (``sequences.fasta``) with the
-following structure::
+The generator writes a FASTA-like file (`sequences.fasta`) with the
+following structure:
 
     >target names: DNASE:muscle, DNASE:prostate, H3K27ac:liver
     >candidate order: rank
@@ -13,16 +13,16 @@ following structure::
     >edits: 15 (3.2% of 470 bp)
     ACGTACGT...
 
-The ``>target names`` line lists every track the oracle model exposes. The
-``>candidate order`` line says what the ``designed seq`` numbering means:
-``rank`` when a generation objective scored and sorted the candidates, and
-``sample`` when nothing scored them and they keep the order they were produced in.
-Each designed sequence block begins with a ``>designed seq`` header
-(produced by :func:`~regrex.utils.track_utils.format_fasta_header`)
-followed by optional metadata lines (``>optimized_predictions``,
-``>all_predictions``, ``>edits``) and the nucleotide sequence.
+The `>target names` line lists every track the oracle model exposes. The
+`>candidate order` line says what the `designed seq` numbering means:
+`rank` when a generation objective scored and sorted the candidates, and
+`sample` when nothing scored them and they keep the order they were produced in.
+Each designed sequence block begins with a `>designed seq` header
+(produced by [`format_fasta_header()`][regrex.utils.track_utils.format_fasta_header])
+followed by optional metadata lines (`>optimized_predictions`,
+`>all_predictions`, `>edits`) and the nucleotide sequence.
 
-:func:`parse_design_fasta` reads this file into a :class:`~pandas.DataFrame`
+`parse_design_fasta()` reads this file into a `DataFrame`
 with one row per designed sequence.
 """
 
@@ -43,12 +43,12 @@ class DesignRecord:
     """Intermediate container for one designed-sequence block during parsing.
 
     Attributes:
-        header: The raw ``>designed seq …`` header line.
+        header: The raw `>designed seq …` header line.
         optimized_predictions: Map of track name → predicted value for the
-            targeted tracks only (parsed from ``>optimized_predictions:``).
+            targeted tracks only (parsed from `>optimized_predictions:`).
         all_predictions: Flat list of predicted values across *all* oracle
-            tracks (parsed from ``>all_predictions:``).
-        edits: Human-readable edit summary, e.g. ``"15 (3.2% of 470 bp)"``.
+            tracks (parsed from `>all_predictions:`).
+        edits: Human-readable edit summary, e.g. `"15 (3.2% of 470 bp)"`.
         sequence: The nucleotide sequence string (A/C/G/T).
     """
 
@@ -60,31 +60,31 @@ class DesignRecord:
 
 
 def parse_design_header(header: str) -> dict:
-    """Parse a ``>designed seq`` FASTA header into structured fields.
+    """Parse a `>designed seq` FASTA header into structured fields.
 
     The header is produced by
-    :func:`~regrex.utils.track_utils.format_fasta_header` and has
-    either of the forms::
+    [`format_fasta_header()`][regrex.utils.track_utils.format_fasta_header] and has
+    either of the forms:
 
         >designed seq <id> | targeted tracks: <name>: <val>[, …][ & sparsity otherwise]
-        >designed seq <id> | selected tracks: <name>[, …][ & sparsity otherwise]
+        >designed seq <id> | selected tracks: <name>[, …][ & suppress competing tracks]
 
-    Targeted-track names may contain colons (e.g. ``DNASE:muscle``); the
+    Targeted-track names may contain colons (e.g. `DNASE:muscle`); the
     parser uses the *last* colon in each entry to split name from value.
 
     Args:
-        header: Full header line including the leading ``>``.
+        header: Full header line including the leading `>`.
 
     Returns:
         Dict with keys:
 
-        - ``design_id`` (*int*) – 1-based sequence index.
-        - ``target_tracks`` (*dict[str, float]*) – mapping of track name to
+        - `design_id` (*int*) – 1-based sequence index.
+        - `target_tracks` (*dict[str, float]*) – mapping of track name to
           target signal value, empty for names-only selection.
-        - ``selected_tracks`` (*list[str]*) – selected track names for a
+        - `selected_tracks` (*list[str]*) – selected track names for a
           threshold-free header, empty for valued targets.
-        - ``sparsity_mode`` (*str*) – ``"zero"`` when the header contains
-          ``"& sparsity otherwise"``, else ``"ignore"``.
+        - `sparsity_mode` (*str*) – `"zero"` when the header contains
+          a competitor-suppression suffix, else `"ignore"`.
 
     Raises:
         ValueError: If the header does not match the expected pattern.
@@ -114,9 +114,11 @@ def parse_design_header(header: str) -> dict:
 
     # Split off optional sparsity suffix
     sparsity_mode = "ignore"
-    if "& sparsity otherwise" in tracks_section:
-        tracks_section = tracks_section.split("& sparsity otherwise")[0].strip().rstrip(",")
-        sparsity_mode = "zero"
+    for suffix in ("& sparsity otherwise", "& suppress competing tracks"):
+        if suffix in tracks_section:
+            tracks_section = tracks_section.split(suffix)[0].strip().rstrip(",")
+            sparsity_mode = "zero"
+            break
 
     target_tracks: dict[str, float] = {}
     selected_tracks: list[str] = []
@@ -147,10 +149,10 @@ def parse_design_header(header: str) -> dict:
 
 
 def _parse_optimized_predictions(line: str) -> dict[str, float]:
-    """Parse a single ``>optimized_predictions:`` line.
+    """Parse a single `>optimized_predictions:` line.
 
-    Format: ``>optimized_predictions: name1: 1.23, name2: 0.45``
-    Track names may contain colons (e.g. ``DNASE:muscle``).
+    Format: `>optimized_predictions: name1: 1.23, name2: 0.45`
+    Track names may contain colons (e.g. `DNASE:muscle`).
     """
     body = line.replace(">optimized_predictions:", "", 1).strip()
     preds: dict[str, float] = {}
@@ -178,21 +180,21 @@ def parse_design_fasta(
     opt_prefix: str = "opt_",
     pred_prefix: str = "pred_",
 ) -> pd.DataFrame:
-    """Parse a ``sequences.fasta`` file into a :class:`~pandas.DataFrame`.
+    """Parse a `sequences.fasta` file into a `DataFrame`.
 
     Each designed sequence block becomes one row.  The columns include
-    parsed header fields (see :func:`parse_design_header`), the original
+    parsed header fields (see `parse_design_header()`), the original
     and designed nucleotide sequences, edit counts, and prediction values.
 
     Args:
         filepath: Path to the FASTA file written by
-            :meth:`~regrex.generating.generator.LedidiGenerator._save_sequences`.
-        flatten_optimized_predictions: If ``True`` (default), expand the
+            `_save_sequences()`.
+        flatten_optimized_predictions: If `True` (default), expand the
             per-track optimized predictions into individual columns named
-            ``<opt_prefix><track_name>``.
-        expand_all_predictions: If ``True``, expand the ``all_predictions``
-            list into columns ``<pred_prefix>0``, ``<pred_prefix>1``, etc.
-        target_names_as_string: If ``True``, store ``target_names`` as a
+            `<opt_prefix><track_name>`.
+        expand_all_predictions: If `True`, expand the `all_predictions`
+            list into columns `<pred_prefix>0`, `<pred_prefix>1`, etc.
+        target_names_as_string: If `True`, store `target_names` as a
             comma-joined string instead of a list.
         opt_prefix: Column prefix for flattened optimized predictions.
         pred_prefix: Column prefix for expanded all-predictions.
@@ -200,15 +202,15 @@ def parse_design_fasta(
     Returns:
         DataFrame with one row per designed sequence.  Key columns:
 
-        - ``design_id`` – 1-based position in the file's candidate order.
-        - ``candidate_order`` – ``"rank"`` or ``"sample"``; ``None`` for files
+        - `design_id` – 1-based position in the file's candidate order.
+        - `candidate_order` – `"rank"` or `"sample"`; `None` for files
           written before the field existed.
-        - ``target_tracks`` – dict of track name → target value.
-        - ``sparsity_mode`` – ``"zero"`` or ``"ignore"``.
-        - ``original_sequence`` / ``designed_sequence`` – nucleotide strings.
-        - ``edits`` – human-readable edit summary.
-        - ``opt_<track>`` columns (when *flatten_optimized_predictions*).
-        - ``pred_<i>`` columns (when *expand_all_predictions*).
+        - `target_tracks` – dict of track name → target value.
+        - `sparsity_mode` – `"zero"` or `"ignore"`.
+        - `original_sequence` / `designed_sequence` – nucleotide strings.
+        - `edits` – human-readable edit summary.
+        - `opt_<track>` columns (when *flatten_optimized_predictions*).
+        - `pred_<i>` columns (when *expand_all_predictions*).
 
     Raises:
         ValueError: On malformed input (e.g. missing sequence lines,

@@ -27,7 +27,7 @@ from regrex.models.pooling import masked_mean
 from regrex.utils.sequence_encoding import N_INDEX, NUM_BASES, indices_to_onehot
 
 # ---------------------------------------------------------------------------
-# Helpers – common kwargs dicts (replace the old DilatedCNNConfig fixtures)
+# Helpers – common kwargs dicts
 # ---------------------------------------------------------------------------
 
 
@@ -482,35 +482,37 @@ class TestKernelL2:
     """Test explicit CRESted-style convolution-kernel regularization."""
 
     def test_matches_sum_of_convolution_kernel_squares(self):
-        model = DilatedCNN(**_minimal_kwargs(kernel_l2=1e-5))
+        from regrex.losses.regularization import KernelL2
+
+        model = DilatedCNN(**_minimal_kwargs())
         expected = model.first_conv.weight.square().sum()
         expected = expected + sum(layer["conv"].weight.square().sum() for layer in model.dil_layers)
-        torch.testing.assert_close(model.regularization_loss(), 1e-5 * expected)
+        torch.testing.assert_close(KernelL2({"l2": {"kernels": 1e-5}})(model), 1e-5 * expected)
 
     def test_excludes_dense_head(self):
-        model = DilatedCNN(**_minimal_kwargs(kernel_l2=1e-5))
+        from regrex.losses.regularization import KernelL2
+
+        model = DilatedCNN(**_minimal_kwargs())
         model.first_conv.weight.data.zero_()
         for layer in model.dil_layers:
             layer["conv"].weight.data.zero_()
         model.output_linear.weight.data.fill_(100.0)
-        torch.testing.assert_close(model.regularization_loss(), torch.tensor(0.0))
+        torch.testing.assert_close(KernelL2({"l2": {"kernels": 1e-5}})(model), torch.tensor(0.0))
 
     def test_zero_coefficient_disables_regularization(self):
-        model = DilatedCNN(**_minimal_kwargs())
-        torch.testing.assert_close(model.regularization_loss(), torch.tensor(0.0))
+        from regrex.losses.regularization import KernelL2
 
-    def test_negative_coefficient_raises(self):
-        with pytest.raises(ValueError, match="kernel_l2 must be non-negative"):
-            DilatedCNN(**_minimal_kwargs(kernel_l2=-1e-5))
+        model = DilatedCNN(**_minimal_kwargs())
+        torch.testing.assert_close(KernelL2()(model), torch.tensor(0.0))
 
 
 class TestCrestedPreset:
     """The conf/model/crested.yaml preset reproduces CRESted's dilated_cnn via DilatedCNN."""
 
     def _instantiate(self, num_tracks: int = 5) -> DilatedCNN:
-        cfg_dir = str((Path(__file__).parents[2] / "conf" / "model").resolve())
+        cfg_dir = str((Path(__file__).parents[2] / "conf").resolve())
         with initialize_config_dir(version_base=None, config_dir=cfg_dir):
-            cfg = compose(config_name="crested")
+            cfg = compose(config_name=None, overrides=["+model=crested"]).model
         return hydra.utils.instantiate(
             cfg, target_names=[f"t{i}" for i in range(num_tracks)], _convert_="all", _recursive_=False
         )
@@ -521,7 +523,6 @@ class TestCrestedPreset:
         assert model.first_conv.weight.shape[-1] == 5  # CRESted first-conv kernel
         assert len(model.dil_layers) == 8
         assert "bn" in model.dil_layers[0]  # BatchNorm in the dilated tower
-        assert model.kernel_l2 == pytest.approx(1e-5)
         # he_normal init zeroes the dense bias.
         torch.testing.assert_close(model.output_linear.bias, torch.zeros_like(model.output_linear.bias))
 
@@ -832,7 +833,7 @@ class TestContentMaskGAP:
             model(seq, content_mask=bad_mask)
 
     def test_none_mask_is_backwards_compatible(self, minimal_kwargs):
-        """content_mask=None reproduces the pre-PR plain-mean GAP exactly."""
+        """content_mask=None gives the plain (unmasked) mean GAP exactly."""
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
         seq = torch.randint(0, 4, (2, minimal_kwargs["input_length"]))
@@ -849,7 +850,7 @@ class TestContentMaskGAP:
             torch.testing.assert_close(model(seq), model(seq, content_mask=full_mask))
 
     def test_padded_gap_de_diluted_and_matches_manual(self, minimal_kwargs):
-        """Core fix: for an N-padded input the masked GAP differs from the diluted one
+        """For an N-padded input the masked GAP differs from the diluted one
         and matches a manual mean over the content-aligned feature positions only."""
         model = DilatedCNN(**minimal_kwargs)
         model.eval()
@@ -910,6 +911,77 @@ class TestContentMaskGAP:
         seq, content_mask = self._n_padded_seq(minimal_kwargs["input_length"], content_len=64)
         with pytest.raises(ValueError, match="parameter-free"):
             model(seq, content_mask=content_mask)
+
+    @pytest.mark.parametrize(
+        "pool",
+        [
+            {"_target_": "torch.nn.MaxPool1d", "kernel_size": 2},
+            {"_target_": "torch.nn.AvgPool1d", "kernel_size": 4, "stride": 2},
+            {"_target_": "torch.nn.LPPool1d", "norm_type": 2, "kernel_size": 2},
+        ],
+        ids=["max", "avg", "lp"],
+    )
+    def test_mask_downsampling_never_calls_the_pool_module(self, pool):
+        """The mask shrinks like the features but never passes through ``first_pool`` itself.
+
+        Attribution hooks on the pool module (tangermeme's DeepLIFT rule for MaxPool1d)
+        record every call; a second call carrying the single-channel mask would overwrite
+        the feature activations and break the backward pass.
+        """
+        model = DilatedCNN(**_minimal_kwargs(first_conv_pool=pool))
+        model.eval()
+        seq, content_mask = self._n_padded_seq(model.input_length, content_len=128)
+        calls: list[torch.Size] = []
+        handle = model.first_pool.register_forward_hook(lambda _m, inputs, _out: calls.append(inputs[0].shape))
+
+        with torch.no_grad():
+            masked = model(seq, content_mask=content_mask)
+            unmasked = model(seq)
+        handle.remove()
+
+        assert len(calls) == 2 and all(shape[1] == model.first_conv.out_channels for shape in calls), (
+            "first_pool must see only the feature maps, once per forward"
+        )
+        assert torch.isfinite(masked).all()
+        assert not torch.allclose(masked, unmasked), "the downsampled mask must still reach the GAP"
+
+    def test_mask_downsampling_walks_a_sequential_pool_without_calling_its_children(self):
+        """A ``Sequential`` pool's children carry the hooks; the mask must not pass through them either."""
+        pool = {"_target_": "torch.nn.Sequential", "_args_": [{"_target_": "torch.nn.MaxPool1d", "kernel_size": 2}]}
+        model = DilatedCNN(**_minimal_kwargs(first_conv_pool=pool))
+        model.eval()
+        seq, content_mask = self._n_padded_seq(model.input_length, content_len=128)
+        calls: list[torch.Size] = []
+        handle = model.first_pool[0].register_forward_hook(lambda _m, inputs, _out: calls.append(inputs[0].shape))
+
+        with torch.no_grad():
+            masked = model(seq, content_mask=content_mask)
+            unmasked = model(seq)
+        handle.remove()
+
+        assert len(calls) == 2 and all(shape[1] == model.first_conv.out_channels for shape in calls)
+        assert torch.isfinite(masked).all()
+        assert not torch.allclose(masked, unmasked)
+
+    def test_mask_downsampling_refuses_another_composite_pool(self):
+        """A composite whose forward calls its children would run their hooks on the mask."""
+
+        class _PoolHolder(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.inner = torch.nn.MaxPool1d(2)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.inner(x)
+
+        model = DilatedCNN(**_minimal_kwargs(first_conv_pool={"_target_": "torch.nn.MaxPool1d", "kernel_size": 2}))
+        model.first_pool = _PoolHolder()
+        model.eval()
+        seq, content_mask = self._n_padded_seq(model.input_length, content_len=128)
+        with torch.no_grad():
+            assert torch.isfinite(model(seq)).all()  # without a mask the pool is simply called
+            with pytest.raises(TypeError, match="child modules"):
+                model(seq, content_mask=content_mask)
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="mixed-device test needs CUDA")
     def test_cpu_content_mask_with_gpu_sequence(self, minimal_kwargs):

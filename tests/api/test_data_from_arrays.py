@@ -299,7 +299,7 @@ def test_construction_and_reads_write_nothing_and_generate_no_split(
         "split": ["train", "val", "test", "train"],
     }
     assert data.split_options == ("chromosome",)
-    with pytest.raises(NotImplementedError, match="contract-only scaffolding"):
+    with pytest.raises(NotImplementedError, match=r"^Data\.load is not implemented\.$"):
         data.load()
     assert not list(tmp_path.iterdir())
 

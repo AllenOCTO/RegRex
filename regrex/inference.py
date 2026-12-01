@@ -2,14 +2,14 @@
 Inference script: run model predictions and extract embeddings.
 
 For interpretability tasks (contributions, seqlets, saturation mutagenesis,
-marginalization, genomic region), use ``interpret.py``.
+marginalization, genomic region), use `interpret.py`.
 
-For variant effect prediction, use ``variant_effects.py``.
+For variant effect prediction, use `variant_effects.py`.
 
-Usage examples::
+Usage examples:
 
     # Embeddings with UMAP coloured by two metadata columns
-    uv run python regrex/inference.py \\
+    uv run regrex-inference \\
         model=enformer_pretrained \\
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
@@ -19,7 +19,7 @@ Usage examples::
         method.umap.color_by=[class,primary_tcp]
 
     # Embeddings from a FASTA file
-    uv run python regrex/inference.py \\
+    uv run regrex-inference \\
         model=enformer_pretrained \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa \\
@@ -60,7 +60,7 @@ def load_sequences_from_tabular(cfg_data: DictConfig) -> pd.DataFrame:
     """Read a TSV/CSV file and validate the sequence column exists.
 
     Args:
-        cfg_data: The ``data`` sub-config (from ``conf/data/inference/*.yaml``).
+        cfg_data: The `data` sub-config (from `conf/data/inference/*.yaml`).
 
     Returns:
         DataFrame with at least the sequence column present.
@@ -87,12 +87,12 @@ def load_sequences_from_fasta(cfg_data: DictConfig) -> tuple[list[str], pd.DataF
     """Read sequences and record IDs from a FASTA file.
 
     Args:
-        cfg_data: The ``data`` sub-config (``conf/data/inference/fasta.yaml``).
+        cfg_data: The `data` sub-config (`conf/data/inference/fasta.yaml`).
 
     Returns:
         Tuple of (sequences, metadata) where sequences is a list of uppercase
-        DNA strings and metadata is a DataFrame with ``sequence_id`` and
-        ``sequence`` columns.
+        DNA strings and metadata is a DataFrame with `sequence_id` and
+        `sequence` columns.
 
     Raises:
         FileNotFoundError: If the FASTA file does not exist.
@@ -135,7 +135,7 @@ def load_sequences_from_zarr(cfg_data: DictConfig) -> tuple[torch.Tensor, pd.Dat
     """Load pre-built full-length genome windows from a zarr dataset.
 
     Args:
-        cfg_data: The ``data`` sub-config (``conf/data/inference/zarr.yaml``).
+        cfg_data: The `data` sub-config (`conf/data/inference/zarr.yaml`).
 
     Returns:
         Tuple of integer-encoded sequences (N, L) and metadata DataFrame.
@@ -187,7 +187,7 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
     """Generate synthetic sequences with embedded motifs.
 
     Args:
-        cfg_data: The ``data`` sub-config (``conf/data/inference/synthetic.yaml``).
+        cfg_data: The `data` sub-config (`conf/data/inference/synthetic.yaml`).
         target_length: Length of sequences to generate (typically model.input_length).
 
     Returns:
@@ -232,7 +232,7 @@ def load_sequences_from_synthetic(cfg_data: DictConfig, target_length: int) -> t
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_inference")
 def main(cfg: DictConfig) -> None:
-    """Run embedding inference selected by ``method.name``."""
+    """Run embedding inference selected by `method.name`."""
     load_dotenv()
     runners = {"embeddings": run_embeddings}
     method = _get_method_name(cfg, runners)

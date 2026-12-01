@@ -9,6 +9,7 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
+import regrex.data.inputs.genomic_data as genomic_data_module
 from regrex.evaluation.manifest import (
     EvaluationManifest,
     ValidatedEnhancerEntry,
@@ -22,13 +23,17 @@ from regrex.evaluation.metrics_registry import (
     validated_enhancer_top1_top2_gap,
     validated_enhancer_topk_accuracy,
 )
+from regrex.evaluation.reporter import write_validated_enhancer_summary
 from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
     _validate_scored_output,
+    cohort_plot_subdirs,
+    entry_plot_subdirs,
     finalize_validated_enhancer_entry,
     model_output_subdir,
     run_validated_enhancer_eval,
     supported_labels,
+    validate_cohort_enhancer_ids,
 )
 from regrex.models.base import BaseModel
 
@@ -167,9 +172,35 @@ class TestValidatedEnhancerEval:
         expected = {"confusion_target_vs_predicted.png", "min_gap_per_celltype.png"}
         assert {p.name for p in plots_dir.iterdir()} == expected
 
-        # run_validated_enhancer_eval no longer writes per-model tables; the
+        # run_validated_enhancer_eval does not write per-model tables; the
         # orchestrator concatenates and writes them at the top level.
         assert not list(tmp_path.glob("**/validated_enhancers__per_row.*"))
+
+    @pytest.mark.parametrize("name", ["short", "entry_" * 20])
+    def test_single_entry_figures_share_summary_directory(self, tmp_path: Path, name: str) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "L0"},
+                {"Enhancer ID": "e2", "Primary TCP": "L1"},
+            ],
+        )
+        model = _PresetScoreModel(scores=torch.tensor([[0.9, 0.1], [0.2, 0.8]]), target_names=["track0", "track1"])
+        entry = load_validated_enhancer_entry(
+            {**_build_entry(table_path, {"L0": "track0", "L1": "track1"}, fasta), "name": name},
+            model=model,
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+        write_validated_enhancer_summary(result, tmp_path)
+
+        plots_dir = tmp_path / "plots" / entry_plot_subdirs([name])[name]
+        assert list((tmp_path / "plots").iterdir()) == [plots_dir]
+        assert {path.name for path in plots_dir.iterdir()} == {
+            "confusion_target_vs_predicted.png",
+            "min_gap_per_celltype.png",
+            "accuracy_per_celltype_by_model.png",
+        }
 
     def test_model_output_subdir_slugifies_path_like_names(self) -> None:
         assert model_output_subdir("BG-human-enformer") == "BG-human-enformer"
@@ -177,6 +208,67 @@ class TestValidatedEnhancerEval:
         assert model_output_subdir("relative/path/with spaces.ckpt") == "with_spaces"
         assert model_output_subdir("/data/foo.pt") == "foo.pt"
         assert model_output_subdir("") == "model"
+        # A name made only of dots must not resolve to the plots directory or its parent.
+        assert model_output_subdir("..") == "model"
+        assert model_output_subdir("/data/..") == "model"
+
+    def test_entry_plot_subdirs_keep_plain_names_without_collisions(self) -> None:
+        names = ["BG-human-enformer", "/data/model-zoo/M1/foo.ckpt", "solo"]
+        assert entry_plot_subdirs(names) == {name: model_output_subdir(name) for name in names}
+
+    @pytest.mark.parametrize(
+        ("names", "expected"),
+        [
+            # The same model in two cohorts, named by cohort.
+            (["c1/m_full", "c2/m_full", "m_no_t1"], {"c1/m_full": "c1_m_full", "c2/m_full": "c2_m_full"}),
+            # An unnamed fan-out over run directories.
+            (["/runA/best.ckpt", "/runB/best.ckpt"], {"/runA/best.ckpt": "runA_best", "/runB/best.ckpt": "runB_best"}),
+            # Same parent and basename: the whole reference is used.
+            (
+                ["/x/a/best.ckpt", "/y/a/best.ckpt"],
+                {"/x/a/best.ckpt": "x_a_best.ckpt", "/y/a/best.ckpt": "y_a_best.ckpt"},
+            ),
+        ],
+    )
+    def test_entry_plot_subdirs_widen_only_colliding_names(self, names: list[str], expected: dict[str, str]) -> None:
+        subdirs = entry_plot_subdirs(names)
+        assert {name: subdirs[name] for name in expected} == expected
+        for name in set(names) - set(expected):
+            assert subdirs[name] == model_output_subdir(name)
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            ["m a", "m_a"],  # identical after sanitizing; a digest separates them
+            ["Model", "model"],  # case-only difference collides on case-insensitive filesystems
+            ["c1/m_full", "c2/m_full", "c1_m_full"],  # a widened name meets an existing plain one
+        ],
+    )
+    def test_entry_plot_subdirs_are_distinct_and_order_independent(self, names: list[str]) -> None:
+        subdirs = entry_plot_subdirs(names)
+        assert len({subdir.casefold() for subdir in subdirs.values()}) == len(names)
+        assert all(not subdir.startswith("_") and set(subdir) - {"."} for subdir in subdirs.values())
+        assert entry_plot_subdirs(reversed(names)) == subdirs
+
+    def test_cohort_plot_subdirs_sanitize_and_reject_clashes(self) -> None:
+        assert cohort_plot_subdirs(["c1", "pair A", ".."]) == {"c1": "c1", "pair A": "pair_A", "..": "cohort"}
+        with pytest.raises(
+            ValueError, match=r"Cohorts \[\['pair A', 'pair_a'\]\] would share one comparison plot directory"
+        ):
+            cohort_plot_subdirs(["pair A", "pair_a", "c1"])
+
+    def test_long_plot_subdirs_are_bounded_and_stay_distinct(self) -> None:
+        deep = "/".join(f"experiment_{i:02d}_with_a_rather_long_directory_name" for i in range(6))
+        names = [f"/{deep}/run_a/shared/best.ckpt", f"/{deep}/run_b/shared/best.ckpt"]
+        subdirs = entry_plot_subdirs(names)
+        # The full-name slugs exceed 300 characters and share their first 89; the digest separates them.
+        assert [len(subdir) for subdir in subdirs.values()] == [100, 100]
+        assert len(set(subdirs.values())) == 2
+        assert entry_plot_subdirs(reversed(names)) == subdirs
+        assert entry_plot_subdirs(["short/best.ckpt"]) == {"short/best.ckpt": "best"}
+
+        (cohort_dir,) = cohort_plot_subdirs(["cohort " + "x" * 200]).values()
+        assert len(cohort_dir) == 100 and cohort_dir.startswith("cohort_xxx")
 
     def test_manifest_validation_missing_and_extra_keys(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)
@@ -388,6 +480,84 @@ class TestValidatedEnhancerEval:
 
         assert len(result.per_row_table) == 1
         assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+
+    def test_inverted_coordinate_recorded_as_fetch_failed_from_fasta(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chr1:6-0"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:0-6"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[0.0, 1.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e2"]
+        assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e1"]
+
+    @pytest.mark.parametrize("failure", ["read_error", "short_read"])
+    def test_fetch_time_failure_recorded_as_fetch_failed_with_valid_neighbours(
+        self, tmp_path, monkeypatch, failure: str
+    ) -> None:
+        """A row that resolves but fails while the FASTA is read is skipped, not fatal."""
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chr1:0-6"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:6-12"},
+                {"Enhancer ID": "e3", "Primary TCP": "A", "Coordinates": "chr1:12-18"},
+            ],
+        )
+        real_fetch = genomic_data_module.fetch_sequence
+
+        def fetch_failing_for_e2(genome, chrom, start, end):
+            seq = real_fetch(genome, chrom, start, end)
+            if start != 6:
+                return seq
+            if failure == "read_error":
+                msg = "simulated read failure"
+                raise OSError(msg)
+            return seq[:-1]
+
+        monkeypatch.setattr(genomic_data_module, "fetch_sequence", fetch_failing_for_e2)
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0], [1.0, 0.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+
+        assert result.per_row_table["enhancer_id"].tolist() == ["e1", "e3"]
+        assert result.skipped_table["enhancer_id"].tolist() == ["e2"]
+        assert result.skipped_table["drop_reason"].tolist() == ["fetch_failed"]
+
+    def test_all_rows_unfetchable_raises(self, tmp_path) -> None:
+        fasta = _write_fasta(tmp_path, chrom_length=20)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "A", "Coordinates": "chrUnknown:0-6"},
+                {"Enhancer ID": "e2", "Primary TCP": "B", "Coordinates": "chr1:60-66"},
+            ],
+        )
+        model = _PresetScoreModel(
+            scores=torch.tensor([[1.0, 0.0]]), target_names=["track_a", "track_b"], input_length=6
+        )
+        entry = load_validated_enhancer_entry(
+            _build_entry(table_path, {"A": "track_a", "B": "track_b"}, fasta), model=model
+        )
+        with pytest.raises(ValueError, match="No enhancer rows could be fetched"):
+            run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
 
     def test_multi_track_target_mapping(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)
@@ -730,7 +900,12 @@ class TestSharedTargetRestriction:
         # e1's true label is L0, but the non-shared track2 has the highest score.
         scores = torch.tensor([[0.5, 0.1, 0.9], [0.1, 0.8, 0.2], [0.1, 0.2, 0.9]])
         return _ScoredEntry(
-            entry=_shared_entry(self.MAPPING), table=table, scores=scores, track_names=self.TRACKS, skipped_rows=[]
+            entry=_shared_entry(self.MAPPING),
+            table=table,
+            scores=scores,
+            track_names=self.TRACKS,
+            skipped_rows=[],
+            n_input_rows=len(table),
         )
 
     def test_unrestricted_ranks_over_all_tracks(self, tmp_path: Path) -> None:
@@ -810,7 +985,12 @@ class TestSharedTargetRestriction:
         table = pd.DataFrame({"Enhancer ID": ["e1"], "Primary TCP": ["Lamp5"]})
         scores = torch.tensor([[0.9, 0.1, 0.0]])  # argmax -> Lamp5 track
         scored = _ScoredEntry(
-            entry=entry, table=table, scores=scores, track_names=["Lamp5", "Pvalb", "Other"], skipped_rows=[]
+            entry=entry,
+            table=table,
+            scores=scores,
+            track_names=["Lamp5", "Pvalb", "Other"],
+            skipped_rows=[],
+            n_input_rows=len(table),
         )
         result = finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
         assert result.per_row_table["predicted_top1_track"].iloc[0] == "Lamp5"
@@ -844,6 +1024,7 @@ class TestZeroTrackResolution:
             scores=torch.tensor([[0.5, 0.5]]),
             track_names=["track0", "track1"],
             skipped_rows=[],
+            n_input_rows=len(table),
         )
         with pytest.raises(ValueError, match="resolves to a model track"):
             finalize_validated_enhancer_entry(scored, output_dir=tmp_path, shared_labels=None)
@@ -1024,3 +1205,30 @@ def test_as_score_source_rejects_non_score_source() -> None:
 
     with pytest.raises(TypeError, match="ScoreSource or BaseModel"):
         as_score_source(object())
+
+
+class TestValidateCohortEnhancerIds:
+    """A matched cohort's input table must identify every row once, before any filtering."""
+
+    @staticmethod
+    def _check(table: pd.DataFrame) -> None:
+        validate_cohort_enhancer_ids(table, cohort="pair", entry=_shared_entry({"L0": ["t0"]}))
+
+    def test_unique_ids_pass(self) -> None:
+        self._check(pd.DataFrame({"Enhancer ID": ["e1", "e2"], "Primary TCP": "L0"}))
+
+    def test_missing_id_is_rejected(self) -> None:
+        with pytest.raises(
+            ValueError, match=r"Cohort 'pair': enhancer table .* has 1 row\(s\) with a missing 'Enhancer ID'"
+        ):
+            self._check(pd.DataFrame({"Enhancer ID": ["e1", None], "Primary TCP": "L0"}))
+
+    def test_repeated_id_is_rejected_whatever_the_rows_hold(self) -> None:
+        # Different labels on the two e1 rows do not disambiguate them: the ID is the match key.
+        table = pd.DataFrame({"Enhancer ID": ["e1", "e1", "e2"], "Primary TCP": ["L0", "L1", "L0"]})
+        with pytest.raises(ValueError, match=r"repeats 1 'Enhancer ID' value\(s\) \(\['e1'\]\)"):
+            self._check(table)
+
+    def test_missing_id_column_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match=r"has no 'Enhancer ID' column"):
+            self._check(pd.DataFrame({"Primary TCP": ["L0"]}))

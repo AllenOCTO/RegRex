@@ -2,14 +2,14 @@
 
 This is a PyTorch implementation of CREsted dilatedCNN model (Kempynck et al.,
 CREsted, Zenodo 2024, doi:10.5281/zenodo.13320756).
-The ``conf/model/crested.yaml`` preset configures this generic model with the
-hyperparameters described for CREsted's ``dilated_cnn`` zoo architecture.
+The `conf/model/crested.yaml` preset configures this generic model with the
+hyperparameters described for CREsted's `dilated_cnn` zoo architecture.
 
 Note on regularization
 ----------------------
-The published architecture applies a Keras L2 kernel regularizer (``l2(1e-5)``)
-to each convolution kernel. Set ``kernel_l2=1e-5`` to add the identical
-``1e-5 * sum(w^2)`` term to the task loss. Keep optimizer ``weight_decay=0``;
+The published architecture applies a Keras L2 kernel regularizer (`l2(1e-5)`)
+to each convolution kernel. Set `regularization.l2.kernels=1e-5` in training to add the identical
+`1e-5 * sum(w^2)` term to the task loss. Keep optimizer `weight_decay=0`;
 optimizer weight decay has different parameter scope and AdamW is decoupled from
 the adaptive update.
 """
@@ -22,9 +22,10 @@ from typing import Any, cast
 import hydra
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from omegaconf import DictConfig
 
-from regrex.models.base import BaseModel, ModelConstraints
+from regrex.models.base import BaseModel, KernelGroup, ModelConstraints
 from regrex.models.pooling import masked_mean
 from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
@@ -39,7 +40,7 @@ class DilatedCNN(BaseModel):
 
     Uses exponentially increasing dilation rates with residual connections.
     All sub-modules (activations, normalization, dropout, pooling) are
-    instantiated via Hydra ``_target_`` configs so nothing is hardcoded.
+    instantiated via Hydra `_target_` configs so nothing is hardcoded.
 
     Parameters
     ----------
@@ -57,16 +58,16 @@ class DilatedCNN(BaseModel):
         Kernel size for the first convolutional layer.
     first_conv_pool
         Hydra config for pooling after the first conv (e.g., MaxPool1d).
-        ``null`` to disable pooling.
+        `null` to disable pooling.
     first_conv_activation
         Hydra config for activation after first conv
-        (e.g., ``{_target_: torch.nn.GELU}``).
+        (e.g., `{_target_: torch.nn.GELU}`).
     first_conv_normalization
         Hydra config for normalization after first conv.
-        ``num_features`` is injected automatically.
-        ``null`` to disable.
+        `num_features` is injected automatically.
+        `null` to disable.
     first_conv_dropout
-        Hydra config for dropout after first conv. ``null`` to disable.
+        Hydra config for dropout after first conv. `null` to disable.
     n_dil_layers
         Number of dilated convolutional layers.
     num_filters
@@ -77,22 +78,19 @@ class DilatedCNN(BaseModel):
         Hydra config for activation in dilated layers.
     normalization
         Hydra config for normalization in dilated layers (e.g., BatchNorm1d).
-        ``null`` to disable. ``num_features`` is injected automatically.
+        `null` to disable. `num_features` is injected automatically.
     dropout
-        Hydra config for dropout in dilated layers. ``null`` to disable.
+        Hydra config for dropout in dilated layers. `null` to disable.
     output_activation
         Hydra config for output activation.
     dense_bias
         Whether to add bias to the output linear layer.
     weight_init
-        Weight initialization scheme for conv/linear kernels. ``None`` (default)
-        keeps PyTorch defaults; ``"he_normal"`` applies ``kaiming_normal_``
+        Weight initialization scheme for conv/linear kernels. `None` (default)
+        keeps PyTorch defaults; `"he_normal"` applies `kaiming_normal_`
         (fan-in, ReLU gain) with zeroed biases — the PyTorch equivalent of the
-        Keras ``he_normal`` initializer named in CREsted's published
-        ``dilated_cnn`` description.
-    kernel_l2
-        Coefficient for explicit L2 regularization of convolution kernels only.
-        ``0.0`` disables explicit regularization.
+        Keras `he_normal` initializer named in CREsted's published
+        `dilated_cnn` description.
     """
 
     # Global average pooling: one output bin at 1 bp per bin. The minimum input length
@@ -131,20 +129,13 @@ class DilatedCNN(BaseModel):
         output_activation: dict | DictConfig | None,
         dense_bias: bool,
         weight_init: str | None = None,
-        kernel_l2: float = 0.0,
     ):
         super().__init__()
-
-        if kernel_l2 < 0:
-            msg = f"kernel_l2 must be non-negative, got {kernel_l2}"
-            logger.error(msg)
-            raise ValueError(msg)
 
         self._input_length = input_length
         self._num_classes = num_classes
         self._target_names = list(target_names) if not isinstance(target_names, list) else target_names
         self._output_bins = output_bins
-        self.kernel_l2 = kernel_l2
 
         if self._output_bins != 1:
             msg = (
@@ -221,11 +212,11 @@ class DilatedCNN(BaseModel):
         self._apply_weight_init(weight_init)
 
     def _apply_weight_init(self, weight_init: str | None) -> None:
-        """Initialize conv/linear kernels according to ``weight_init``.
+        """Initialize conv/linear kernels according to `weight_init`.
 
-        ``None`` leaves PyTorch defaults untouched. ``"he_normal"`` applies
-        ``kaiming_normal_`` (fan-in, ReLU gain) and zeroes biases, matching
-        Keras ``he_normal``.
+        `None` leaves PyTorch defaults untouched. `"he_normal"` applies
+        `kaiming_normal_` (fan-in, ReLU gain) and zeroes biases, matching
+        Keras `he_normal`.
         """
         if weight_init is None:
             return
@@ -290,22 +281,16 @@ class DilatedCNN(BaseModel):
     def consumes_content_mask(self) -> bool:
         """DilatedCNN excludes fill positions from its global average pool.
 
-        When a ``content_mask`` reaches :meth:`forward` / :meth:`forward_onehot` the GAP
-        uses :func:`~regrex.models.pooling.masked_mean` over real positions only; when it
-        is ``None`` the pool is the plain unmasked mean (unchanged behaviour).
+        When a `content_mask` reaches `forward()` / `forward_onehot()` the GAP
+        uses `masked_mean()` over real positions only; when it
+        is `None` the pool is the plain unmasked mean (unchanged behaviour).
         """
         return True
 
-    def regularization_loss(self) -> torch.Tensor:
-        """Return Keras-style L2 regularization over convolution kernels only."""
-        if self.kernel_l2 == 0:
-            return self.first_conv.weight.new_zeros(())
-        squared_norm = self.first_conv.weight.square().sum()
-        for layer_module in self.dil_layers:
-            layer_dict = cast(nn.ModuleDict, layer_module)
-            conv = cast(nn.Conv1d, layer_dict["conv"])
-            squared_norm = squared_norm + conv.weight.square().sum()
-        return self.kernel_l2 * squared_norm
+    @property
+    def regularization_groups(self) -> Mapping[str, tuple[KernelGroup, ...]]:
+        """Declare stem and dilated convolution kernels, excluding the dense readout."""
+        return {"kernels": (KernelGroup(("first_conv", "dil_layers"), module_types=(nn.Conv1d,)),)}
 
     @property
     def freezing_structure(self) -> dict[str, list[str]]:
@@ -314,9 +299,9 @@ class DilatedCNN(BaseModel):
 
         Returns:
             Dict mapping group names to module path patterns for DilatedCNN:
-            - "backbone": Early convolutional stack (``first_conv``, ``dil_layers``)
-            - "conv_blocks": Individual dilated convolutional blocks (``dil_layers``)
-            - "head": Output head layers (``output_linear``)
+            - "backbone": Early convolutional stack (`first_conv`, `dil_layers`)
+            - "conv_blocks": Individual dilated convolutional blocks (`dil_layers`)
+            - "head": Output head layers (`output_linear`)
         """
         return {
             "backbone": ["first_conv", "dil_layers"],
@@ -338,14 +323,14 @@ class DilatedCNN(BaseModel):
         """
         Load a pretrained DilatedCNN from HuggingFace Hub.
 
-        Downloads the Lightning checkpoint (``filename``) from the given Hub
-        repository and returns the extracted :class:`DilatedCNN` model.
+        Downloads the Lightning checkpoint (`filename`) from the given Hub
+        repository and returns the extracted `DilatedCNN` model.
 
         Args:
-            repo_id: HuggingFace repository ID (e.g. ``"your-org/dilated-cnn-human"``).
-            filename: Checkpoint filename inside the repository (default: ``"model.ckpt"``).
-            map_location: Device to load the checkpoint onto (e.g. ``"cpu"``, ``"cuda:0"``).
-                          If ``None``, loads to the same device as when saved.
+            repo_id: HuggingFace repository ID (e.g. `"your-org/dilated-cnn-human"`).
+            filename: Checkpoint filename inside the repository (default: `"model.ckpt"`).
+            map_location: Device to load the checkpoint onto (e.g. `"cpu"`, `"cuda:0"`).
+                          If `None`, loads to the same device as when saved.
 
         Returns:
             DilatedCNN model with loaded weights, in eval mode.
@@ -374,24 +359,24 @@ class DilatedCNN(BaseModel):
         """
         Forward pass on one-hot input (design/generation path).
 
-        Transposes ``(B, L, 4)`` → ``(B, 4, L)`` and feeds the one-hot
+        Transposes `(B, L, 4)` → `(B, 4, L)` and feeds the one-hot
         tensor directly into the convolutional stack, preserving gradient
         flow for Ledidi and other gradient-based design methods.
 
         Parameters
         ----------
         x
-            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+            One-hot sequence, channels-last: `(B, input_length, 4)`.
         species
             Ignored.  Accepted for API compatibility with multi-species models.
         content_mask
-            Optional bp-resolution content mask ``(B, L)``, ``True`` = real content.
+            Optional bp-resolution content mask `(B, L)`, `True` = real content.
             When provided, the GAP averages over real positions only (fill excluded);
-            when ``None`` the GAP is the plain unmasked mean (unchanged behaviour).
+            when `None` the GAP is the plain unmasked mean (unchanged behaviour).
 
         Returns
         -------
-        Predictions: ``(B, 1, num_classes)``.
+        Predictions: `(B, 1, num_classes)`.
         """
         return self._forward_onehot(x.transpose(1, 2), content_mask=content_mask)
 
@@ -402,15 +387,15 @@ class DilatedCNN(BaseModel):
         Parameters
         ----------
         x
-            Integer-encoded sequence of shape ``(B, L)``, values in ``{0..3}``.
+            Integer-encoded sequence of shape `(B, L)`, values in `{0..3}`.
         content_mask
-            Optional bp-resolution content mask ``(B, L)``, ``True`` = real content.
+            Optional bp-resolution content mask `(B, L)`, `True` = real content.
             When provided, the GAP averages over real positions only (fill excluded);
-            when ``None`` the GAP is the plain unmasked mean (unchanged behaviour).
+            when `None` the GAP is the plain unmasked mean (unchanged behaviour).
 
         Returns
         -------
-        Predictions of shape ``(B, 1, num_classes)``.
+        Predictions of shape `(B, 1, num_classes)`.
         """
         # One-hot encode using the project's canonical encoding function
         x = indices_to_onehot(x)  # (B, L) -> (B, L, 4)
@@ -425,19 +410,19 @@ class DilatedCNN(BaseModel):
         return self._forward_onehot(x, content_mask=content_mask)
 
     def _forward_onehot(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
-        """Shared conv stack on channels-first one-hot input ``(B, 4, L)``.
+        """Shared conv stack on channels-first one-hot input `(B, 4, L)`.
 
-        Both ``forward`` (integer path) and ``forward_onehot`` (one-hot
-        path) delegate here after converting to ``(B, 4, L)``.
+        Both `forward` (integer path) and `forward_onehot` (one-hot
+        path) delegate here after converting to `(B, 4, L)`.
 
-        When ``content_mask`` is given it is downsampled by the *same* ``first_pool``
-        and symmetric residual crops the features undergo, so it stays length-aligned at
-        the GAP, where :func:`~regrex.models.pooling.masked_mean` keeps fill out of the
+        When `content_mask` is given it is downsampled with the geometry of `first_pool`
+        (see `_pool_mask()`) and the symmetric residual crops the features undergo, so it
+        stays length-aligned at the GAP, where `masked_mean()` keeps fill out of the
         average. This preserves *alignment*, not exact masked-pooling semantics: a pool
         window straddling the content/fill boundary can fold fill-derived activations
-        into a bin the mask marks valid (as ``first_conv``'s receptive field already
+        into a bin the mask marks valid (as `first_conv`'s receptive field already
         does). It is an accepted boundary approximation whose goal is to stop the GAP
-        denominator being diluted by fill; exact mask-aware pooling (``pool(x*m)/pool(m)``)
+        denominator being diluted by fill; exact mask-aware pooling (`pool(x*m)/pool(m)`)
         is deferred.
         """
         # Track the content mask as a float (B, 1, L) so it can broadcast across
@@ -448,9 +433,9 @@ class DilatedCNN(BaseModel):
                 msg = f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
                 logger.error(msg)
                 raise ValueError(msg)
-            # Reusing first_pool on the mask (below) only downsamples correctly if the
-            # pool is parameter-free (MaxPool/AvgPool); a parameterized pool would apply
-            # learned weights to a 0/1 mask and silently corrupt it. Even parameter-free,
+            # Pooling the mask with first_pool's geometry (below) only downsamples correctly
+            # if the pool is parameter-free (MaxPool/AvgPool); a parameterized pool would
+            # apply learned weights to a 0/1 mask and silently corrupt it. Even parameter-free,
             # a padded AvgPool1d (count_include_pad=True) softens the mask to fractional
             # edge values rather than a clean 0/1 -- an accepted approximation, not exact.
             if self.first_pool is not None and any(p.numel() for p in self.first_pool.parameters()):
@@ -459,6 +444,7 @@ class DilatedCNN(BaseModel):
                 raise ValueError(msg)
             # Match x's device and dtype: the mask may arrive on CPU while x is on GPU.
             mask = content_mask.unsqueeze(1).to(device=x.device, dtype=x.dtype)  # (B, 1, L)
+            has_content = (mask > 0).any(dim=2).squeeze(1)  # (B,), before the pool and crops
 
         # First conv block
         x = self.first_conv(x)
@@ -469,9 +455,7 @@ class DilatedCNN(BaseModel):
         if self.first_pool is not None:
             x = self.first_pool(x)
             if mask is not None:
-                # Reuse the same pool (guaranteed parameter-free above) so the mask
-                # downsamples to the identical spatial length as the features.
-                mask = self.first_pool(mask)
+                mask = _pool_mask(self.first_pool, mask)
         if self.first_dropout is not None:
             x = self.first_dropout(x)
 
@@ -505,6 +489,20 @@ class DilatedCNN(BaseModel):
         # GAP -> linear -> activation. With a content mask, average over real
         # positions only (de-diluted); otherwise the plain unmasked mean.
         if mask is not None:
+            # A row whose content lies entirely in the receptive-field margin cropped above
+            # would be pooled over nothing and predicted from the bias alone, while the
+            # support mask (a fact about the data) still supervises it. Refuse such rows.
+            # An all-fill row has nothing to see and is excluded downstream, so it passes.
+            hidden = has_content & ~(mask.squeeze(1) > 0).any(dim=1)
+            if hidden.any():
+                rows = torch.nonzero(hidden).flatten().tolist()
+                msg = (
+                    f"Rows {rows} have content only in the receptive-field margin that DilatedCNN "
+                    "crops before pooling, so their prediction cannot depend on it. Trim the fill so "
+                    "the content reaches the pooled region, or drop these rows."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
             x = masked_mean(x, mask, dim=2)  # (B, num_filters)
         else:
             x = self.gap(x).squeeze(-1)  # (B, num_filters)
@@ -523,14 +521,14 @@ def load_dilated_cnn_from_lightning_checkpoint(
     map_location: str | None = None,
 ) -> DilatedCNN:
     """
-    Load DilatedCNN from a Lightning checkpoint (``.ckpt`` file).
+    Load DilatedCNN from a Lightning checkpoint (`.ckpt` file).
 
     Parameters
     ----------
     checkpoint_path
-        Path to the Lightning ``.ckpt`` file.
+        Path to the Lightning `.ckpt` file.
     map_location
-        Device mapping (e.g. ``'cpu'``, ``'cuda:0'``).
+        Device mapping (e.g. `'cpu'`, `'cuda:0'`).
 
     Returns
     -------
@@ -561,6 +559,40 @@ def load_dilated_cnn_from_lightning_checkpoint(
     return cast("DilatedCNN", model)
 
 
+def _pool_mask(pool: nn.Module, mask: torch.Tensor) -> torch.Tensor:
+    """Downsample a ``(B, 1, L)`` content mask with the geometry of ``pool``, without calling it.
+
+    The mask must shrink exactly as the features do, but it must not pass through the pool
+    *module*: attribution hooks on that module (tangermeme's DeepLIFT rescale rule for
+    ``MaxPool1d``) record each call's input and output, and a second call with the
+    single-channel mask would overwrite the feature activations and break the backward
+    pass. ``MaxPool1d`` and ``AvgPool1d`` use their functional forms; an ``nn.Sequential``
+    is walked child by child; any other parameter-free leaf pool runs its ``forward``
+    directly, which bypasses module hooks. A composite of another kind is refused, because
+    its ``forward`` would call its children and so their hooks.
+    """
+    with torch.no_grad():
+        if isinstance(pool, nn.MaxPool1d):
+            return F.max_pool1d(mask, pool.kernel_size, pool.stride, pool.padding, pool.dilation, pool.ceil_mode)
+        if isinstance(pool, nn.AvgPool1d):
+            return F.avg_pool1d(
+                mask, pool.kernel_size, pool.stride, pool.padding, pool.ceil_mode, pool.count_include_pad
+            )
+        if isinstance(pool, nn.Sequential):
+            for child in pool:
+                mask = _pool_mask(child, mask)
+            return mask
+        if next(pool.children(), None) is not None:
+            msg = (
+                f"content_mask needs a first_pool that is MaxPool1d, AvgPool1d, a parameter-free leaf pool, or an "
+                f"nn.Sequential of those; got {type(pool).__name__} with child modules, whose forward hooks would "
+                "see the mask. Use one of those pools, or run without a content_mask."
+            )
+            logger.error(msg)
+            raise TypeError(msg)
+        return cast(torch.Tensor, pool.forward(mask))
+
+
 _POOLS = {f"torch.nn.{name}" for name in ("MaxPool1d", "AvgPool1d")} | {
     f"torch.nn.modules.pooling.{name}" for name in ("MaxPool1d", "AvgPool1d")
 }
@@ -570,8 +602,8 @@ def _input_length_for(reduction: int, first_conv_pool: Mapping[str, Any] | None)
     """Return the smallest input length leaving one position after the dilated convolutions.
 
     *reduction* is the total length the unpadded dilated convolutions remove; the first
-    convolution keeps the length (``padding="same"``). A first pool is inverted when it is a
-    ``MaxPool1d`` or ``AvgPool1d`` with ``ceil_mode`` off; any other pool gives ``None``
+    convolution keeps the length (`padding="same"`). A first pool is inverted when it is a
+    `MaxPool1d` or `AvgPool1d` with `ceil_mode` off; any other pool gives `None`
     (no declared minimum).
     """
     needed = reduction + 1
@@ -599,7 +631,7 @@ def create_dilated_cnn(
     """
     Factory function to create a DilatedCNN from config kwargs.
 
-    Infers ``num_classes`` from ``target_names`` so it doesn't
+    Infers `num_classes` from `target_names` so it doesn't
     need to be specified in the YAML config.
 
     Parameters
@@ -608,7 +640,7 @@ def create_dilated_cnn(
         Track names (list for single-species, dict for multi-species).
     species_list
         Ignored. Accepted for API parity with Enformer factory so that
-        ``BaseLightningModule`` can call all factories uniformly.
+        `BaseLightningModule` can call all factories uniformly.
     **model_config
         All other DilatedCNN constructor kwargs (from Hydra config).
 

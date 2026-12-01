@@ -1,113 +1,140 @@
+---
+hide:
+  - navigation
+  - toc
+---
+
+<div class="regrex-hero" markdown="1">
+
+<div class="regrex-hero-copy" markdown="1">
+
 # RegRex
 
-![RegRex logo: a T. rex in a lab coat playing a DNA double helix like a guitar](assets/regrex-logo.png){ align=right width="200" }
+<p class="regrex-tagline">Regulatory regex.<br>Nature’s own regular expression.</p>
 
-**Decoding the regex of regulatory DNA.**
+Learn how DNA sequence shapes regulatory activity. Train and compare models,
+interpret their predictions, and design candidate enhancers for specific cell types.
 
-RegRex is a modular framework for regulatory genomics: train and evaluate sequence-to-function models
-(Enformer, Borzoi, AlphaGenome, DilatedCNN and others), interpret their predictions (attribution,
-in silico mutagenesis, motif analysis), design synthetic cell-type-specific enhancers, and predict the
-effects of non-coding variants.
+[Python quick start](getting-started/quick-start.md#python-api-from-dna-to-a-plot){ .md-button .md-button--primary }
+[Install & set up](getting-started/installation.md){ .md-button }
 
-**Why RegRex?** Regex is short for *regular expression*, a pattern that matches text.
-RegRex is the *regulatory regex*, mapping nature's regular expressions: the transcription factor
-binding motifs written into regulatory DNA. The T. rex is our mascot, here jamming on a DNA guitar.
+</div>
 
-!!! warning "Work in progress (beta)"
-    This codebase is actively evolving.
-    Expect API and config changes between versions, including breaking changes.
-    Prefer pinning to a specific commit or release for reproducible projects.
+![RegRex mascot: a green T. rex in a lab coat and sunglasses playing a DNA double helix like a guitar](assets/regrex-logo.png){ .regrex-mascot width="512" height="512" }
 
-## Start here
+</div>
 
-Install once:
+## Try RegRex
 
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-git clone git@github.com:AllenOCTO/RegRex.git
-cd RegRex
-uv sync
-```
+[Before you run](#before-you-run){ .md-button .regrex-jump }
+[Start from a question](#start-from-a-question){ .md-button .regrex-jump }
+[Build on a shared model interface](#build-on-a-shared-model-interface){ .md-button .regrex-jump }
 
-Choose your workflow:
+### Before you run
 
-=== "Train a model"
+[Install & set up](getting-started/installation.md) to prepare your environment.
+For W&B tracking, put your API key in your local `.env` file and select an account
+or team that can write to the chosen project. W&B tracking is recommended; the
+setup guide also explains how to opt out.
 
-    ```bash
-    uv run python regrex/train.py \
-        data=demo/single_species datamodule=demo/default \
-        trainer.max_epochs=5 \
-        name=my_first_train_run
-    ```
+For the M1 workflow, **prepare the dataset first, then train the DilatedCNN**.
+These are full data and training workflows, not short CPU demonstrations.
+Use the [configuration quick start](getting-started/quick-start.md) when you need
+to adapt an example to your model, data, or compute environment.
 
-=== "Run inference"
+### Start from a question
 
-    ```bash
-    uv run python regrex/inference.py \
-        model=enformer_pretrained \
-        data.file_path=/path/to/sequences.tsv \
-        data.sequence_column=sequence \
-        method=embeddings \
-        name=my_first_inference_run
-    ```
+**New to the Python API?** [List available models and go from real DNA to a plot](getting-started/quick-start.md#python-api-from-dna-to-a-plot)
+with pretrained Enformer, HBE1 and ACTB sequences, and named K562/HepG2 tracks. The prediction example
+runs on a CUDA GPU or a CPU (about 6 GB RAM and 2 minutes on 4 cores, after a one-time weight
+download) with no W&B login; listing models does not download weights.
 
-=== "Generate sequences"
+Start from a biological question. The links below take you to worked tutorials
+or a focused guide, with data and compute requirements stated up front.
+[Browse all tutorials](tutorials/index.md) for the complete overview.
 
-    ```bash
-    uv run python regrex/generate.py \
-        generator=ledidi_example \
-        model=enformer_pretrained \
-        loss@generator.ledidi_params.output_loss=poisson \
-        name=my_first_generation_run
-    ```
+<div class="feature-grid" markdown="1">
 
-## Core workflows
+<div class="feature-card" markdown="1">
 
-| Workflow | Entry point | Primary guide |
-|---|---|---|
-| Train | `regrex/train.py` | [Training](guides/training.md) |
-| Inference | `regrex/inference.py` | [Inference](guides/inference.md) |
-| Generation | `regrex/generate.py` | [Generation](guides/generation.md) |
-| Finetune | `regrex/train.py --config-name config_finetune` | [Finetuning](guides/finetuning.md) |
+### Prepare data
 
-## If you want to add a model
+Turn human motor-cortex **10X Multiome** peaks and cell-type bigWig signals into a
+training dataset. The tutorial downloads the public Zemke et al. inputs, about 10 GB,
+on its first run; no credentials are needed.
 
-Use the [Adding a new model guide](contributing/development.md#adding-a-new-model), then wire it into Hydra config in `conf/model/` and add regression tests in `tests/models/`.
+[Build the M1 dataset](generated/tutorials/build_zarr_peak_regression.ipynb)
 
-For registry-based loading, add a checkpoint descriptor and zoo name under `conf/checkpoint/` so `load_model()` and `list_models()` discover it.
+[Other input formats](guides/data-preparation/overview.md)
 
-## Documentation map
+</div>
 
-| Guide | Description |
-|---|---|
-| [Installation](getting-started/installation.md) | Environment setup and dependency groups |
-| [Quick Start](getting-started/quick-start.md) | Hydra basics and first commands |
-| [Training](guides/training.md) | Train Enformer, Borzoi, AlphaGenome, or DilatedCNN |
-| [Inference](guides/inference.md) | Run embeddings/contributions from tabular sequences |
-| [Generation](guides/generation.md) | Sequence design with single-model or multi-model Ledidi |
-| [Contributing](contributing/development.md) | Development setup, tests, and model extension workflow |
-| [Infrastructure](infrastructure/index.md) | Beaker and CodeOcean execution |
+<div class="feature-card" markdown="1">
 
-## Architecture
+### Train or finetune
 
-```console
-regrex/
-├── models/        # Model architectures (Enformer, Borzoi, AlphaGenome, DilatedCNN)
-├── data/          # Data loading, zarr datasets, sequence providers
-├── training/      # Callbacks, schedulers, metrics
-├── generating/    # Ledidi sequence generation
-├── losses/        # Loss functions (Poisson, MSE, etc.)
-└── utils/         # Logger, sequence encoding, versioning
-```
+Predict cell-type-specific accessibility or adapt pretrained weights to your data.
 
-All experiments are configured via [Hydra](https://hydra.cc/) YAML files in `conf/`, tracked with [W&B](https://wandb.ai/), and trained using [PyTorch Lightning](https://lightning.ai/).
+- [Train a DilatedCNN on human motor-cortex data](generated/tutorials/train_dilated_cnn_peak_regression.ipynb)
+  — worked tutorial; requires the M1 dataset, a BF16-capable CUDA GPU, and W&B setup.
+- [Explore Enformer training on human barnyard data](generated/tutorials/train_enformer.ipynb)
+  — four batches demonstrate the API; requires a prepared dataset and BF16-capable CUDA GPU.
+- [Finetune Enformer](guides/finetuning.md#enformer-finetuning)
+  — configuration guide; bring your own prepared dataset and download pretrained weights.
 
-## API Reference
+</div>
 
-Auto-generated from docstrings:
+<div class="feature-card" markdown="1">
 
-- [Data](api/data.md) — DataModule, datasets, sequence providers
-- [Models](api/models.md) — BaseModel, EnformerWrapper, BorzoiWrapper, AlphaGenomeWrapper, DilatedCNN, Lightning modules
-- [Training](api/training.md) — Callbacks, schedulers, metrics
-- [Generating](api/generating.md) — LedidiGenerator, oracle, callbacks
-- [Utils](api/utils.md) — Sequence encoding, logging, versioning
+### Benchmark models
+
+<p class="workflow-status">Tutorial planned</p>
+
+Compare models on the same held-out data, target tracks, and metrics.
+We still need to train the benchmark models and write the worked tutorial.
+
+The [evaluation guide](guides/evaluation.md) documents the existing machinery;
+benchmark results and a ready-to-run comparison are not available yet.
+
+</div>
+
+<div class="feature-card" markdown="1">
+
+### Design sequences
+
+Use pretrained Enformer to design candidate sequences toward specified predicted
+DNase activity in **HepG2** and **K562**. The example downloads model weights;
+its candidates still need experimental validation.
+
+- [Design a sequence for one cell type](generated/tutorials/sequence_design.ipynb)
+  — worked tutorial; the public basal ganglia DilatedCNN, about three minutes on a CPU.
+- [Follow the Enformer sequence-design guide](guides/generation.md#basic-usage)
+  — CLI guide for HepG2 and K562 targets; downloads pretrained Enformer weights.
+
+</div>
+
+</div>
+
+### Build on a shared model interface
+
+RegRex supports **DilatedCNN, Enformer, Borzoi, and AlphaGenome** through a shared
+model interface. Input lengths, output tracks, species, and resource requirements
+differ between models; check the selected model before starting an analysis.
+
+Use [Hydra configuration](getting-started/quick-start.md#configuration-system) for
+reproducible CLI runs, explore the [Python API reference](api/index.md), or
+[implement a model](contributing/development.md#adding-a-new-model).
+The [Python API contracts](api/python-contracts.md) distinguish implemented behavior
+from planned interfaces.
+
+!!! warning "Beta: pin your version"
+    APIs and configuration can change between versions. Pin a release or commit for
+    reproducible analyses, and use the documentation version that matches your code.
+
+## Why RegRex?
+
+**RegRex = regulatory regex.** A *regular expression* describes patterns in text;
+RegRex explores patterns in regulatory DNA. Transcription factor binding motifs are
+part of that story, alongside their sequence context and interactions. The name is
+an analogy, not a claim that regulatory biology follows a simple text-matching rule.
+Our T. rex brings the DNA guitar.

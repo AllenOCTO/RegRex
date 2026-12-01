@@ -11,7 +11,7 @@ def track_names_for_species(
     target_names: Sequence[str] | Mapping[str, Sequence[str]],
     species: str | None = None,
 ) -> list[str]:
-    """Return a copy of the selected names; flat names ignore ``species``."""
+    """Return a copy of the selected names; flat names ignore `species`."""
     if isinstance(target_names, Mapping):
         if species is None:
             msg = f"species must be specified for multi-species models. Available species: {sorted(target_names)}"
@@ -51,7 +51,7 @@ def resolve_track_name(track_name: str, names: Sequence[str], *, fuzzy_match: bo
     """Map one name, preferring exact matches over optional substring matching.
 
     Exact duplicate names select their first occurrence. A missing name raises
-    ``KeyError``; an ambiguous case-insensitive substring raises ``ValueError``.
+    `KeyError`; an ambiguous case-insensitive substring raises `ValueError`.
     """
     if track_name in names:
         index = names.index(track_name)

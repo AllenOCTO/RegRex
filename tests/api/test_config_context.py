@@ -214,7 +214,7 @@ def test_explicit_context_rejects_hydra_searchpath_specifications(labs: tuple[Pa
 def test_explicit_context_rejects_searchpath_inputs_before_hydra_uses_them(
     labs: tuple[Path, Path], config_name: str | None, overrides: tuple[str, ...]
 ) -> None:
-    """Regression for T10-R1: Hydra loads from the first override or the primary config,
+    """Regression: Hydra loads from the first override or the primary config,
     so a later ``hydra.searchpath=[]`` must not hide an earlier directory."""
     lab_a, lab_b = labs
     _write(lab_b / "checkpoint" / "only_b.yaml", "_target_: builtins.dict\nsource: only_b\n")

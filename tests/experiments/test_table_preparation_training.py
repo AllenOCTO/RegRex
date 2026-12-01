@@ -299,14 +299,17 @@ def test_categorical_store_trains_with_the_logits_head_and_reloads(peak_run: Pea
     exported = tmp_path / "exported" / "classify.yaml"
     exported.parent.mkdir()
     training.to_yaml(exported)
-    # On this base the public runner refuses classification until its class-order and scalar-mask
-    # checks exist (regrex/_config/obligations.py); the composed run still trains on the core CLI path.
-    with pytest.raises(NotImplementedError, match="targets.class_order_labels"):
-        training.run()
-    assert not (tmp_path / "classify").exists()
+    result = training.run()
+    assert np.isfinite(result.metrics["val__loss"])
+    assert list(result.model.module.target_names) == list(CLASSES)
+    api_last = torch.load(result.last_checkpoint, map_location="cpu", weights_only=False)
 
+    # The exported YAML replays the same run on the core CLI path, to the same weights.
     trained = _train_in_cli(exported, tmp_path / "cli")
-    assert trained["global_step"] > 0
+    assert trained["global_step"] == api_last["global_step"] > 0
+    assert trained["state_dict"].keys() == api_last["state_dict"].keys()
+    for name, value in api_last["state_dict"].items():
+        torch.testing.assert_close(trained["state_dict"][name], value, rtol=0, atol=0, msg=name)
     best = next((tmp_path / "cli" / "checkpoints").glob("epoch=*-val__loss=*.ckpt"))
     assert np.isfinite(float(best.stem.split("val__loss=")[1]))  # the selected checkpoint's validation loss
     # The head wraps the loaded backbone as ``model.base_model.<name>``; its layers must have trained.

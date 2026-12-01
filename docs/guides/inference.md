@@ -5,15 +5,15 @@
 
     ```bash
     # Inference: embeddings
-    uv run python regrex/inference.py \
+    uv run regrex-inference \
         data.file_path=sequences.tsv method=embeddings
 
     # Interpretation: attribution scores, seqlets, ISM, etc.
-    uv run python regrex/interpret.py \
+    uv run regrex-interpret \
         data.file_path=sequences.tsv method=contributions
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
-    uv run python regrex/variant_effects.py \
+    uv run regrex-variant-effects \
         variant_effects.gwas_file=gwas.tsv \
         variant_effects.fasta_file=hg38.fa
     ```
@@ -33,8 +33,8 @@ All outputs are written to `hydraruns/<name>/<date>/<time>/`.
 ## Data handling
 
 All Python-API inference flows in this guide funnel sequences through the
-[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) and
-[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
+[`SequenceData`](../api/reference/regrex.data.inputs.sequence_data.SequenceData.md) and
+[`GenomicData`](../api/reference/regrex.data.inputs.genomic_data.GenomicData.md)
 containers rather than building tensors by hand. The containers own:
 
 - integer / one-hot encoding,
@@ -93,9 +93,13 @@ method:
 Changing only `method.name` retains the previous preset's parameters rather than
 loading the selected runner's preset.
 
-For interpretation, use `method=contributions method.n_shuffles=20`.
-Contributions and seqlets select their inner algorithm with `method.algorithm`,
-such as `method.algorithm=saliency` (`saliency`, `integrated_gradients` or `ism`).
+For interpretation, use `method=contributions method.num_baselines=20`.
+Contributions and seqlets both select an inner algorithm with `method.algorithm`, but
+the choices differ: `contributions` takes `saliency`, `integrated_gradients` or `ism`,
+and `seqlets` takes `recursive` or `tfmodisco`.
+For contributions, the default `method.backend=gradient` sets the number of shuffled
+baselines with `method.num_baselines`; `method.n_shuffles` applies only with
+`method.backend=tangermeme`.
 Genomic visualization settings live under `method.visualization`.
 Run the five interpretation methods with `interpret.py`, and embeddings with
 `inference.py`. Dataset splitting has its own `data.split_config.method` setting.
@@ -104,13 +108,13 @@ Run the five interpretation methods with `interpret.py`, and embeddings with
 
 ```bash
 # From a TSV/CSV file
-uv run python regrex/inference.py \
+uv run regrex-inference \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=embeddings
 
 # From a FASTA file
-uv run python regrex/inference.py \
+uv run regrex-inference \
     model=enformer_pretrained \
     data=inference/fasta \
     data.file_path=/path/to/sequences.fa \
@@ -120,7 +124,7 @@ uv run python regrex/inference.py \
 ### Interpretation: Contribution scores
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=contributions \
@@ -130,11 +134,18 @@ uv run python regrex/interpret.py \
 
 The preset takes the same methods and options as
 [`regrex.contributions`](../api/python-contracts.md#contribution-scores):
-`method.algorithm` is `saliency`, `integrated_gradients` or `ism`, and
+`method.algorithm` is `integrated_gradients` (default, as in Python), `saliency` or `ism`, and
 `method.reduce_bins`, `method.bins`, `method.positions` (ISM), `method.baseline_type`,
-`method.num_steps` and `method.num_baselines` (integrated gradients) mean what they mean
-there. Sequence *i* uses baseline seed `seed + i` from the root `seed`, as one Python call
-over all sequences would.
+`method.gap_handling`, `method.num_steps` and `method.num_baselines` (integrated gradients)
+mean what they mean there. Sequence *i* uses baseline seed `seed + i` from the root `seed`,
+as one Python call over all sequences would. `method.gap_handling=segment` (default)
+shuffles each run of bases between N, padding and fill on its own, keeping every adjacent
+pair of a dinucleotide-shuffled sequence; `join` shuffles across those gaps. See
+[shuffled baselines](../api/python-contracts.md#contribution-scores) for what each keeps.
+The default integrated gradients evaluates `(num_steps + 1) * num_baselines` path points per
+sequence, 650 with the preset's 25 steps and 25 baselines, each with a forward and backward
+pass; `saliency` needs one. Set `method.algorithm` explicitly in scripts whose cost or
+output must stay fixed.
 
 | Earlier `method.algorithm` | Now |
 |---|---|
@@ -151,7 +162,7 @@ species of a per-species model raise, so run them one species at a time.
 ### Interpretation: Seqlet discovery (motif patterns)
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=seqlets \
@@ -164,13 +175,13 @@ By default runs on a 10 bp centred window. Use `start`/`end` to target a specifi
 
 ```bash
 # Default 10 bp centre window (fast smoke test)
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=saturation_mutagenesis
 
 # Specific 200 bp region of interest
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=saturation_mutagenesis \
@@ -189,13 +200,13 @@ Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 
 ```bash
 # From a GWAS Catalog TSV
-uv run python regrex/variant_effects.py \
+uv run regrex-variant-effects \
     model=enformer_pretrained \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
-uv run python regrex/variant_effects.py \
+uv run regrex-variant-effects \
     model=enformer_pretrained \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
@@ -204,7 +215,7 @@ uv run python regrex/variant_effects.py \
 ### Interpretation: Genomic region visualization
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/regions.tsv \
     method=genomic_region
@@ -213,11 +224,18 @@ uv run python regrex/interpret.py \
 ### Interpretation: Motif marginalization
 
 ```bash
-uv run python regrex/interpret.py \
+uv run regrex-interpret \
     model=enformer_pretrained \
     data.file_path=/path/to/sequences.tsv \
     method=marginalization
 ```
+
+Each motif is centred on the sequence midpoint, and position testing centres it at
+`input_length * fraction`. Motifs may contain N as a wildcard that keeps the sequence's own
+base. The marginalization, seqlets and genomic-region methods, and `contributions` with
+`backend=tangermeme`, run on tangermeme. Padding and N are held fixed, score zero and reach
+the model as encoded, as in the native methods; tangermeme itself never sees them. Each
+task hands the sequence container's content mask to mask-aware models.
 
 ## Python API workflow
 
@@ -244,13 +262,15 @@ model = model.to("cuda" if torch.cuda.is_available() else "cpu")
 sequence = "ATCG" * 49152  # 196,608 bp
 seqs = SequenceData.from_model(sequence, model=model)
 
-# Predict
+# Predict. Pretrained Enformer has human and mouse heads, so name the species.
 with torch.no_grad():
-    predictions = model.forward_onehot(seqs.prepare_onehot())  # (1, 896, 5313)
+    predictions = model.forward_onehot(seqs.prepare_onehot(), species="human")  # (1, 896, 5313)
 
+# target_names is keyed by species: {"human": [...], "mouse": [...]}
+human_tracks = model.target_names["human"]
 print(f"Output shape: {predictions.shape}")
-print(f"Tracks: {len(model.target_names)}")
-print(f"First 5 tracks: {model.target_names[:5]}")
+print(f"Tracks: {len(human_tracks)}")
+print(f"First 5 tracks: {human_tracks[:5]}")
 ```
 
 Sequences shorter than `model.input_length` are centre-padded automatically;
@@ -261,8 +281,7 @@ longer sequences are centre-cropped. See the
 
 ```python
 # Find tracks by name
-target_names = model.target_names
-dnase_tracks = [i for i, name in enumerate(target_names) if "DNASE" in name]
+dnase_tracks = [i for i, name in enumerate(human_tracks) if "DNASE" in name]
 print(f"Found {len(dnase_tracks)} DNASE tracks")
 
 # Extract predictions for specific tracks
@@ -313,8 +332,8 @@ The rest of the inference workflow is the same as the pretrained Enformer exampl
 ## Batched inference
 
 For large-scale inference, prefer the
-[`SequenceData`](../api/data.md#regrex.data.inputs.sequence_data) /
-[`GenomicData`](../api/data.md#regrex.data.inputs.genomic_data)
+[`SequenceData`](../api/reference/regrex.data.inputs.sequence_data.SequenceData.md) /
+[`GenomicData`](../api/reference/regrex.data.inputs.genomic_data.GenomicData.md)
 containers — they handle integer encoding, padding to `model.input_length`,
 device transfers, and per-sequence metadata in one place. See the
 [Sequence Containers guide](sequence-containers.md) for the full API.
@@ -367,7 +386,7 @@ To study how flanking context affects predictions, run a design shorter than the
 | `pad_token` | uniform `ONEHOT_PAD` (`[0.25]*4`) |
 | `N` | `ONEHOT_N` (`[0,0,0,0]`, no signal) |
 | `random` | i.i.d. uniform A/C/G/T (seeded) |
-| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control) |
+| `dinucleotide_shuffle` | dinucleotide-shuffled copies of the design (composition-matched control); N and padding stay in place and split the shuffled runs |
 | `genomic` | the design's real genomic context from a FASTA |
 | `quiet_locus` | sequence from a user-supplied silent/background region |
 
@@ -405,7 +424,7 @@ Key points:
 Generation composes seeded random fill by default. Select another preset with, for example:
 
 ```bash
-uv run python regrex/generate.py fill=dinucleotide_shuffle
+uv run regrex-generate fill=dinucleotide_shuffle
 ```
 
 For multi-model generation the preset is applied to every model; override individual
@@ -413,20 +432,21 @@ For multi-model generation the preset is applied to every model; override indivi
 
 ## Tutorial: DilatedCNN inference on brain cell types
 
-A complete tutorial demonstrating inference on brain cell type accessibility data is available in `tutorials/dilated_cnn_inference.py`. It covers:
+`tutorials/dilated_cnn/dilated_cnn_inference.py` runs the pretrained `BG-human-dilatedCNN` on 1,000 held-out
+regions downloaded from a public, checksum-pinned table, and compares its predictions with measured accessibility
+in 59 basal ganglia cell types. It runs on a CPU in about a minute and covers:
 
-1. Loading AnnData with 59 brain cell types
-2. Loading a DilatedCNN from a Lightning checkpoint
-3. Fetching genomic sequences from hg38
-4. Batched inference with per-cell-type correlation analysis
-5. Visualization (bar charts, scatter plots, heatmaps)
+1. Loading the model with `load_model` and the regions' sequences with `SequenceData.from_model`
+2. Batched prediction with `forward_onehot`
+3. Measured-versus-predicted scatter and per-cell-type correlation
+4. Whether the model finds the cell type a region is specific to
 
 To run it as a notebook:
 
 ```bash
-uv sync --group notebooks
-uv run jupytext --to notebook tutorials/dilated_cnn_inference.py
-uv run jupyter notebook tutorials/dilated_cnn_inference.ipynb
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks/03_dilated_cnn/04_dilated_cnn_inference.ipynb
 ```
 
 See `regrex.models.base.BaseModel` in the [API reference](../api/models.md) for full interface documentation.

@@ -1,9 +1,8 @@
 """A run designed by the CLI, read back through the Python API.
 
 This is the boundary neither side's unit tests cover: the CLI composes its run
-with Hydra and the Python API composes its own, and for a while each recorded
-what only it could read. A record from one path has to describe its run to the
-other, or a reader silently reports the wrong settings for a real design.
+with Hydra and the Python API composes its own. A record from one path has to
+describe its run to the other, or a reader silently reports the wrong settings for a real design.
 """
 
 import subprocess
@@ -12,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import torch
+import yaml
 
 from regrex import GenerationResult
 from regrex.models.dilated_cnn import create_dilated_cnn
@@ -43,7 +43,12 @@ output_activation: {_target_: torch.nn.Softplus}
 """
 
 _GENERATOR_YAML = """
-_target_: regrex.generating.generator.LedidiGenerator
+defaults:
+  - /loss@method_params.input_loss: l1
+  - /loss@method_params.output_loss: poisson
+  - _self_
+method: ledidi
+_target_: regrex.generating.generator.SequenceGenerator
 target_configs:
   track_targets: {cellA: 4.0}
   sparsity_mode: "zero"
@@ -52,7 +57,8 @@ target_configs:
   reduce: "mean"
   padding_mode: "random"
   fill: ${fill}
-ledidi_params:
+max_iter: 10
+method_params:
   input_loss: ???
   output_loss: ???
   n_repeats: 1
@@ -60,7 +66,6 @@ ledidi_params:
   tau: 1.0
   l: 0
   batch_size: 2
-  max_iter: 10
   early_stopping_iter: 5
   min_improvement: 1e-4
   lr: 0.5
@@ -102,17 +107,13 @@ def _oracle():
     )
 
 
-@pytest.fixture(scope="module", params=["zero", "ignore"])
-def cli_run(tmp_path_factory, request) -> GenerationResult:
-    """Design once through a real ``regrex/generate.py`` process, and reopen it."""
-    root = tmp_path_factory.mktemp("cli")
+def _design_through_the_cli(root: Path, config: dict, *, overrides: list[str] | None = None) -> GenerationResult:
+    """Run one real ``regrex/generate.py`` process on *config*, and reopen its record."""
     conf = root / "conf"
     (conf / "model").mkdir(parents=True)
     (conf / "generator").mkdir(parents=True)
     (conf / "model" / "tiny_cnn.yaml").write_text(_MODEL_YAML)
-    (conf / "generator" / "tiny.yaml").write_text(
-        _GENERATOR_YAML.replace('"zero"', f'"{request.param}"').replace("cellA: 4.0", "cellC: 4.0")
-    )
+    (conf / "generator" / "tiny.yaml").write_text(yaml.safe_dump(config))
 
     completed = subprocess.run(
         [
@@ -121,6 +122,7 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
             f"--config-dir={conf}",
             "model=tiny_cnn",
             "generator=tiny",
+            *(overrides or []),
             f"data.length={_LENGTH}",
             "fill=n",
             "seed=0",
@@ -149,10 +151,41 @@ def cli_run(tmp_path_factory, request) -> GenerationResult:
     return GenerationResult.open(records[0].parent)
 
 
+@pytest.fixture(
+    scope="module", params=[(method, sparsity) for method in ("ledidi", "gradabeam") for sparsity in ("zero", "ignore")]
+)
+def cli_run(tmp_path_factory, request) -> GenerationResult:
+    """Design once through a real ``regrex/generate.py`` process, and reopen it."""
+    root = tmp_path_factory.mktemp("cli")
+    method, sparsity = request.param
+    config = yaml.safe_load(_GENERATOR_YAML.replace('"zero"', f'"{sparsity}"').replace("cellA: 4.0", "cellC: 4.0"))
+    objective_override: list[str] = []
+    if method == "gradabeam":
+        config.pop("defaults")
+        config["method"] = method
+        config["max_edits"] = 4
+        config["device"] = "cpu"
+        config["max_iter"] = 2
+        config["method_params"] = {
+            "beam_size": 4,
+            "n_samples": 4,
+            "max_rollout_len": 2,
+            "n_rollouts_per_root": 1,
+        }
+        if sparsity == "zero":
+            objective_override = ["generation_objective@generator.generation_objective=composite_specificity"]
+        else:
+            config["generation_objective"] = {
+                "_target_": "regrex.generating.objectives.WeightedCompositeObjective",
+                "components": [{"_target_": "regrex.generating.objectives.MeanOnStrength"}],
+            }
+    return _design_through_the_cli(root, config, overrides=objective_override)
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 def test_a_cli_run_reports_the_tracks_it_designed_for(cli_run):
-    """``on_target`` used to come back empty for every CLI run."""
+    """Numeric CLI track targets stay in the recorded config; ``on_target`` names no tracks."""
     assert cli_run.on_target == []
     assert cli_run.off_target is None
     assert cli_run.config["generation"]["track_targets"] == [{"cellC": 4.0}]
@@ -259,7 +292,7 @@ def test_a_cli_run_re_predicts_through_the_python_api(cli_run):
 _DESIGN_LENGTH = 32
 
 
-def _checkpoint(path: Path) -> Path:
+def _checkpoint(path: Path, *, target_names: list[str] | None = None) -> Path:
     """A real checkpoint, so the exported job loads the oracle's own weights back."""
     from regrex.models.lightning_module import BaseLightningModule
 
@@ -267,7 +300,7 @@ def _checkpoint(path: Path) -> Path:
     module = BaseLightningModule(
         mode="single-species",
         species="human",
-        target_names=_TRACKS,
+        target_names=_TRACKS if target_names is None else target_names,
         model_config={
             "_target_": "regrex.models.dilated_cnn.create_dilated_cnn",
             "input_length": _LENGTH,
@@ -298,7 +331,7 @@ def _checkpoint(path: Path) -> Path:
     return path
 
 
-def _exported(tmp_path: Path, *, seed=0, padded=False):
+def _exported(tmp_path: Path, *, seed=0, padded=False, method="ledidi", off_target="all"):
     """A short design composed in Python, written out as a CLI job."""
     import regrex
     from regrex.data.inputs.sequence_data import SequenceData
@@ -315,29 +348,52 @@ def _exported(tmp_path: Path, *, seed=0, padded=False):
             bin_size=1,
         ),
         on_target=["cellA"],
-        off_target="all",
+        off_target=off_target,
         objective="composite_specificity",
         fill="n",
         n_candidates=2,
         seed=seed,
         output_dir=tmp_path / "python",
         record_fill_context=True,
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        method=method,
+        max_iter=3,
+        device="cpu",
+        overrides=(
+            [
+                "generator.method_params.batch_size=2",
+                "generator.method_params.lr=0.5",
+                "loss@generator.method_params.input_loss=l1",
+                "loss@generator.method_params.output_loss=poisson",
+            ]
+            if method == "ledidi"
+            else [
+                "generator.method_params.beam_size=4",
+                "generator.method_params.max_rollout_len=2",
+                "generator.method_params.n_rollouts_per_root=1",
+            ]
+        ),
     )
     return design, design.to_yaml(tmp_path / "job" / "replay.yaml")
 
 
 @pytest.mark.integration
 @pytest.mark.slow
-@pytest.mark.parametrize("seed,padded", [(0, False), (17, True)])
-def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padded):
-    """The gate this stack was asked for: Python composes it, the CLI runs it.
+@pytest.mark.parametrize(
+    "seed,padded,off_target",
+    [
+        (0, False, "all"),
+        (17, True, "all"),
+        pytest.param(7, False, ["cellB"], id="subset"),
+    ],
+)
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padded, method, off_target):
+    """Python composes a run and the CLI runs it.
 
-    The exported file used to hold only the settings ``from_yaml`` reads, so handing
-    it to the CLI failed with ``Key 'generator' is not in struct`` — the two halves
-    of the API could not hand a run to each other.
+    The exported file holds every setting the CLI composes, not only those
+    ``from_yaml`` reads; otherwise the CLI fails with ``Key 'generator' is not in struct``.
     """
-    design, exported = _exported(tmp_path, seed=seed, padded=padded)
+    design, exported = _exported(tmp_path, seed=seed, padded=padded, method=method, off_target=off_target)
 
     completed = subprocess.run(
         [sys.executable, "regrex/generate.py", f"--config-dir={exported.parent}", f"--config-name={exported.stem}"],
@@ -363,7 +419,13 @@ def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padde
     )
     designed = design.run()
 
+    for result in (replayed, designed):
+        assert result.config["generation"]["max_iter"] == 3
+        assert result.config["generation"]["device"] == "cpu"
     assert replayed.on_target == designed.on_target
+    assert replayed.off_target == designed.off_target
+    if isinstance(off_target, list):
+        assert list(replayed.predictions.columns) == ["cellA", "cellB"]
     assert replayed.sequences == designed.sequences
     import numpy as np
 
@@ -381,7 +443,135 @@ def test_an_exported_design_replays_in_a_fresh_cli_process(tmp_path, seed, padde
     replay = Generation.from_yaml(
         replayed.run_dir / "generation.yaml", model=design._models[0], sequences=design._sequences
     )
+    assert replay.preview().max_iter == design.preview().max_iter == 3
+    assert replay.preview().device == design.preview().device == "cpu"
     assert replay.preview().generation.resolved_objective == design.preview().generation.resolved_objective
+
+
+@pytest.mark.parametrize("method", ["ledidi", "gradabeam"])
+@pytest.mark.parametrize("completed", [False, True], ids=["job", "record"])
+@pytest.mark.parametrize(
+    ("on_target", "local_targets", "on_positions"),
+    [
+        (["B", "A", "C"], [["A", "C"], ["B", "A"]], [[0, 1], [0, 1]]),
+        (["C", "A", "B"], [["C", "A"], ["A", "B"]], [[1, 0], [1, 0]]),
+    ],
+    ids=["interleaved", "reversed"],
+)
+def test_overlapping_target_orders_roundtrip(tmp_path, method, completed, on_target, local_targets, on_positions):
+    """A global declaration can interleave targets absent from individual models."""
+    import numpy as np
+    import pandas as pd
+
+    from regrex import Model
+    from regrex.data.inputs.sequence_data import SequenceData
+    from regrex.experiments import Generation
+    from regrex.generating._composition import resolve_objective
+    from regrex.utils.sequence_encoding import seq_to_one_hot_torch
+
+    models = [
+        Model.from_checkpoint(_checkpoint(tmp_path / f"oracle-{i}.ckpt", target_names=tracks))
+        for i, tracks in enumerate((["A", "C", "off"], ["B", "A", "off"]))
+    ]
+    for model in models:
+        model.module.eval()
+    reference = "ACGT" * (_LENGTH // 4)
+    sequences = SequenceData([reference], input_length=_LENGTH)
+    params = {"batch_size": 2}
+    params.update(
+        {"verbose": False} if method == "ledidi" else {"beam_size": 2, "max_rollout_len": 1, "n_rollouts_per_root": 1}
+    )
+    design = Generation(
+        model=models,
+        sequences=sequences,
+        on_target=on_target,
+        off_target=["off"],
+        objective="composite_specificity",
+        method=method,
+        device="cpu",
+        max_iter=2,
+        method_params=params,
+        seed=17,
+        n_candidates=2,
+        output_dir=tmp_path / "python",
+    )
+    exported = design.to_yaml(tmp_path / "job" / "replay.yaml")
+    original = design.run()
+    source = original.run_dir / "generation.yaml" if completed else exported
+    # A flattened union A,C,B would reject the local order B,A; the global order must satisfy both.
+    replay = Generation.from_yaml(source, model=models, sequences=sequences, output_dir=tmp_path / "replay")
+    replayed = replay.run()
+
+    def check_result(result):
+        assert result.sequences == original.sequences
+        assert list(result.predictions.columns) == [
+            "model_1/A",
+            "model_1/C",
+            "model_1/off",
+            "model_2/B",
+            "model_2/A",
+            "model_2/off",
+        ]
+        for index, oracle in enumerate(result.config["generation"]["oracles"]):
+            query = oracle["settings"]
+            assert query["target_names"] == local_targets[index]
+            assert query["track_indices"] == on_positions[index]
+            assert query["target_tracks"] == [0, 1, 2]
+            assert query["on_target_prediction_indices"] == on_positions[index]
+            assert query["off_target"] == ["off"]
+        encoded = torch.stack([seq_to_one_hot_torch(seq).T for seq in result.sequences])
+        baseline = seq_to_one_hot_torch(reference).T.unsqueeze(0)
+        with torch.no_grad():
+            predictions = torch.cat([model.module.forward_onehot(encoded)[:, 0] for model in models], dim=1)
+            baseline_predictions = torch.cat([model.module.forward_onehot(baseline)[:, 0] for model in models], dim=1)
+        torch.testing.assert_close(torch.tensor(result.predictions.to_numpy(), dtype=torch.float32), predictions)
+        objective = resolve_objective("composite_specificity")
+        objective.prepare(baseline_predictions, [0, 1, 3, 4])
+        torch.testing.assert_close(
+            torch.tensor(result.candidates["objective_loss"].to_numpy(), dtype=torch.float32),
+            objective.per_sequence_loss(predictions),
+        )
+        pd.testing.assert_frame_equal(result.loss_history, original.loss_history, rtol=1e-5, atol=1e-6)
+        for column in original.candidates.select_dtypes(include="number").columns:
+            np.testing.assert_allclose(result.candidates[column], original.candidates[column], rtol=1e-5, atol=1e-6)
+
+    check_result(original)
+    check_result(replayed)
+    if completed:
+        cli_dir = tmp_path / "cli"
+        command = subprocess.run(
+            [
+                sys.executable,
+                "regrex/generate.py",
+                f"--config-dir={exported.parent}",
+                f"--config-name={exported.stem}",
+                f"hydra.run.dir={cli_dir}",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            env={
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(tmp_path),
+                "WANDB_MODE": "disabled",
+                "MPLBACKEND": "Agg",
+                "CUDA_VISIBLE_DEVICES": "",
+                "OMP_NUM_THREADS": "1",
+                "MKL_NUM_THREADS": "1",
+            },
+        )
+        assert command.returncode == 0, command.stdout[-3000:] + command.stderr[-3000:]
+        cli_record = next(cli_dir.rglob("generation.yaml"))
+        check_result(GenerationResult.open(cli_record.parent))
+        check_result(
+            Generation.from_yaml(
+                cli_record,
+                model=models,
+                sequences=sequences,
+                output_dir=tmp_path / "cli-replay",
+            ).run()
+        )
 
 
 @pytest.mark.integration
@@ -428,7 +618,8 @@ def test_a_borrowed_oracle_is_refused_rather_than_exported(tmp_path):
         n_candidates=2,
         seed=0,
         output_dir=tmp_path / "live",
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     )
 
     with pytest.raises(ValueError, match="borrows a live module"):
@@ -469,7 +660,8 @@ def test_export_preserves_original_source_selection(tmp_path, index):
         n_candidates=2,
         seed=17,
         output_dir=tmp_path / "selected",
-        ledidi={"max_iter": 3, "batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
+        max_iter=3,
+        method_params={"batch_size": 2, "lr": 0.5, "input_loss": "l1", "output_loss": "poisson"},
     )
     exported = design.to_yaml(tmp_path / "job" / "selected.yaml")
     job = yaml.safe_load(exported.read_text())
@@ -546,7 +738,7 @@ def test_export_preserves_original_source_selection(tmp_path, index):
             path, model=checkpoint_model, sequences=sequences, output_dir=tmp_path / f"python-{label}"
         )
         assert replay._index == selected
-        assert replay._ledidi_params["input_mask"] == design._ledidi_params["input_mask"]
+        assert replay._method_params["input_mask"] == design._method_params["input_mask"]
         assert replay._config["hard_edit_budget_fraction"] == design._config["hard_edit_budget_fraction"]
         replayed_python = replay.run()
         assert_run(replayed_python)
@@ -566,15 +758,17 @@ def test_export_preserves_original_source_selection(tmp_path, index):
 @pytest.mark.integration
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "component",
+    "method,component",
     [
-        "initialization_sequence_provider",
-        "initialization_sequence_provider_preset",
-        "loss_balance",
-        "loss_balance_preset",
+        ("ledidi", "initialization_sequence_provider"),
+        ("ledidi", "initialization_sequence_provider_preset"),
+        ("gradabeam", "initialization_sequence_provider"),
+        ("gradabeam", "initialization_sequence_provider_preset"),
+        ("ledidi", "loss_balance"),
+        ("ledidi", "loss_balance_preset"),
     ],
 )
-def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, component):
+def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, method, component):
     from copy import deepcopy
 
     import hydra
@@ -583,7 +777,7 @@ def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, co
 
     from regrex.experiments import Generation
 
-    design, exported = _exported(tmp_path, seed=17)
+    design, exported = _exported(tmp_path, seed=17, method=method)
     document = yaml.safe_load(exported.read_text())
     field = component.removesuffix("_preset")
     if field == "initialization_sequence_provider":
@@ -644,3 +838,31 @@ def test_cli_only_components_execute_but_python_replay_refuses_them(tmp_path, co
     for path in (exported, recorded, legacy):
         with pytest.raises(ValueError, match=field + ".*CLI"):
             Generation.from_yaml(path, model=design._models[0], sequences=design._sequences)
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_a_cli_ledidi_run_designs_inside_a_strict_edit_budget(tmp_path):
+    """Issue #630: the campaign that failed was a capped Ledidi run, composed by the CLI.
+
+    The cap has to reach the optimizer from a Hydra job the same way it reaches it
+    from Python, and the record has to describe the constrained design it produced.
+    """
+    config = yaml.safe_load(_GENERATOR_YAML.replace("cellA: 4.0", "cellC: 4.0"))
+    config["max_edits"] = 2
+    config["device"] = "cpu"
+    config["max_iter"] = 20
+
+    capped = _design_through_the_cli(tmp_path, config)
+
+    assert capped.original is not None
+    edits = [
+        sum(1 for before, after in zip(capped.original, sequence, strict=True) if before != after)
+        for sequence in capped.sequences
+    ]
+    assert len(capped) == 4
+    assert all(count <= 2 for count in edits), edits
+    assert capped.candidates["edit_count"].tolist() == edits
+    assert capped.candidates["edit_allowance"].eq(2).all()
+    assert capped.config["generation"]["max_edits"] == 2
+    assert capped.config["generation"]["method"] == "ledidi"

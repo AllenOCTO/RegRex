@@ -18,23 +18,23 @@ logger = setup_logger(__name__)
 class CosineMSELogLoss(nn.Module):
     """Combined cosine-similarity + log-space MSE loss.
 
-    The final loss is ``weight * cosine_loss + mse_loss`` where:
+    The final loss is `weight * cosine_loss + mse_loss` where:
 
     * **cosine_loss** measures profile shape disagreement (L2-normalised inputs).
     * **mse_loss** operates in log-compressed space to give meaningful gradients
       across several orders of magnitude.
-    * **weight** is the MSE value clamped to ``[min(1, max_weight), max(1, max_weight)]``,
+    * **weight** is the MSE value clamped to `[min(1, max_weight), max(1, max_weight)]`,
       so MSE dynamically scales the cosine component.
 
     Args:
         max_weight:
             Controls the dynamic range of the cosine weight, anchored at 1.0.
-            When ``max_weight=1`` (default), weight is fixed at 1 (equal contribution).
-            When ``max_weight > 1``, high MSE can amplify cosine loss up to ``max_weight``.
-            When ``0 < max_weight < 1``, the weight range is ``[max_weight, 1]``.
+            When `max_weight=1` (default), weight is fixed at 1 (equal contribution).
+            When `max_weight > 1`, high MSE can amplify cosine loss up to `max_weight`.
+            When `0 < max_weight < 1`, the weight range is `[max_weight, 1]`.
             Must be non-negative.
         multiplier:
-            Scaling factor applied before the log transform: ``log(1 + multiplier * x)``.
+            Scaling factor applied before the log transform: `log(1 + multiplier * x)`.
             Amplifies small target values so the log provides meaningful compression
             and gradient signal near zero.  Default 1000 (from CREsted).
     """
@@ -47,6 +47,15 @@ class CosineMSELogLoss(nn.Module):
             logger.warning("max_weight=0 will zero out the cosine loss component")
         self.max_weight = max_weight
         self.multiplier = multiplier
+
+    @property
+    def depends_on_whole_batch(self) -> bool:
+        """Whether the loss is not a plain mean over the batch's values.
+
+        With `max_weight != 1` the cosine weight is the batch's clamped MSE, so the loss of a
+        batch split over ranks is not a weighted mean of the parts' losses.
+        """
+        return self.max_weight != 1
 
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
         """Compute combined cosine + log-MSE loss.

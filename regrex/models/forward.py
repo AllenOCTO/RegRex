@@ -32,13 +32,13 @@ def forward_with_content_mask(
     """Call an integer-input model, forwarding masks only for declared capability.
 
     Args:
-        model: A module, optionally declaring ``consumes_content_mask = True``.
-        x: Integer sequence input ``(B, L)``.
-        content_mask: Boolean ``(B, L)`` mask; True marks biological content.
+        model: A module, optionally declaring `consumes_content_mask = True`.
+        x: Integer sequence input `(B, L)`.
+        content_mask: Boolean `(B, L)` mask; True marks biological content.
             Passed unchanged, including None, to consuming models only.
 
     Returns:
-        The original predictions ``(B, output_bins, C)`` or species-keyed dict.
+        The original predictions `(B, output_bins, C)` or species-keyed dict.
 
     Calling the module (not its forward method) preserves PyTorch hooks. The
     capability declaration is trusted; signature errors and model exceptions
@@ -60,14 +60,14 @@ def forward_onehot_with_content_mask(
 
     Args:
         model: Model whose capability declaration governs mask forwarding.
-        x: Channels-last one-hot input ``(B, L, 4)``; passed without conversion
+        x: Channels-last one-hot input `(B, L, 4)`; passed without conversion
             or detaching so input and parameter gradients remain intact.
         species: Species head selection, passed unchanged to the model.
-        content_mask: Boolean ``(B, L)`` mask; True marks biological content.
+        content_mask: Boolean `(B, L)` mask; True marks biological content.
             Passed unchanged, including None, to consuming models only.
 
     Returns:
-        The original predictions ``(B, output_bins, C)`` for the selected species.
+        The original predictions `(B, output_bins, C)` for the selected species.
 
     As with a direct forward_onehot call, module __call__ hooks are not invoked.
     Model exceptions propagate without fallback or signature probing.

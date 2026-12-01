@@ -6,18 +6,21 @@ defaults:
   - data@generator.initialization_sequence_provider: null
   - generation_objective@generator.generation_objective: null
   - loss_balance@generator.loss_balance: null
-  - loss@generator.ledidi_params.input_loss: l1
-  - loss@generator.ledidi_params.output_loss: poisson
   - logger: wandb
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2137
+seed: 42
 
 name: generator_run_test
 logger:
   name: ${name}
   project: ledidi_generator
+  # Consent to upload this run's sequences to W&B: the designed_sequences artifact
+  # (sequences.fasta and candidates.csv), inline sequences in the run config, and
+  # W&B's command-line and console capture. Off by default; metrics, tables and
+  # heatmaps are logged either way. See docs/guides/generation.md#what-reaches-wb.
+  upload_sequences: false
 hydra:
   job:
     chdir: false

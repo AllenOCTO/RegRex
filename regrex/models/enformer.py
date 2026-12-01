@@ -1,12 +1,15 @@
-"""Enformer wrapper for single-species training (Mode 1)."""
+"""Enformer wrapper for single- and multi-species training."""
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pandas as pd
 import torch
 import torch.nn as nn
+from einops import rearrange
 from enformer_pytorch import Enformer
+from torch.utils.checkpoint import checkpoint_sequential
 
 from regrex.models.base import BaseModel, ModelConstraints
 from regrex.models.output_crop import ExactOutputCrop
@@ -26,22 +29,35 @@ ENFORMER_DEFAULT_OUTPUT_BINS: int = 896
 ENFORMER_DEFAULT_DIM: int = 1536
 
 
+# Upstream (enformer-pytorch) does not expose use_reentrant; this shim enables
+# non-reentrant checkpointing for DDP with unused-parameter detection. Keep
+# until upstream supports selecting that mode.
+def _trunk_checkpointed_non_reentrant(model: Any, x: torch.Tensor) -> torch.Tensor:
+    x = rearrange(x, "B L C -> B C L")
+    x = model.stem(x)
+    x = model.conv_tower(x)
+    x = rearrange(x, "B C L -> B L C")
+    x = checkpoint_sequential(model.transformer, len(model.transformer), x, use_reentrant=False)
+    x = model.crop_final(x)
+    return model.final_pointwise(x)
+
+
 def load_pretrained_target_names(
     filepath: str | Path,
     columns: list[str] | None = None,
 ) -> list[str]:
     """Load target names from a tab-separated targets file.
 
-    Each target name is built by joining the requested *columns* with ``"__"``
+    Each target name is built by joining the requested *columns* with `"__"`
     after replacing spaces and colons with underscores.
 
     Parameters
     ----------
     filepath
-        Path to a TSV targets file (e.g. ``targets_human.txt``).
+        Path to a TSV targets file (e.g. `targets_human.txt`).
     columns
         Column names to combine into the target name.  Defaults to
-        ``["description", "identifier"]``.
+        `["description", "identifier"]`.
 
     Returns
     -------
@@ -69,7 +85,7 @@ def load_pretrained_target_names(
 
 
 def _set_output_crop(enformer: Enformer, output_bins: int) -> None:
-    """Make *enformer* return exactly ``output_bins`` bins, in place of its upstream crop."""
+    """Make *enformer* return exactly `output_bins` bins, in place of its upstream crop."""
     from enformer_pytorch.modeling_enformer import TargetLengthCrop
 
     trunk = enformer._trunk
@@ -90,7 +106,7 @@ def _set_output_crop(enformer: Enformer, output_bins: int) -> None:
 
 
 def _output_crop(enformer: Enformer) -> ExactOutputCrop:
-    """The shared crop installed by :func:`_set_output_crop`."""
+    """The shared crop installed by `_set_output_crop()`."""
     crop = enformer.crop_final
     if not isinstance(crop, ExactOutputCrop) or enformer._trunk[-2] is not crop:
         msg = "Enformer output crop was replaced after construction; expected the shared ExactOutputCrop."
@@ -100,7 +116,7 @@ def _output_crop(enformer: Enformer) -> ExactOutputCrop:
 
 
 def _check_target_length(target_length: int | None, output_bins: int) -> None:
-    """Reject an upstream ``target_length`` that contradicts ``output_bins`` (the crop length)."""
+    """Reject an upstream `target_length` that contradicts `output_bins` (the crop length)."""
     if target_length is not None and target_length != output_bins:
         msg = (
             f"Enformer target_length={target_length} contradicts output_bins={output_bins}: output_bins sets "
@@ -115,7 +131,7 @@ class EnformerWrapper(BaseModel):
     Enformer wrapper that provides a consistent interface for both
     single-species and multi-species training modes.
 
-    Inherits from :class:`BaseModel` to satisfy the common model API.
+    Inherits from `BaseModel` to satisfy the common model API.
     """
 
     # Crop rule: output_bins <= input_length // bin_size (the target-length crop cannot grow).
@@ -145,13 +161,13 @@ class EnformerWrapper(BaseModel):
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins; the trunk output is cropped to exactly this many
-                (:class:`ExactOutputCrop`).
+                (`ExactOutputCrop`).
             dim: Model hidden dimension.
-            **enformer_kwargs (Any): Extra kwargs forwarded to ``Enformer.from_hparams``. A
-                ``target_length`` must equal ``output_bins``; omit it.
+            **enformer_kwargs (Any): Extra kwargs forwarded to `Enformer.from_hparams`. A
+                `target_length` must equal `output_bins`; omit it.
 
         Raises:
-            ValueError: ``target_length`` differs from ``output_bins``.
+            ValueError: `target_length` differs from `output_bins`.
         """
         super().__init__()
         _check_target_length(enformer_kwargs.pop("target_length", None), output_bins)
@@ -178,24 +194,27 @@ class EnformerWrapper(BaseModel):
             **enformer_kwargs,
         )
         _set_output_crop(self.model, output_bins)
+        if use_checkpointing:
+            # partial preserves the module-level function when spawn workers pickle the model.
+            self.model.trunk_checkpointed = partial(_trunk_checkpointed_non_reentrant, self.model)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:  # type: ignore[override]
         """
         Forward pass (training path).
 
-        Accepts either integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)``
+        Accepts either integer-encoded `(B, L)` or one-hot `(B, L, 4)`
         input.  Integer input is converted to one-hot using the project's
-        canonical :func:`~regrex.utils.sequence_encoding.indices_to_onehot`
+        canonical [`indices_to_onehot()`][regrex.utils.sequence_encoding.indices_to_onehot]
         before being passed to the upstream Enformer.
 
         Args:
             x (torch.Tensor): Input sequence tensor.
-                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
-                 - One-hot: ``(B, L, 4)`` (channels-last).
+                 - Integer-encoded: `(B, L)` with values in {0..4, -1}.
+                 - One-hot: `(B, L, 4)` (channels-last).
 
         Returns:
-            torch.Tensor | dict[str, torch.Tensor]: Single-species: ``(B, output_bins, C)`` tensor.
-                Multi-species: ``dict[species, (B, output_bins, C)]``.
+            torch.Tensor | dict[str, torch.Tensor]: Single-species: `(B, output_bins, C)` tensor.
+                Multi-species: `dict[species, (B, output_bins, C)]`.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -229,10 +248,10 @@ class EnformerWrapper(BaseModel):
         return output
 
     def _assert_output_crop(self) -> None:
-        """Re-apply this wrapper's ``output_bins`` to the shared crop before a wrapper forward.
+        """Re-apply this wrapper's `output_bins` to the shared crop before a wrapper forward.
 
-        The upstream fine-tuning adapters (see :meth:`get_finetuning_wrapper`) write
-        ``target_length`` on the same crop instance to match their own targets. The wrapper's
+        The upstream fine-tuning adapters (see `get_finetuning_wrapper()`) write
+        `target_length` on the same crop instance to match their own targets. The wrapper's
         declared geometry stays authoritative for wrapper calls, so the crop is reset here
         rather than left at whatever the last adapter call used.
         """
@@ -298,20 +317,22 @@ class EnformerWrapper(BaseModel):
         """
         return self._input_length
 
-    def disable_gradient_checkpointing(self) -> None:
-        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+    @property
+    def gradient_checkpointing(self) -> bool:
+        """Whether enformer-pytorch's ``use_checkpointing`` is on."""
+        return bool(getattr(self.model, "use_checkpointing", False))
 
-        Gradient checkpointing is incompatible with attribution methods that require
-        multiple backward passes through the same activations.
-        """
+    def set_gradient_checkpointing(self, enabled: bool) -> None:
+        """Switch enformer-pytorch's ``use_checkpointing`` on the model and its transformer blocks."""
         if hasattr(self.model, "use_checkpointing"):
-            self.model.use_checkpointing = False
-            logger.info("Disabled use_checkpointing on Enformer")
+            self.model.use_checkpointing = enabled
+            if enabled and not isinstance(getattr(self.model, "trunk_checkpointed", None), partial):
+                self.model.trunk_checkpointed = partial(_trunk_checkpointed_non_reentrant, self.model)
         if hasattr(self.model, "_trunk") and hasattr(self.model._trunk, "_transformer"):
             for block in self.model._trunk._transformer:
                 if hasattr(block, "use_checkpointing"):
-                    block.use_checkpointing = False
-        logger.info("Gradient checkpointing disabled on Enformer")
+                    block.use_checkpointing = enabled
+        logger.info("Gradient checkpointing %s on Enformer", "enabled" if enabled else "disabled")
 
     def predict_on_sequence(
         self,
@@ -393,20 +414,20 @@ class EnformerWrapper(BaseModel):
         """
         Forward pass on one-hot input (design/generation path).
 
-        Enformer accepts ``(B, L, 4)`` directly — no conversion needed.
+        Enformer accepts `(B, L, 4)` directly — no conversion needed.
         For multi-species models, selects the requested species head.
 
         Parameters
         ----------
         x
-            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+            One-hot sequence, channels-last: `(B, input_length, 4)`.
         species
             For multi-species models, which species head to use.
             Required when the model has multiple output heads.
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, C)``.
+        Model predictions: `(B, output_bins, C)`.
         """
         # Validate species before running the forward pass
         if not self.is_single_head:
@@ -449,7 +470,7 @@ class EnformerWrapper(BaseModel):
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
             output_bins: Number of output bins; the pretrained model's crop is replaced to return
-                exactly this many (:class:`ExactOutputCrop`).
+                exactly this many (`ExactOutputCrop`).
 
         Returns:
             EnformerWrapper: Instance with loaded pretrained weights.
@@ -542,10 +563,10 @@ class EnformerWrapper(BaseModel):
 
         Note:
             The adapter shares this wrapper's Enformer and, by default
-            (``auto_set_target_length=True``), sets the output crop to the supplied target's
+            (`auto_set_target_length=True`), sets the output crop to the supplied target's
             bin count on every call, so adapter targets may have fewer bins than
-            ``output_bins`` and are cropped exactly. Calls through this wrapper
-            (:meth:`forward`, :meth:`forward_onehot`) re-apply ``output_bins`` first, so the
+            `output_bins` and are cropped exactly. Calls through this wrapper
+            (`forward()`, `forward_onehot()`) re-apply `output_bins` first, so the
             wrapper's declared geometry is unaffected by adapter use.
 
         Example:
@@ -593,7 +614,7 @@ def create_enformer(
     target_names
         Track names. List for single-species, dict for multi-species.
     species_list
-        Species names. ``None`` infers single-species (list target_names)
+        Species names. `None` infers single-species (list target_names)
         or multi-species (dict target_names) automatically.
     **model_config
         All other EnformerWrapper constructor kwargs (from Hydra config).

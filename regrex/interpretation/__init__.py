@@ -13,6 +13,7 @@ Plus shared utilities for embeddings, target selection, and genomic analysis.
 # Shared utilities
 from regrex.interpretation.embeddings import (
     extract_layer_embeddings,
+    extract_pooled_embeddings,
 )
 
 # Genomic region analysis
@@ -23,7 +24,6 @@ from regrex.interpretation.genomic import (
     load_genes_from_gtf,
     plot_genomic_region,
     plot_variant_effect,
-    style_track_axis,
 )
 from regrex.interpretation.gradient import (
     center_ism,
@@ -74,6 +74,7 @@ __all__ = [
     "load_model_for_tangermeme",
     # Shared utilities
     "extract_layer_embeddings",
+    "extract_pooled_embeddings",
     "load_target_metadata",
     "resolve_targets",
     "get_target_info",
@@ -86,7 +87,6 @@ __all__ = [
     "extract_cell_type_from_bigwig",
     "plot_genomic_region",
     "plot_variant_effect",
-    "style_track_axis",
     # Marginalization analysis
     "run_marginalization_analysis",
     "compare_motif_effects",

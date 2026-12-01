@@ -1,5 +1,6 @@
 *.png
 !docs/assets/*.png
+!docs/assets/plotting/*.png
 prediction_visualizations/
 interpretability_plots/
 run_inference_tests*.sh
@@ -49,7 +50,7 @@ htmlcov/
 # Jupyter
 .ipynb_checkpoints/
 *.ipynb_checkpoints/
-/tutorials/*.ipynb
+*.ipynb
 /docs/generated/tutorials/
 
 # IDEs
@@ -103,6 +104,7 @@ hydrarun
 
 # Include toy dataset fixtures
 !tests/fixtures/toy_dataset/**
+!tests/fixtures/toy_dataset_scalar_output/**
 
 # compiled docs
 docs/_build/

@@ -177,6 +177,36 @@ train.celltype_names       # from the tracks annotation
 train[0].keys()            # seq, target, content_mask, index, reverse_complemented, shift
 ```
 
+To train on selected tracks without copying the store, pass a `Data` view to `Training`:
+
+```python
+from regrex import Data
+
+view = Data(store).select(species="human").split("fold_0")
+view = view.select(tracks=["DNase_K562", "ATAC_K562"])  # IDs from view.tracks["track_id"]
+# Pass data=view to Training; its model/head has two outputs in this order.
+# For a direct loader, pass selection=view.config["selection"] to ZarrDataModule.
+```
+
+The exported `selection` repeats the source `zarr_root` and `species`, and records stored
+track/sequence positions. It works in training YAML too. Target reads slice the track axis
+inside Zarr; labels and per-track soft-clip parameters stay aligned with the requested order.
+Unknown IDs, repeated positions, empty selections, out-of-range positions and mismatched
+sources/species fail rather than select all tracks. In a multi-species loader, the selection
+applies only to its named species; other species retain their tracks and the track union uses
+these effective labels. `Data` axis selections themselves require a single-species view.
+
+Sequence selection intersects the split in **view order**, then the specificity filter removes
+non-specific rows without reordering. For example, selected stored rows `[3, 1, 0]` in a split
+containing `[0, 1, 3]` are served as `[3, 1, 0]`; if row 1 is not specific, the filtered order
+is `[3, 0]`. Training fails if no selected training rows remain. Empty validation/test
+intersections are skipped (subject to the multi-species bundle rules below).
+
+Reverse-complement augmentation requires both members of every selected strand pair.
+Pairs are remapped to the selected track order; select the missing partner or disable RC
+if initialization reports an incomplete pair. Derived `target__*` arrays with materialization
+records are checked against the full source track order before the same selection is applied.
+
 `content_mask` marks biological bases `True` and chromosome-end fill `False`. It is built from
 the padding geometry published in the sequence annotation (`left_pad`/`right_pad` for the central
 model-input window, `wide_left_pad`/`wide_right_pad` for the whole stored row including any
@@ -197,9 +227,6 @@ When the model predicts fewer bins than the store contains, training crops targe
 their explicit masks using both spans' origins on the input grid. For 16 input bins,
 7 stored bins and 4 output bins, it selects stored indices `[2, 6)` (input bins `[6, 10)`),
 not a second independent centre crop of the stored target.
-
-```python
-```
 
 ```yaml
 # conf/data/<name>.yaml
@@ -238,12 +265,21 @@ add.
 
 ## Change annotations
 
-Use the preparation scripts for standard steps. Each writes through the same failure-safe path:
+To save a specificity filter for training, score all rows and tracks of one stored species:
 
-| Step | Command | Writes |
+```python
+from regrex import Data
+
+data = Data(store).select(species="human")
+scores, metadata = data.compute_specificity(persist=True)
+```
+
+This writes `specificity_score` and `is_specific` to `sequences`. To inspect scores for a
+selection without changing the store, call `selection.compute_specificity(persist=False)`.
+
+| Other preparation steps | Command | Writes |
 |------|---------|--------|
 | Orthology-aware splits | `scripts/assign_orthology_splits.py --column fold_0` | a split variable on each species' `sequences` |
-| Specificity | `scripts/compute_specificity.py` | `specificity_score`, `is_specific` |
 | Tiny copy for tests | `scripts/create_tiny_dataset.py` | a subsetted store with both annotations |
 
 For your own variables, use the one-call helpers. Extra keyword arguments are stored as attrs:

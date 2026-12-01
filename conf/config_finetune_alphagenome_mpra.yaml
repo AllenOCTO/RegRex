@@ -4,14 +4,14 @@
 # encoder linear probe (Stage 1) followed by full encoder fine-tuning (Stage 2), scoring
 # the 281 bp reporter construct (CRE + promoter + barcode) down to one activity value.
 #
-# Prepare the data with the companion tutorial (tutorials/alphagenome_mpra_finetuning.py):
-# it downloads from human_legnet, builds the 281 bp construct + fold split via
-# scripts/mpra/prepare_lentimpra.py, and keeps forward-strand rows only (drops rev==1).
-# Then point this config at the resulting CSV:
-#   uv run python regrex/train.py --config-name config_finetune_alphagenome_mpra \
-#     data.table_path=data/lentimpra/HepG2_train.csv
+# Prepare the data from the lentiMPRA tutorial bundle, which holds the 281 bp constructs
+# (measured orientation only) with a `split` column mapped from the cross-validation folds:
+#   curl -O https://regrex-data.s3.amazonaws.com/tutorial/mpra/lentimpra/v1/HepG2.csv.gz
+#   gunzip HepG2.csv.gz
+# (or build the same table with scripts/mpra/prepare_lentimpra_tutorial_data.py), then run:
+#   python -m regrex.train --config-name config_finetune_alphagenome_mpra data.table_path=HepG2.csv
 #
-# Held-out test (fold 10) pooled Pearson reproduces ~0.86 (probe) / ~0.89 (fine-tuned).
+# The reference reports held-out test (fold 10) Pearson ~0.86 (probe) / ~0.89 (fine-tuned).
 defaults:
   - data: lentimpra                 # SequenceRegressionDataModule, 281 bp construct
   - training: mpra_probe_then_unfreeze  # frozen-encoder probe, then encoder unfreeze
@@ -21,7 +21,7 @@ defaults:
   - override hydra/job_logging: custom
   - _self_
 
-seed: 2301
+seed: 42
 
 mode: ${data.mode}
 name: finetune_alphagenome_mpra_${mode}

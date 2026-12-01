@@ -9,13 +9,14 @@ Test coverage includes:
 - Error handling
 """
 
+import pickle
 from unittest.mock import Mock, patch
 
 import pytest
 import torch
 
 from regrex.models.base import BaseModel
-from regrex.models.enformer import EnformerWrapper
+from regrex.models.enformer import EnformerWrapper, _trunk_checkpointed_non_reentrant
 from regrex.utils.sequence_encoding import NUM_BASES
 
 
@@ -107,6 +108,20 @@ class TestModelProperties:
         assert wrapper.bin_size == 64
         assert wrapper.output_bins == 2048
         assert wrapper.output_length_bp == 2048 * 64
+
+    def test_checkpointing_uses_non_reentrant_variant(self) -> None:
+        model = Mock()
+        model.stem.side_effect = lambda x: x
+        model.conv_tower.side_effect = lambda x: x
+        model.transformer = [Mock()]
+        model.crop_final.side_effect = lambda x: x
+        model.final_pointwise.side_effect = lambda x: x
+        x = torch.randn(2, 8, 4)
+
+        with patch("regrex.models.enformer.checkpoint_sequential", return_value=x) as checkpoint:
+            _trunk_checkpointed_non_reentrant(model, x)
+
+        assert checkpoint.call_args.kwargs["use_reentrant"] is False
 
 
 class TestForwardPass:
@@ -720,6 +735,28 @@ class TestGradientCheckpointing:
         wrapper.disable_gradient_checkpointing()
         assert wrapper.model.use_checkpointing is False
 
+    def test_setting_round_trips_and_is_reported(self, mock_enformer_from_hparams) -> None:
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.model.use_checkpointing = True
+        wrapper.model._trunk._transformer = []
+        assert wrapper.gradient_checkpointing is True
+        wrapper.set_gradient_checkpointing(False)
+        assert wrapper.gradient_checkpointing is False and wrapper.model.use_checkpointing is False
+        wrapper.set_gradient_checkpointing(True)
+        assert wrapper.gradient_checkpointing is True and wrapper.model.use_checkpointing is True
+
+    @pytest.mark.parametrize(("enabled", "reported"), [(True, "enabled"), (False, "disabled")])
+    def test_log_reports_the_state_that_was_set(self, mock_enformer_from_hparams, caplog, enabled, reported) -> None:
+        wrapper = EnformerWrapper(output_heads={"human": 5313}, input_length=196608, bin_size=128, output_bins=896)
+        wrapper.model.use_checkpointing = not enabled
+        wrapper.model._trunk._transformer = []
+        with caplog.at_level("INFO", logger="regrex.models.enformer"):
+            wrapper.set_gradient_checkpointing(enabled)
+        messages = [record.getMessage().lower() for record in caplog.records]
+        assert messages, "the change must be logged"
+        other = "disabled" if enabled else "enabled"
+        assert all(reported in message and other not in message for message in messages), messages
+
 
 class TestFreezingStructure:
     """Validate that freezing_structure paths match actual submodule names."""
@@ -829,6 +866,32 @@ class TestOutputBinsSetTheCrop:
 
 class TestOutputCropState:
     """The shared crop keeps the wrapper's geometry and the adapter's runtime target length consistent."""
+
+    @pytest.mark.parametrize("use_checkpointing", [False, True])
+    def test_serialized_wrapper_preserves_heads_outputs_and_gradients(self, use_checkpointing: bool) -> None:
+        from regrex.models.enformer import create_enformer
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        torch.manual_seed(0)
+        model = create_enformer(
+            target_names={"human": ["h0", "h1"], "mouse": ["m0"]},
+            input_length=2048,
+            output_bins=7,
+            use_checkpointing=use_checkpointing,
+            **(TINY_ENFORMER | {"depth": 2}),
+        ).eval()
+        restored = pickle.loads(pickle.dumps(model))
+        assert restored.target_names == model.target_names
+        inputs = torch.randint(0, NUM_BASES, (1, model.input_length))
+        with torch.no_grad():
+            expected = model(inputs)
+        onehot = indices_to_onehot(inputs).requires_grad_()
+        actual = {species: restored.forward_onehot(onehot, species=species) for species in model.target_names}
+        for species, prediction in actual.items():
+            assert prediction.shape == (1, model.output_bins, len(model.target_names[species]))
+            torch.testing.assert_close(prediction, expected[species])
+        sum(prediction.sum() for prediction in actual.values()).backward()
+        assert onehot.grad is not None and torch.isfinite(onehot.grad).all()
 
     def test_trunk_and_checkpoint_paths_share_one_crop_instance(self) -> None:
         from regrex.models.enformer import create_enformer

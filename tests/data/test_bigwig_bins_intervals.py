@@ -1,7 +1,7 @@
 """
 Comprehensive tests for interval-based bigWig binning.
 
-These tests ensure the new bigwig_bins_intervals() function:
+These tests ensure bigwig_bins_intervals():
 1. Correctly handles sparse bigWig files (the main issue with bw.stats())
 2. Treats missing data as 0
 3. Accurately computes sum/mean/max/min/cov aggregations
@@ -68,7 +68,7 @@ class TestIntervalBasedBinning:
 
 
 class TestSparseDataHandling:
-    """Critical tests for sparse bigWig handling - the main motivation for this change"""
+    """Sparse bigWig handling, where bw.stats() fails"""
 
     @pytest.fixture
     def sparse_bigwig(self, temp_dir):
@@ -92,7 +92,7 @@ class TestSparseDataHandling:
         bw = pyBigWig.open(str(sparse_bigwig))
 
         # Window that contains the signal
-        # Use 128bp bins (matching your production setup)
+        # Use 128 bp bins, as Enformer-style datasets do
         window_start = 44711400
         window_end = 44711400 + 1536  # 1536bp window
         T = 1536 // 128  # 12 bins of 128bp each

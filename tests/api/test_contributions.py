@@ -4,6 +4,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
@@ -70,6 +71,23 @@ def test_default_baselines_accept_low_diversity_rows(model):
     assert np.isfinite(result.scores).all()
     np.testing.assert_allclose(result.observed.sum(axis=(2, 3)), 0, atol=1e-6)
     np.testing.assert_allclose(result.completeness_residual, 0, atol=1e-6)
+
+
+@pytest.mark.parametrize("gap_handling", ["segment", "join"])
+def test_gap_handling_is_forwarded_to_integrated_gradients(model, gap_handling):
+    strings = ["ACGTTGCANGTCCAGTACNNATACTGGCATGC", "TTGACCAGTACGGCATNCAAGTCCAGTAACGA"]
+    kwargs = {"num_baselines": 3, "num_steps": 2, "seed": 9}
+    result = regrex.contributions(model, strings, tracks=0, gap_handling=gap_handling, **kwargs)
+    expected = integrated_gradients(
+        model.module,
+        SequenceData.from_model(strings, model.module),
+        target_idx=[0],
+        gap_handling=gap_handling,
+        **kwargs,
+    )
+    np.testing.assert_allclose(result.scores, expected.numpy())
+    default = regrex.contributions(model, strings, tracks=0, **kwargs)
+    assert np.array_equal(default.scores, result.scores) == (gap_handling == "segment")
 
 
 def test_strings_arrays_and_data_agree(model, integer_encoded):
@@ -160,7 +178,13 @@ def test_single_track_is_selected_by_default(integer_encoded):
 
 @pytest.mark.parametrize(
     ("method", "option"),
-    [("integrated_gradients", {"positions": (0, 4)}), ("ism", {"num_steps": 3}), ("saliency", {"seed": 1})],
+    [
+        ("integrated_gradients", {"positions": (0, 4)}),
+        ("ism", {"num_steps": 3}),
+        ("saliency", {"seed": 1}),
+        ("saliency", {"gap_handling": "join"}),
+        ("ism", {"gap_handling": "segment"}),
+    ],
 )
 def test_option_of_another_method_raises(model, integer_encoded, method, option):
     with pytest.raises(ValueError, match="does not take"):
@@ -183,6 +207,21 @@ def test_plot_draws_content_by_default(model):
     figure = result.plot("seq_0", "track_0")
     left, right = figure.axes[0].get_xlim()
     assert right - left < 21  # the 20 content positions, not the padded input
+
+
+def test_plot_draws_one_row_per_track_for_cell_type_comparison(model):
+    result = regrex.contributions(model, "ACGT" * 5, tracks=["track_0", "track_1"], method="saliency")
+    figure = result.plot(0, None)
+    assert [ax.get_ylabel() for ax in figure.axes] == list(result.tracks)
+    assert len({ax.get_ylim() for ax in figure.axes}) == 1  # shared scale across cell types
+    assert figure.axes[0].get_title(loc="left") == f"seq_0 | {result.method}"
+    one_row = result.plot(0, [result.tracks[0]], style="bar")
+    assert len(one_row.axes) == 1 and one_row.axes[0].get_ylabel() == result.tracks[0]
+    with pytest.raises(TypeError, match="one axes per track"):
+        result.plot(0, None, ax=plt.figure().gca())
+    with pytest.raises(TypeError, match="single axes"):
+        result.plot(0, 0, ax=[plt.figure().gca()])
+    plt.close("all")
 
 
 def test_plot_bounds_follow_the_content_mask(model):

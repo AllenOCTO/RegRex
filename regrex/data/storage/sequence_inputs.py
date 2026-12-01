@@ -124,7 +124,7 @@ def read_sequence_inputs(
 ) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.bool_], tuple[str, ...]]:
     """Read unaugmented central inputs for rows and their aligned, selected annotation.
 
-    Values use the same center crop as ``read_seq``. Central padding metadata describes
+    Values use the same center crop as `read_seq`. Central padding metadata describes
     that crop already; stored-window counts are validated but must not be applied to it.
     """
     sequence = cast("zarr.Array", group["seq"])
