@@ -1,4 +1,4 @@
-"""Tests for the locus grouping of ``scripts/prepare_enhancer_classification_tutorial_data.py``."""
+"""Tests for ``scripts/prepare_enhancer_classification_tutorial_data.py``: sequences, grouping and the store."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
 import pandas as pd
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "prepare_enhancer_classification_tutorial_data.py"
@@ -74,3 +75,58 @@ def test_store_keeps_one_validated_row_per_sequence_in_class_order(tmp_path):
         module.CLASSES.index("GABAergic"),
     ]
     assert data.seq(as_str=True)[0].strip(".") == "ACGT" * 100  # centred in padding ("." in strings)
+
+
+def _fasta(path: Path, chromosomes: dict[str, str]):
+    import pyfaidx
+
+    path.write_text("".join(f">{name}\n{sequence}\n" for name, sequence in chromosomes.items()))
+    return pyfaidx.Fasta(str(path))
+
+
+def test_prepare_table_extracts_each_genome_with_one_based_inclusive_coordinates(tmp_path):
+    """Exact bases from the row's own genome, 0-based half-open coordinates, ortholog groups kept together."""
+    rng = np.random.default_rng(0)
+    bases = np.array(list("ACGT"))
+    mm10 = {f"chr{i}": "".join(rng.choice(bases, 200)) for i in range(1, 9)}
+    hg38 = {f"chr{i}": "".join(rng.choice(bases, 200)) for i in range(1, 9)}
+    genomes = {"mm10": _fasta(tmp_path / "mm10.fa", mm10), "hg38": _fasta(tmp_path / "hg38.fa", hg38)}
+
+    rows = [
+        # Enhancer ID, Species, Type, Coordinates, mm10 coordinates, hg38 coordinates, Primary TCP
+        ("m0", "mm10", "Enhancer", "chr1:11-20", "chr1:11-20", "chr5:101-130", "Sst"),
+        ("h0", "hg38", "Enhancer", "chr5:101-130", "NA", "chr5:101-130", "Sst"),  # ortholog of m0
+        *[(f"m{i}", "mm10", "Enhancer", f"chr{i}:1-10", f"chr{i}:1-10", "NA", "Astro") for i in range(2, 9)],
+        ("b0", "mm10", "Bashed enhancer", "chr1:31-40", "chr1:31-40", "NA", "L5_ET"),
+        ("p0", "mm10", "Promoter", "0", "0", "NA", "Neuron"),
+        ("n0", "mm10", "Enhancer", "chr1:51-60", "chr1:51-60", "NA", "Neuron"),
+    ]
+    source = pd.DataFrame(
+        rows,
+        columns=[
+            "Enhancer ID",
+            "Species",
+            "Type",
+            "Coordinates",
+            "mm10 coordinates",
+            "hg38 coordinates",
+            "Primary TCP",
+        ],
+    )
+    source["Secondary TCP/s"] = "NA"
+    source["Class"] = "On_Target_strong"
+    source["Original publication"] = "This paper"
+
+    table = _load().prepare_table(source, genomes).set_index("enhancer_id")
+
+    assert "b0" not in table.index and "p0" not in table.index  # no genomic interval
+    assert table.loc["m0", ["chrom", "start", "end"]].tolist() == ["chr1", 10, 20]
+    assert table.loc["m0", "sequence"] == mm10["chr1"][10:20]
+    assert table.loc["h0", ["chrom", "start", "end"]].tolist() == ["chr5", 100, 130]
+    assert table.loc["h0", "sequence"] == hg38["chr5"][100:130]  # hg38 row read from hg38, not mm10
+    assert table.loc["m2", "sequence"] == mm10["chr2"][:10]
+    assert table.loc["m0", ["fold", "split"]].tolist() == table.loc["h0", ["fold", "split"]].tolist()
+    assert table.loc["m0", "cell_class"] == "GABAergic" and table.loc["m2", "cell_class"] == "Non-neuronal"
+    assert pd.isna(table.loc["n0", "cell_class"])
+    assert set(table["split"]) <= {"train", "val", "test"}
+    assert table["split"].eq(np.select([table["fold"] == 0, table["fold"] == 1], ["test", "val"], "train")).all()
