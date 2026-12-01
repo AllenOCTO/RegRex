@@ -20,8 +20,9 @@ from tqdm import tqdm
 
 from regrex.data.inputs.variant_data import VariantData
 from regrex.interpretation.utils import eval_mode
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, model_output_geometry
 from regrex.models.forward import forward_with_content_mask
+from regrex.utils.crop_geometry import center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_utils import content_mask_for_padding
 
@@ -226,6 +227,46 @@ def _predict_pairs(
     return reference, alternate
 
 
+def variant_bin_windows(model: BaseModel, variants: VariantData, flank_bins: int) -> npt.NDArray[np.int64]:
+    """Output bins around each variant: half-open ``[first, last)`` per variant, shape ``(N, 2)``.
+
+    The window is the output bin that holds the variant and ``flank_bins`` bins on each
+    side, clipped to the model's output. The output covers the central
+    ``output_bins * bin_size`` positions of the input, so a variant in the flank a model
+    crops away has no bin.
+
+    Raises:
+        ValueError: If ``flank_bins`` is negative, the model's output is not a profile
+            along the sequence, or a variant lies outside the positions the output covers.
+    """
+    if flank_bins < 0:
+        msg = f"variant_flank_bins must not be negative; got {flank_bins}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if model_output_geometry(model) == "scalar" or model.output_length_bp > model.input_length:
+        msg = (
+            f"{type(model).__name__} does not predict a profile along the sequence, so there is no output bin "
+            "at a variant. Omit variant_flank_bins for this model."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    covered_start, covered_end = center_crop_bounds(model.input_length, model.output_length_bp)
+    offsets = variants.variant_offsets()  # (N,)
+    outside = int(((offsets < covered_start) | (offsets >= covered_end)).sum())
+    if outside:
+        msg = (
+            f"{outside} of {len(offsets)} variant(s) lie outside input positions [{covered_start}, {covered_end}), "
+            "the part of the window the model's output covers, so they have no output bin. This happens when a "
+            "window was shifted to stay inside a chromosome; score those variants without variant_flank_bins."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    variant_bin = (offsets - covered_start) // model.bin_size
+    first = np.clip(variant_bin - flank_bins, 0, None)
+    last = np.clip(variant_bin + flank_bins + 1, None, model.output_bins)
+    return np.stack([first, last], axis=1).astype(np.int64)
+
+
 def predict_variant_effects(
     model: BaseModel,
     variants: VariantData,
@@ -235,6 +276,7 @@ def predict_variant_effects(
     batch_size: int = 32,
     reduce_bins: Literal["sum", "mean"] = "sum",
     bins: tuple[int, int] | None = None,
+    variant_flank_bins: int | None = None,
 ) -> VariantEffects:
     """Predict REF, ALT and ALT minus REF for every variant, reduced over output bins.
 
@@ -252,6 +294,9 @@ def predict_variant_effects(
         reduce_bins: How the output bins are reduced, ``"sum"`` or ``"mean"``.
         bins: Half-open range ``(first, last)`` of output bins to reduce over; all bins
             when omitted.
+        variant_flank_bins: Reduce over the output bin that holds each variant and this
+            many bins on each side instead (see `variant_bin_windows`), so a local effect
+            is not diluted by the rest of a long output. Cannot be combined with ``bins``.
 
     Returns:
         The predictions ``(N, C)`` in selected track order, with the variant metadata and
@@ -272,6 +317,11 @@ def predict_variant_effects(
         msg = f"bins must be a nonempty range within [0, {model.output_bins}]."
         logger.error(msg)
         raise ValueError(msg)
+    if bins is not None and variant_flank_bins is not None:
+        msg = "Pass bins or variant_flank_bins, not both: each chooses the output bins to reduce over."
+        logger.error(msg)
+        raise ValueError(msg)
+    windows = None if variant_flank_bins is None else variant_bin_windows(model, variants, variant_flank_bins)
     track_indices, track_names = _selected_tracks(model, tracks, species)
     taken = sorted(
         {column for name in track_names for column in (*_prediction_columns(name), _log2_fold_change_column(name))}
@@ -287,8 +337,14 @@ def predict_variant_effects(
 
     def reduce(output: torch.Tensor, rows: npt.NDArray[np.int64]) -> torch.Tensor:
         """Reduce predictions ``(B, output_bins, C)`` for variants ``rows`` to ``(B, C)`` over their bins."""
-        selected = output[:, slice(*bins) if bins is not None else slice(None), :][:, :, track_indices]
-        return selected.sum(dim=1) if reduce_bins == "sum" else selected.mean(dim=1)
+        if windows is None:
+            selected = output[:, slice(*bins) if bins is not None else slice(None), :][:, :, track_indices]
+            return selected.sum(dim=1) if reduce_bins == "sum" else selected.mean(dim=1)
+        rows_windows = torch.from_numpy(windows[rows]).to(output.device)  # (B, 2)
+        bin_index = torch.arange(output.shape[1], device=output.device)
+        in_window = ((bin_index >= rows_windows[:, :1]) & (bin_index < rows_windows[:, 1:])).unsqueeze(-1)
+        reduced = (output[:, :, track_indices] * in_window).sum(dim=1)  # in_window: (B, output_bins, 1)
+        return reduced / in_window.sum(dim=1) if reduce_bins == "mean" else reduced
 
     reference, alternate = _predict_pairs(
         model,

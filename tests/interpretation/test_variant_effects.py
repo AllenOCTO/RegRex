@@ -12,6 +12,7 @@ from regrex.interpretation.variant_effects import (
     VariantProfiles,
     predict_variant_effects,
     predict_variant_profiles,
+    variant_bin_windows,
 )
 from tests.interpretation.conftest import ConvScalarModel
 
@@ -226,3 +227,63 @@ def test_nothing_skipped_is_an_empty_mapping_and_is_not_reported(caplog):
         effects = predict_variant_effects(model, _variants())
     assert effects.skipped == {}
     assert "left out" not in caplog.text
+
+
+def _variants_at(offsets: list[int]) -> VariantData:
+    ref = torch.tensor([[0, 1, 2, 3] * 8] * len(offsets), dtype=torch.long)
+    alt = ref.clone()
+    for row, offset in enumerate(offsets):
+        alt[row, offset] = (alt[row, offset] + 1) % 4
+    return VariantData(ref, alt, pd.DataFrame({"variant_id": [f"v{offset}" for offset in offsets]}))
+
+
+def test_variant_bin_windows_follow_the_variant_and_clip_at_the_output_edges():
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    variants = _variants_at([8, 13, 23])  # output bins 0, 1 and 3
+
+    np.testing.assert_array_equal(variant_bin_windows(model, variants, 0), [[0, 1], [1, 2], [3, 4]])
+    np.testing.assert_array_equal(variant_bin_windows(model, variants, 1), [[0, 2], [0, 3], [2, 4]])
+
+
+@pytest.mark.parametrize("reduce_bins", ["sum", "mean"])
+def test_variant_flank_bins_reduces_over_each_variants_own_bins(reduce_bins):
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=2).eval()
+    variants = _variants_at([8, 13, 23])
+
+    effects = predict_variant_effects(
+        model, variants, tracks=[1, 0], variant_flank_bins=1, reduce_bins=reduce_bins, batch_size=2
+    )
+
+    with torch.no_grad():
+        ref = model(variants.wt_sequences)[:, :, [1, 0]]  # (N, output_bins, C)
+        alt = model(variants.alt_sequences)[:, :, [1, 0]]
+    for row, (first, last) in enumerate([(0, 2), (0, 3), (2, 4)]):
+        expected_ref = getattr(ref[row, first:last], reduce_bins)(dim=0)
+        expected_alt = getattr(alt[row, first:last], reduce_bins)(dim=0)
+        np.testing.assert_allclose(effects.reference[row], expected_ref.numpy(), rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(effects.alternate[row], expected_alt.numpy(), rtol=1e-5, atol=1e-7)
+
+
+def test_variant_flank_bins_is_available_from_the_public_api():
+    torch.manual_seed(0)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    variants = _variants_at([13, 20])
+    expected = predict_variant_effects(model, variants, variant_flank_bins=0)
+    public = regrex.score_variants(regrex.Model.from_module(model), variants, variant_flank_bins=0)
+    np.testing.assert_array_equal(public.delta, expected.delta)
+
+
+def test_variant_flank_bins_rejects_inputs_it_cannot_place():
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+
+    with pytest.raises(ValueError, match=r"1 of 2 variant\(s\) lie outside input positions \[8, 24\)"):
+        predict_variant_effects(model, _variants_at([4, 16]), variant_flank_bins=0)
+    with pytest.raises(ValueError, match="bins or variant_flank_bins, not both"):
+        predict_variant_effects(model, _variants_at([16]), bins=(0, 2), variant_flank_bins=0)
+    with pytest.raises(ValueError, match="must not be negative"):
+        predict_variant_effects(model, _variants_at([16]), variant_flank_bins=-1)
+
+    same = torch.tensor([[0, 1, 2, 3] * 8], dtype=torch.long)
+    with pytest.raises(ValueError, match="identical REF and ALT windows"):
+        predict_variant_effects(model, VariantData(same, same.clone(), pd.DataFrame(index=[0])), variant_flank_bins=0)

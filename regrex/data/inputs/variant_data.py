@@ -124,7 +124,7 @@ def _build_wt_alt_tensors(
     pos_1based: int,
     alt_base: str,
     input_length: int,
-) -> tuple[torch.Tensor, torch.Tensor, str]:
+) -> tuple[torch.Tensor, torch.Tensor, str, int]:
     """Fetch and encode WT and ALT windows centred on pos_1based.
 
     Parameters
@@ -148,6 +148,9 @@ def _build_wt_alt_tensors(
         Integer-encoded ALT window, shape `(input_length,)`, dtype int64.
     ref_base : str
         Reference base read from the FASTA at this position.
+    variant_offset : int
+        Index of the variant within the window. It is `input_length // 2` unless the
+        window was shifted to stay inside the chromosome.
     """
     pos_0 = pos_1based - 1
     window_start, window_end = variant_window(pos_1based, len(fasta[chrom]), input_length)
@@ -167,7 +170,7 @@ def _build_wt_alt_tensors(
             t = t[:input_length]
         return t
 
-    return _encode(wt_str), _encode(alt_str), ref_base
+    return _encode(wt_str), _encode(alt_str), ref_base, var_in_window
 
 
 # ---------------------------------------------------------------------------
@@ -229,6 +232,7 @@ class VariantData(BaseSequenceData):
         bin_size: int = 1,
         device: torch.device = torch.device("cpu"),
         skipped: Mapping[str, int] | None = None,
+        variant_offsets: Sequence[int] | np.ndarray | None = None,
     ) -> None:
         if wt_sequences.shape != alt_sequences.shape:
             logger.error(
@@ -258,6 +262,17 @@ class VariantData(BaseSequenceData):
         self._bin_size = int(bin_size)
         self._model_device = device
         self._skipped = {reason: int(count) for reason, count in (skipped or {}).items() if count}
+        self._variant_offsets: np.ndarray | None = None
+        if variant_offsets is not None:
+            offsets = np.asarray(variant_offsets, dtype=np.int64).reshape(-1)
+            if len(offsets) != len(wt_sequences) or ((offsets < 0) | (offsets >= self._input_length)).any():
+                msg = (
+                    f"variant_offsets must hold one index in [0, {self._input_length}) per variant; "
+                    f"got {len(offsets)} value(s) for {len(wt_sequences)} variant(s)."
+                )
+                logger.error(msg)
+                raise ValueError(msg)
+            self._variant_offsets = offsets
 
     def __len__(self) -> int:
         return int(self._integer_encoded.shape[0])
@@ -290,6 +305,33 @@ class VariantData(BaseSequenceData):
         file the data was loaded from, so a selection of the variants keeps them.
         """
         return dict(self._skipped)
+
+    def variant_offsets(self) -> np.ndarray:
+        """Index of each variant within its window, shape `(N,)`, dtype int64.
+
+        The loaders record it. For data built from paired windows it is the middle of the
+        positions where REF and ALT differ.
+
+        Raises
+        ------
+        ValueError
+            If no offsets were recorded and a REF window equals its ALT window, so the
+            variant cannot be located.
+        """
+        if self._variant_offsets is not None:
+            return self._variant_offsets.copy()
+        differs = (self._integer_encoded != self._alt).numpy()  # (N, L)
+        identical = np.flatnonzero(~differs.any(axis=1))
+        if len(identical):
+            msg = (
+                f"{len(identical)} variant(s) have identical REF and ALT windows (first row: {int(identical[0])}), "
+                "so the variant position is unknown. Pass variant_offsets when building the VariantData."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        first = differs.argmax(axis=1)
+        last = differs.shape[1] - 1 - differs[:, ::-1].argmax(axis=1)
+        return ((first + last) // 2).astype(np.int64)
 
     @property
     def original_lengths(self) -> list[int]:
@@ -337,6 +379,7 @@ class VariantData(BaseSequenceData):
             bin_size=self._bin_size,
             device=self._model_device,
             skipped=self._skipped,
+            variant_offsets=None if self._variant_offsets is None else self._variant_offsets[indices],
         )
 
     def iter_batches(self, batch_size: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, pd.DataFrame]]:
@@ -483,6 +526,7 @@ class VariantData(BaseSequenceData):
         wt_list: list[torch.Tensor] = []
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
+        offsets: list[int] = []
 
         skipped: Counter[str] = Counter()
         n_loaded = 0
@@ -516,7 +560,7 @@ class VariantData(BaseSequenceData):
                     pos_1based = record.pos
 
                     try:
-                        wt_t, alt_t, ref_base = _build_wt_alt_tensors(
+                        wt_t, alt_t, ref_base, variant_offset = _build_wt_alt_tensors(
                             fasta, chrom, pos_1based, alt.upper(), input_length
                         )
                         if ref.upper() != ref_base.upper():
@@ -536,6 +580,7 @@ class VariantData(BaseSequenceData):
 
                     wt_list.append(wt_t)
                     alt_list.append(alt_t)
+                    offsets.append(variant_offset)
                     meta_rows.append(
                         {
                             "chrom": chrom,
@@ -566,6 +611,7 @@ class VariantData(BaseSequenceData):
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
             skipped=skipped,
+            variant_offsets=offsets,
         )
 
     # ------------------------------------------------------------------
@@ -669,6 +715,7 @@ class VariantData(BaseSequenceData):
         wt_list: list[torch.Tensor] = []
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
+        offsets: list[int] = []
         skipped: Counter[str] = Counter({SKIPPED_DUPLICATE: n_dup})
 
         for _, row in tqdm(df.iterrows(), total=len(df), desc="Loading TSV variants", leave=False):
@@ -708,7 +755,9 @@ class VariantData(BaseSequenceData):
                     continue
 
             try:
-                wt_t, alt_t, ref_base = _build_wt_alt_tensors(fasta, chrom, pos, alt_allele, input_length)
+                wt_t, alt_t, ref_base, variant_offset = _build_wt_alt_tensors(
+                    fasta, chrom, pos, alt_allele, input_length
+                )
             except (KeyError, IndexError, ValueError) as exc:
                 logger.warning("Skipping %s:%d — %s", chrom, pos, exc)
                 skipped[SKIPPED_WINDOW_ERROR] += 1
@@ -725,6 +774,7 @@ class VariantData(BaseSequenceData):
 
             wt_list.append(wt_t)
             alt_list.append(alt_t)
+            offsets.append(variant_offset)
 
             # Carry through all original columns; add normalized chrom/pos and FASTA-derived ref/alt.
             # "chrom" and "pos" use the normalized values so downstream code can access them
@@ -756,4 +806,5 @@ class VariantData(BaseSequenceData):
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
             skipped=skipped,
+            variant_offsets=offsets,
         )
