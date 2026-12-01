@@ -1,7 +1,26 @@
+---
+title: API Reference
+---
+
+<div class="regrex-hero regrex-hero--section" markdown="1">
+
+<div class="regrex-hero-copy" markdown="1">
+
 # API Reference
 
-Every public symbol has its own page, generated from the source docstrings. The
-tables below and on each module page link to them.
+<p class="regrex-tagline">Every public symbol.<br>Read from its docstring.</p>
+
+Every public symbol has its own page, generated from the source docstrings.
+The tables below and on each module page link to them.
+
+[Core workflow](#core-workflow){ .md-button .md-button--primary }
+[Python API contracts](python-contracts.md){ .md-button }
+
+</div>
+
+![RegRex mascot: a green T. rex in a lab coat and sunglasses playing a DNA double helix like a guitar](../assets/regrex-logo.png){ .regrex-mascot width="1254" height="1254" }
+
+</div>
 
 **Start here:** [Python quick start: list models and plot a prediction](../getting-started/quick-start.md#python-api-from-dna-to-a-plot).
 For an executable notebook with a real HBE1 sequence, use [From DNA to a plot](../generated/tutorials/api_quick_start.ipynb).

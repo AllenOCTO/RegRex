@@ -108,12 +108,27 @@ as the large homepage logo.
 
 ### Current illustration placements
 
-Rex poses add a small visual cue beside guide prose, with descriptive alt text
-and editable captions. Reuse `regrex-guide-intro` / `regrex-pose` for responsive layout.
-Dark mode adds a cream backing so the ink outlines remain visible. Keep Rex
-beside documentation prose, outside code blocks, scientific plots, and Python APIs.
+Rex poses appear in two places: the hero at the top of each section landing page,
+and beside guide prose. Both use descriptive alt text; the in-page figures add an
+editable caption. Reuse `regrex-guide-intro` / `regrex-pose` for a figure beside
+prose, and `regrex-hero regrex-hero--section` for a section hero. Dark mode adds a
+cream backing so the ink outlines remain visible. Keep Rex beside documentation
+prose, outside code blocks, scientific plots, and Python APIs.
 
-| Page | Asset | Purpose |
+There are five poses and six sections, so each pose carries a section hero and the
+one guide it was drawn for. Pick the pose whose meaning fits the section; the logo
+stands in where none does.
+
+| Section hero | Asset | Why this pose |
+| --- | --- | --- |
+| [Getting Started](../getting-started/index.md) | [Rex tuning a model](../assets/rex-tune-matched.png) | Setting an environment up before anything runs. |
+| [Tutorials](../tutorials/index.md) | [Held-out Rex](../assets/rex-held-out-matched.png) | Every tutorial declares real data or synthetic; the pose separates the two. |
+| [Guides](../guides/index.md) | [Rex with pointer](../assets/rex-guide-matched.png) | Being shown the way through a workflow. |
+| [Infrastructure](../infrastructure/index.md) | [Rex comparing results](../assets/rex-compare-matched.png) | Equal attention to each platform, with no recommended winner. |
+| [Contributing](../contributing/index.md) | [Edit Rex](../assets/rex-edit-matched.png) | Making a deliberate change to the project. |
+| [API Reference](../api/index.md) | [RegRex logo](../assets/regrex-logo.png) | No pose fits a symbol index, so the package's own mark stands in. |
+
+| In-page figure | Asset | Purpose |
 | --- | --- | --- |
 | [Quick Start](../getting-started/quick-start.md) — before Configuration system | [Rex with pointer](../assets/rex-guide-matched.png) | Introduce real-data tutorials, W&B setup, and the path into configuration. |
 | [Evaluation](../guides/evaluation.md) — before Quick Start | [Rex comparing results](../assets/rex-compare-matched.png) | Reinforce comparison on shared held-out data without implying a winner. |
@@ -288,7 +303,7 @@ preview.
 3. Tag the interface it uses under `extra.interface_badges.pages`
 4. Preview locally with `uv run mkdocs serve`
 
-## Sidebar interface badges
+## Interface badges
 
 Sidebar entries carry a small badge saying which interface the page drives RegRex
 through, so a reader scanning the navigation can tell a configuration workflow from
@@ -314,6 +329,20 @@ Tag by what the page's own examples actually run, not by what it mentions in pas
 a guide that links to a Python tutorial but only shows CLI commands is `hydra` alone.
 `docs/javascripts/nav-badges.js` reads this mapping and adds the markup; the labels and
 tooltips are configured alongside it under `extra.interface_badges.labels`.
+
+### Badging a link in the page body
+
+Every sidebar entry is badged automatically. A link in the text is not, because a
+cross-reference made in passing should not collect a tag. Mark the ones that should
+carry it — a list of guides to choose between, not a mention mid-sentence:
+
+```markdown
+- [Training](training.md){ .interface-tag } — how `regrex/train.py` assembles a run
+```
+
+The badge is read from the same `interface_badges.pages` mapping, so a link tagged
+this way cannot drift from the sidebar. [The guides landing page](../guides/index.md)
+uses it on the first link of each bullet.
 
 ### Cache-busting assets
 

@@ -157,6 +157,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - Getting Started:
+      - getting-started/index.md
       - Installation: getting-started/installation.md
       - Quick Start: getting-started/quick-start.md
   - Tutorials:
@@ -191,6 +192,7 @@ nav:
       - Hugging Face Hub:
           - Push a model to Hugging Face Hub: generated/tutorials/push_model_to_hub.ipynb
   - Guides:
+      - guides/index.md
       - Training: guides/training.md
       - Finetuning: guides/finetuning.md
       - Inference: guides/inference.md
@@ -212,6 +214,7 @@ nav:
       - Beaker: infrastructure/beaker.md
       - CodeOcean: infrastructure/code-ocean.md
   - Contributing:
+      - contributing/index.md
       - Development: contributing/development.md
       - Editing Docs: contributing/editing-docs.md
   - API Reference:
@@ -283,12 +286,12 @@ extra:
 
 extra_css:
   # Refresh this hash when editing the stylesheet so previews do not reuse stale CSS.
-  - stylesheets/extra.css?v=8aa164e3dec1
+  - stylesheets/extra.css?v=e147290db6c4
 
 extra_javascript:
   # Versioned for the same reason as the stylesheet: without it a reader keeps
   # running a cached script against freshly built pages.
   - javascripts/tutorial-code.js?v=88f15e207f87
-  - javascripts/nav-badges.js?v=e361c8215e4c
+  - javascripts/nav-badges.js?v=91e78913dadc
 
 copyright: Copyright &copy; 2025-2026 Allen Institute

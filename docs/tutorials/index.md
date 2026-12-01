@@ -1,4 +1,27 @@
+---
+title: Tutorials
+---
+
+<div class="regrex-hero regrex-hero--section" markdown="1">
+
+<div class="regrex-hero-copy" markdown="1">
+
 # Tutorials
+
+<p class="regrex-tagline">Runnable workflows.<br>Real data where it matters.</p>
+
+Each tutorial is a complete workflow you can inspect, run and adapt. Every
+entry states whether it works on real or synthetic data, and what it needs
+before you start it.
+
+[Start here](#start-here){ .md-button .md-button--primary }
+[What each tutorial needs](#what-each-tutorial-needs){ .md-button }
+
+</div>
+
+![Professor Rex raises a hand beside two sample boxes, with one behind a striped barrier](../assets/rex-held-out-matched.png){ .regrex-mascot width="1254" height="1254" }
+
+</div>
 
 !!! tip "TL;DR"
     For a first result, run [Python quick start: from DNA to a plot](../generated/tutorials/api_quick_start.ipynb)
@@ -7,8 +30,7 @@
     and then [train a DilatedCNN](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
     Check [what each tutorial needs](#what-each-tutorial-needs) before you start one.
 
-Each tutorial is a runnable workflow you can inspect and adapt. The sections below
-follow the navigation, so a tutorial sits where you would look for it: under the
+The sections below follow the navigation, so a tutorial sits where you would look for it: under the
 model it uses, or under the task it teaches.
 
 Install RegRex first — see [installation](../getting-started/installation.md).

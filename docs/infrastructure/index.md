@@ -1,7 +1,27 @@
+---
+title: Infrastructure
+---
+
+<div class="regrex-hero regrex-hero--section" markdown="1">
+
+<div class="regrex-hero-copy" markdown="1">
+
 # Infrastructure
 
-!!! tip "TL;DR"
-    The codebase is infrastructure-independent. Below are setup instructions for the two most commonly used platforms.
+<p class="regrex-tagline">Same command.<br>Laptop, cluster or capsule.</p>
+
+The codebase is infrastructure-independent: platform-specific detail — images,
+job specs, storage mounts — stays out of it. These pages set up the platforms
+we run on most.
+
+[Portable Docker image](docker.md){ .md-button .md-button--primary }
+[Beaker setup](beaker.md){ .md-button }
+
+</div>
+
+![Professor Rex holds both palms open, giving two results equal attention](../assets/rex-compare-matched.png){ .regrex-mascot width="1254" height="1254" }
+
+</div>
 
 ## Design principle
 

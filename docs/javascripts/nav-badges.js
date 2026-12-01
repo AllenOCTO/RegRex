@@ -1,6 +1,10 @@
 /*
- * Mark sidebar entries with the interface a page uses: Hydra configuration,
- * the Python API, or both.
+ * Mark links with the interface a page uses: Hydra configuration, the Python
+ * API, or both.
+ *
+ * Every sidebar entry is tagged automatically. In the page body only links
+ * marked `{ .interface-tag }` are, so a passing cross-reference in a sentence
+ * does not collect a badge.
  *
  * The mapping lives in `extra.interface_badges` in mkdocs.yml and reaches the
  * page as JSON through `docs/overrides/main.html`, so adding or retagging a
@@ -90,15 +94,21 @@
     return badge;
   }
 
-  function decorate() {
-    var config = readConfig();
-    if (!config) {
-      return;
-    }
+  function buildGroup(keys, labels, modifier) {
+    var group = document.createElement("span");
+    group.className = "nav-badge-group" + (modifier ? " " + modifier : "");
+    keys.forEach(function (key) {
+      group.appendChild(buildBadge(key, labels));
+    });
+    return group;
+  }
 
-    // Longest URL path first, so /guides/data-preparation/tables/ is not
-    // claimed by a shorter path that happens to be a suffix of it.
-    var entries = Object.keys(config.pages)
+  /*
+   * Tagged pages as URL paths, longest first so /guides/data-preparation/
+   * tables/ is not claimed by a shorter path that happens to be a suffix of it.
+   */
+  function buildEntries(config) {
+    return Object.keys(config.pages)
       .map(function (source) {
         return { path: sourceToUrlPath(source), keys: config.pages[source] };
       })
@@ -108,61 +118,94 @@
       .sort(function (a, b) {
         return b.path.length - a.path.length;
       });
+  }
 
+  /** Badge keys for the page a link points at, or null if it is untagged. */
+  function keysFor(link, entries, order) {
+    // Links within the current page (table of contents, headings) have no page
+    // of their own to tag.
+    if (link.getAttribute("href").indexOf("#") === 0) {
+      return null;
+    }
+
+    var pathname;
+    try {
+      pathname = new URL(link.href, window.location.href).pathname;
+    } catch (error) {
+      return null;
+    }
+    if (!pathname.endsWith("/")) {
+      pathname += "/";
+    }
+
+    for (var i = 0; i < entries.length; i++) {
+      if (pathname.endsWith(entries[i].path)) {
+        // Render in the order the labels are declared, so a page that lists
+        // its interfaces the other way round still reads the same here.
+        return sortByLabelOrder(entries[i].keys, order);
+      }
+    }
+    return null;
+  }
+
+  function decorateSidebar(config, entries) {
     var links = document.querySelectorAll(
       ".md-sidebar--primary .md-nav__link[href]"
     );
 
     Array.prototype.forEach.call(links, function (link) {
-      // Table-of-contents links point within the current page; skip them.
-      if (link.getAttribute("href").indexOf("#") === 0) {
-        return;
-      }
       if (link.querySelector(".nav-badge")) {
         return;
       }
-
-      var pathname;
-      try {
-        pathname = new URL(link.href, window.location.href).pathname;
-      } catch (error) {
+      var keys = keysFor(link, entries, config.order);
+      if (!keys) {
         return;
       }
-      if (!pathname.endsWith("/")) {
-        pathname += "/";
-      }
-
-      var match = null;
-      for (var i = 0; i < entries.length; i++) {
-        if (pathname.endsWith(entries[i].path)) {
-          match = entries[i];
-          break;
-        }
-      }
-      if (!match) {
-        return;
-      }
-
-      // Render in the order the labels are declared, so a page that lists its
-      // interfaces the other way round still reads the same in the sidebar.
-      var keys = sortByLabelOrder(match.keys, config.order);
 
       badgeTargets(link).forEach(function (target) {
         if (target.querySelector(".nav-badge")) {
           return;
         }
-        var group = document.createElement("span");
-        group.className = "nav-badge-group";
-        keys.forEach(function (key) {
-          group.appendChild(buildBadge(key, config.labels));
-        });
         // Appended to the row itself, not inside `.md-ellipsis`, which clips
         // overflow and would hide the badges in the narrow drawer. Last, so
         // the title is read before its tags; the stylesheet then pushes the
         // group to the right edge to line the badges up in their own column.
-        target.appendChild(group);
+        target.appendChild(buildGroup(keys, config.labels));
       });
     });
+  }
+
+  function decorateContent(config, entries) {
+    var links = document.querySelectorAll(".md-content a.interface-tag[href]");
+
+    Array.prototype.forEach.call(links, function (link) {
+      if (
+        link.nextElementSibling &&
+        link.nextElementSibling.classList.contains("nav-badge-group")
+      ) {
+        return;
+      }
+      var keys = keysFor(link, entries, config.order);
+      if (!keys) {
+        return;
+      }
+      // Directly after the link, so the badge belongs to that name rather than
+      // to whatever sentence follows it.
+      link.insertAdjacentElement(
+        "afterend",
+        buildGroup(keys, config.labels, "nav-badge-group--inline")
+      );
+    });
+  }
+
+  function decorate() {
+    var config = readConfig();
+    if (!config) {
+      return;
+    }
+    var entries = buildEntries(config);
+    decorateSidebar(config, entries);
+    decorateContent(config, entries);
   }
 
   if (document.readyState === "loading") {
