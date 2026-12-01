@@ -8,9 +8,8 @@ import pandas as pd
 import torch
 from omegaconf import DictConfig
 
-from regrex.api.model import Model
-from regrex.api.variant_effects import score_variants
 from regrex.inference_tasks._common import sanitize_track_name
+from regrex.interpretation.variant_effects import predict_variant_effects
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
 
@@ -67,9 +66,9 @@ def run_variant_effects(
     device = str(next(model.parameters()).device)
     model.eval()
 
-    # Share the paired scoring path with the public Python API.
-    effects = score_variants(
-        Model.from_module(model), variant_data, tracks=target_indices, species=species, batch_size=batch_size
+    # The scoring path regrex.score_variants uses too.
+    effects = predict_variant_effects(
+        model, variant_data, tracks=target_indices, species=species, batch_size=batch_size
     )
     if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
