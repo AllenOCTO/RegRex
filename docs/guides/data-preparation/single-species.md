@@ -549,7 +549,7 @@ sequence_length: 196608      # Length of sequences to extract
 bin_size: 128                # Bin size for aggregating signal
 batch_size: 8                # Training batch size
 n_workers: 4                 # Number of data loading workers
-aggregation_method: mean     # How to aggregate signal within bins (mean, or other operation allowed by pyBigWig.stats type)
+aggregation_method: mean     # How to aggregate signal within bins: mean or sum
 store_seq_onehot: false      # Whether to store one-hot encoded sequences
 alignment_dir: null          # Single-species: no alignments needed
 out_zarr: /path/to/output/dataset.zarr
@@ -575,16 +575,15 @@ species:
 
 - `sequence_length`: Must match your window size
 - `bin_size`: Sequences will be binned at this resolution (196608 bp ÷ 128 bp/bin = 1536 bins)
-- `aggregation_method`:
-  - `mean`: Average signal in each bin
-  - other options allowed by [pyBigWig.stats type](https://github.com/deeptools/pyBigWig/tree/7300b0a4599e7f72085c3c27c19b375e3a2c2cc0?tab=readme-ov-file#compute-summary-information-on-a-range); be careful when choosing `sum` as it is [*not* sum, but sth closer to mean](https://github.com/deeptools/pyBigWig/blob/7300b0a4599e7f72085c3c27c19b375e3a2c2cc0/libBigWig/bwStats.c#L376-L397)
+- `aggregation_method`: `mean` (average signal in each bin) or `sum` (total signal in
+  each bin). Both are computed from exact raw-value reads, so `sum` is the exact sum.
 
 ### 5. Build the Zarr Dataset
 
-Run the preprocessing script with your configuration:
+Save the configuration as `conf/preprocess/<name>.yaml` and run the build with it:
 
 ```bash
-uv run python -m regrex.data.preparation.zarr_build preprocess=single_species
+uv run python -m regrex.data.preparation.zarr_build preprocess=<name>
 ```
 
 This will:

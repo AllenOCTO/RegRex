@@ -228,9 +228,6 @@ their explicit masks using both spans' origins on the input grid. For 16 input b
 7 stored bins and 4 output bins, it selects stored indices `[2, 6)` (input bins `[6, 10)`),
 not a second independent centre crop of the stored target.
 
-```python
-```
-
 ```yaml
 # conf/data/<name>.yaml
 zarr_root: ???

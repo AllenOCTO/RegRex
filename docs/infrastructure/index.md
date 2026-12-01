@@ -15,7 +15,7 @@ repository also ships Dockerfiles and Beaker tooling for the platforms we run
 on most, and these pages set them up.
 
 [Portable Docker image](docker.md){ .md-button .md-button--primary }
-[Beaker setup](beaker.md){ .md-button }
+[Beaker setup (Allen Institute internal)](beaker.md){ .md-button }
 
 </div>
 
@@ -25,9 +25,9 @@ on most, and these pages set them up.
 
 ## Design principle
 
-RegRex runs anywhere with Python 3.12+ and a GPU. The same `uv run python regrex/train.py ...` command works on a laptop (well, save for Mac silicon), a lab server, or a cloud cluster. Infrastructure-specific configuration (Docker images, job specs, storage mounts) is kept separate from the core codebase.
+RegRex runs anywhere with Python 3.12+. A CUDA GPU is optional for inference and the CPU tutorials and recommended for training; on macOS, including Apple silicon, RegRex installs CPU PyTorch. The same `uv run python regrex/train.py ...` command works on a laptop, a lab server, or a cloud cluster. Infrastructure-specific configuration (Docker images, job specs, storage mounts) is kept separate from the core codebase.
 
-For a portable starting point we ship a general-purpose GPU Docker image that runs anywhere. We also provide detailed setup instructions for the OCTO Beaker infrastructure (including prebuilt Beaker images) and CodeOcean (including how to configure capsules and data assets). The same principles apply to any other compute environment.
+For a portable starting point we ship a general-purpose GPU Docker image that runs anywhere. We also provide detailed setup instructions for the OCTO Beaker infrastructure (Allen Institute internal; including prebuilt Beaker images) and CodeOcean (including how to configure capsules and data assets). The same principles apply to any other compute environment.
 
 <div class="grid cards" markdown>
 
@@ -39,7 +39,7 @@ For a portable starting point we ship a general-purpose GPU Docker image that ru
 
     [:octicons-arrow-right-24: Docker setup](docker.md)
 
-- :material-server:{ .lg .middle } __OCTO Infrastructure (Beaker)__
+- :material-server:{ .lg .middle } __OCTO Infrastructure (Beaker, Allen Institute internal)__
 
     ---
 
