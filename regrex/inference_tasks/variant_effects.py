@@ -70,7 +70,9 @@ def run_variant_effects(
     if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
         return
-    result_df = effects.to_dataframe()
+    result_df = effects.to_dataframe(
+        log2_fold_change=ve_cfg.get("log2_fold_change", False), pseudocount=ve_cfg.get("pseudocount", 0.0)
+    )
     result_df["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
     result_df["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
     output_file = output_dir / ve_cfg.get("output_file", "variant_effects.tsv")

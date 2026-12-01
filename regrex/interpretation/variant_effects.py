@@ -8,8 +8,8 @@ inputs and hand a model and a `VariantData` to `predict_variant_effects` or
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
@@ -29,11 +29,17 @@ logger = setup_logger(__name__)
 
 #: Prefixes of the per-track columns `VariantEffects.to_dataframe` adds: REF, ALT and ALT minus REF.
 _PREDICTION_COLUMN_PREFIXES = ("ref", "alt", "delta")
+#: Prefix of the optional per-track log2 fold change column of `VariantEffects.to_dataframe`.
+_LOG2_FOLD_CHANGE_PREFIX = "log2fc"
 
 
 def _prediction_columns(track: str) -> tuple[str, ...]:
     """Names of the REF, ALT and delta columns of ``track``, in that order."""
     return tuple(f"{prefix}_{track}" for prefix in _PREDICTION_COLUMN_PREFIXES)
+
+
+def _log2_fold_change_column(track: str) -> str:
+    return f"{_LOG2_FOLD_CHANGE_PREFIX}_{track}"
 
 
 @dataclass(frozen=True, eq=False)
@@ -43,6 +49,8 @@ class VariantEffects:
     ``delta`` is ALT minus REF after the requested output-bin reduction.
     ``variants`` carries the input metadata in row order. Predictions are in
     model-output units; they are not measured biological effects.
+    ``skipped`` counts the input records the loader left out, by reason (see
+    `VariantData.skipped`); it is empty when every record was scored.
     """
 
     variants: pd.DataFrame
@@ -50,15 +58,51 @@ class VariantEffects:
     reference: npt.NDArray[np.float32]
     alternate: npt.NDArray[np.float32]
     delta: npt.NDArray[np.float32]
+    skipped: Mapping[str, int] = field(default_factory=dict)
 
-    def to_dataframe(self) -> pd.DataFrame:
-        """Return variant metadata and one REF, ALT and delta column per track."""
+    def log2_fold_change(self, pseudocount: float = 0.0) -> npt.NDArray[np.float32]:
+        """Return ``log2((ALT + pseudocount) / (REF + pseudocount))``, shape ``(N, C)``.
+
+        A fold change compares predictions on a ratio scale, so it is defined only where
+        both are positive. Models whose outputs can be zero or negative, such as
+        log-scale outputs, are compared with ``delta`` instead.
+
+        Raises:
+            ValueError: If ``pseudocount`` is negative, or a REF or ALT prediction is not
+                positive after adding it.
+        """
+        if pseudocount < 0:
+            msg = f"pseudocount must not be negative; got {pseudocount}."
+            logger.error(msg)
+            raise ValueError(msg)
+        reference = self.reference.astype(np.float64) + pseudocount
+        alternate = self.alternate.astype(np.float64) + pseudocount
+        not_positive = int(((reference <= 0) | (alternate <= 0)).sum())
+        if not_positive:
+            msg = (
+                f"log2 fold change needs positive predictions, but {not_positive} of {reference.size} "
+                f"REF/ALT pairs are not after adding pseudocount={pseudocount:g}. Pass a larger pseudocount, "
+                "or use delta for a model whose outputs can be zero or negative."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return np.log2(alternate / reference).astype(np.float32)
+
+    def to_dataframe(self, *, log2_fold_change: bool = False, pseudocount: float = 0.0) -> pd.DataFrame:
+        """Return variant metadata and one REF, ALT and delta column per track.
+
+        With ``log2_fold_change``, a ``log2fc_<track>`` column follows each delta column,
+        computed by `log2_fold_change` with ``pseudocount``.
+        """
         frame = self.variants.reset_index(drop=True).copy()
+        fold_change = self.log2_fold_change(pseudocount) if log2_fold_change else None
         for index, track in enumerate(self.tracks):
             ref_column, alt_column, delta_column = _prediction_columns(track)
             frame[ref_column] = self.reference[:, index]
             frame[alt_column] = self.alternate[:, index]
             frame[delta_column] = self.delta[:, index]
+            if fold_change is not None:
+                frame[_log2_fold_change_column(track)] = fold_change[:, index]
         return frame
 
 
@@ -210,13 +254,14 @@ def predict_variant_effects(
             when omitted.
 
     Returns:
-        The predictions ``(N, C)`` in selected track order, with the variant metadata.
+        The predictions ``(N, C)`` in selected track order, with the variant metadata and
+        the counts of records the loader left out.
 
     Raises:
         ValueError: If the window length differs from the model's input length, an option
             is out of range, the selected tracks are empty, repeated or share a name, or
-            the variant metadata already holds a ``ref_``, ``alt_`` or ``delta_`` column of
-            a selected track (each prediction gets its own column in
+            the variant metadata already holds a ``ref_``, ``alt_``, ``delta_`` or
+            ``log2fc_`` column of a selected track (each prediction gets its own column in
             `VariantEffects.to_dataframe`).
     """
     if reduce_bins not in ("sum", "mean"):
@@ -229,7 +274,8 @@ def predict_variant_effects(
         raise ValueError(msg)
     track_indices, track_names = _selected_tracks(model, tracks, species)
     taken = sorted(
-        {column for name in track_names for column in _prediction_columns(name)} & set(variants.metadata_df.columns)
+        {column for name in track_names for column in (*_prediction_columns(name), _log2_fold_change_column(name))}
+        & set(variants.metadata_df.columns)
     )
     if taken:
         msg = (
@@ -252,7 +298,17 @@ def predict_variant_effects(
         summarise=reduce,
         summary_shape=(len(track_names),),
     )
-    return VariantEffects(variants.metadata_df.copy(), tuple(track_names), reference, alternate, alternate - reference)
+    skipped = variants.skipped
+    if skipped:
+        logger.warning(
+            "Scored %d variant(s); %d input record(s) were left out while loading, by reason: %s",
+            len(reference),
+            sum(skipped.values()),
+            skipped,
+        )
+    return VariantEffects(
+        variants.metadata_df.copy(), tuple(track_names), reference, alternate, alternate - reference, skipped
+    )
 
 
 def predict_variant_profiles(
