@@ -401,7 +401,7 @@ figure; regenerate it with `REGREX_TUTORIAL_MODE=full` when the tutorial's train
 
 Every pull request from a branch in this repository gets its own documentation site:
 
-`https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`
+`https://allenocto.github.io/RegRex/previews/pr-N/`
 
 | What you want | What to do | What the preview shows |
 |---------------|------------|------------------------|

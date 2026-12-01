@@ -229,7 +229,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
       TARGET_COMMIT_SHA: ${{ needs.resolve.outputs.commit_sha }}
-      PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ needs.resolve.outputs.pr_number }}/
+      PREVIEW_URL: https://allenocto.github.io/RegRex/previews/pr-${{ needs.resolve.outputs.pr_number }}/
 
     steps:
       - name: Checkout preview tooling

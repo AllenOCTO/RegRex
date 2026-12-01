@@ -79,7 +79,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
-      PREVIEW_URL: https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-${{ github.event.pull_request.number }}/
+      PREVIEW_URL: https://allenocto.github.io/RegRex/previews/pr-${{ github.event.pull_request.number }}/
 
     steps:
       - name: Check that the PR is open at this head

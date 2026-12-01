@@ -69,18 +69,16 @@ def test_export_rewrites_documentation_links_only_in_markdown(tutorial_source: P
     notebook = nbformat.read(tmp_path / "notebooks" / EXAMPLE, as_version=4)
 
     assert "[Companion](02_companion.ipynb#section)" in notebook.cells[0].source
-    assert "[Guide](https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/training/#multi-gpu-training)" in (
+    assert "[Guide](https://allenocto.github.io/RegRex/dev/guides/training/#multi-gpu-training)" in (
         notebook.cells[0].source
     )
-    assert "[API](https://reimagined-lamp-kznyv6q.pages.github.io/dev/api/utils/)" in notebook.cells[0].source
+    assert "[API](https://allenocto.github.io/RegRex/dev/api/utils/)" in notebook.cells[0].source
     assert "[External](https://example.com/)" in notebook.cells[0].source
     assert "[Anchor](#section)" in notebook.cells[0].source
-    assert "[Installation](https://reimagined-lamp-kznyv6q.pages.github.io/dev/getting-started/installation/)" in (
+    assert "[Installation](https://allenocto.github.io/RegRex/dev/getting-started/installation/)" in (
         notebook.cells[0].source
     )
-    assert "![Figure](https://reimagined-lamp-kznyv6q.pages.github.io/dev/assets/figure.png)" in (
-        notebook.cells[0].source
-    )
+    assert "![Figure](https://allenocto.github.io/RegRex/dev/assets/figure.png)" in (notebook.cells[0].source)
     assert "[Unknown](../unknown/)" in notebook.cells[0].source
     assert notebook.cells[1].source == 'text = "[Companion](../companion/)"'
     assert (tmp_path / "notebooks" / "01_basics" / "02_companion.ipynb").is_file()
@@ -349,8 +347,9 @@ assert "nbclient" not in sys.modules
                 parsed = urlsplit(link)
                 assert parsed.path.endswith(".ipynb") or not link.startswith("../"), (path.name, link)
                 if link.startswith(tutorials.DOCS_URL):
-                    assert parsed.path.startswith("/dev/"), link
-                    page = ROOT / "docs" / parsed.path.removeprefix("/dev/")
+                    docs_path = urlsplit(tutorials.DOCS_URL).path
+                    assert parsed.path.startswith(docs_path), link
+                    page = ROOT / "docs" / parsed.path.removeprefix(docs_path)
                     assert page.with_suffix(".md").is_file() or (page / "index.md").is_file() or page.is_file(), link
                 elif not parsed.netloc and parsed.path.endswith(".ipynb"):
                     assert (path.parent / parsed.path).is_file(), (path.name, link)
@@ -359,7 +358,7 @@ assert "nbclient" not in sys.modules
     assert "(02_attribution_validation_ldlr.ipynb)" in attribution_markdown
     design = nbformat.read(output / layout["sequence_design"], as_version=4)
     design_markdown = "\n".join(cell.source for cell in design.cells if cell.cell_type == "markdown")
-    assert "(https://reimagined-lamp-kznyv6q.pages.github.io/dev/guides/generation/)" in design_markdown
+    assert "(https://allenocto.github.io/RegRex/dev/guides/generation/)" in design_markdown
     alphagenome = nbformat.read(output / layout["alphagenome_mpra_finetuning"], as_version=4)
     intro = "\n".join(cell.source for cell in alphagenome.cells[:3] if cell.cell_type == "markdown")
     assert "no RegRex checkout is required" in " ".join(intro.split())

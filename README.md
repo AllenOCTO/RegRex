@@ -16,7 +16,7 @@ A modular framework for regulatory genomics: train and evaluate sequence-to-func
 > This project is in beta and under active development. Expect potential breaking changes between versions.
 > For reproducible work, pin to a specific commit or release.
 
-**[Documentation](https://reimagined-lamp-kznyv6q.pages.github.io/)** · **[Contributing](CONTRIBUTING.md)**
+**[Documentation](https://allenocto.github.io/RegRex/)** · **[Contributing](CONTRIBUTING.md)**
 
 ## Quick start
 
@@ -70,15 +70,15 @@ All models are hosted on HuggingFace Hub. Private models (🔒) require a Huggin
 
 ## Documentation
 
-Full documentation: **[reimagined-lamp-kznyv6q.pages.github.io](https://reimagined-lamp-kznyv6q.pages.github.io/)**
+Full documentation: **[allenocto.github.io/RegRex](https://allenocto.github.io/RegRex/)**
 
-- [Installation](https://reimagined-lamp-kznyv6q.pages.github.io/getting-started/installation/) — detailed setup including flash-attn and optional dependencies
-- [Training guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/training/) — training models from scratch
-- [Fine-tuning guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/finetuning/) — adapting pretrained models
-- [Generation guide](https://reimagined-lamp-kznyv6q.pages.github.io/guides/generation/) — designing synthetic enhancers with Ledidi
-- [Data preparation](https://reimagined-lamp-kznyv6q.pages.github.io/guides/data-preparation/overview/) — building zarr datasets from genomic data
-- [API reference](https://reimagined-lamp-kznyv6q.pages.github.io/api/) — auto-generated from source docstrings
-- [Development](https://reimagined-lamp-kznyv6q.pages.github.io/contributing/development/) — setup, testing, code style, adding models
+- [Installation](https://allenocto.github.io/RegRex/getting-started/installation/) — detailed setup including flash-attn and optional dependencies
+- [Training guide](https://allenocto.github.io/RegRex/guides/training/) — training models from scratch
+- [Fine-tuning guide](https://allenocto.github.io/RegRex/guides/finetuning/) — adapting pretrained models
+- [Generation guide](https://allenocto.github.io/RegRex/guides/generation/) — designing synthetic enhancers with Ledidi
+- [Data preparation](https://allenocto.github.io/RegRex/guides/data-preparation/overview/) — building zarr datasets from genomic data
+- [API reference](https://allenocto.github.io/RegRex/api/) — auto-generated from source docstrings
+- [Development](https://allenocto.github.io/RegRex/contributing/development/) — setup, testing, code style, adding models
 
 ## Development
 
