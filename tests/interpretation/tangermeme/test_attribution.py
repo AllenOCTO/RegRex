@@ -586,6 +586,22 @@ class _TwoPoolModel(ConvScalarModel):
         return self.head(h.mean(dim=-1)).unsqueeze(1)
 
 
+class _TwoActivationModel(ConvScalarModel):
+    """conv → ReLU → conv → ReLU → mean → head, with the two ReLU calls one module or two."""
+
+    def __init__(self, seq_len: int, *, reused: bool) -> None:
+        super().__init__(seq_len=seq_len, num_tracks=3)
+        self.second_conv = torch.nn.Conv1d(8, 8, kernel_size=3, padding=1)
+        if not reused:
+            self.second_activation = torch.nn.ReLU()
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        second_activation = getattr(self, "second_activation", self.activation)
+        h = self.activation(self.conv(x.transpose(1, 2)))
+        h = second_activation(self.second_conv(h))
+        return self.head(h.mean(dim=-1)).unsqueeze(1)
+
+
 class TestSharedModules:
     """One stateless module registered twice, as Borzoi's trunk max-pool is, must not corrupt the per-module hooks."""
 
@@ -617,3 +633,22 @@ class TestSharedModules:
         assert attributions.shape == X.shape
         assert torch.isfinite(attributions).all()
         assert attributions.abs().sum() > 0
+
+    def test_one_activation_called_twice_is_rejected_before_scores_are_returned(self, acgt_onehot):
+        """One registration called twice keeps one activation pair, so its scores would be wrong.
+
+        The same weights, inputs and references through two distinct ReLUs give the scores the
+        reused model would have to match; the adapter rejects it instead and names the module.
+        """
+        torch.manual_seed(0)
+        reused = _TwoActivationModel(SEQ_LEN, reused=True).eval()
+        distinct = _TwoActivationModel(SEQ_LEN, reused=False).eval()
+        distinct.load_state_dict(reused.state_dict())
+        with torch.no_grad():
+            torch.testing.assert_close(reused(acgt_onehot), distinct(acgt_onehot))
+
+        expected = deep_lift_shap(distinct, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+        assert expected.abs().sum() > 0
+
+        with pytest.raises(ValueError, match=r"activation \(called 2 times\)"):
+            deep_lift_shap(reused, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")

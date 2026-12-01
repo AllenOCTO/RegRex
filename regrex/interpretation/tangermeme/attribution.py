@@ -125,6 +125,13 @@ def deep_lift_shap(
     both, and is reported by default (see ``completeness``). A small residual is a
     diagnostic, not proof that every operation has a valid rule.
 
+    tangermeme keeps one activation pair per module, so each rescale-rule module may run once
+    per forward pass. A module registered in several places is given a copy per registration
+    for the run (:func:`shared_modules_separated`). One registration called several times,
+    such as a single ``self.relu`` applied after two layers, cannot be separated and is
+    rejected before any score is computed (:func:`repeatedly_called_modules`); give each call
+    its own module.
+
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its differentiable
             ``forward_onehot`` path. Plain modules that accept ``(B, 4, L)`` also work but
@@ -156,8 +163,9 @@ def deep_lift_shap(
 
     Raises:
         ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
-            N nor padding, ``target`` is out of range for the species, or ``completeness``
-            is ``"strict"`` and a residual exceeds the tolerance.
+            N nor padding, ``target`` is out of range for the species, a rescale-rule module
+            runs more than once per forward pass, or ``completeness`` is ``"strict"`` and a
+            residual exceeds the tolerance.
 
     Examples:
         >>> from regrex.interpretation import deep_lift_shap
@@ -216,9 +224,9 @@ def deep_lift_shap(
     wrapped_model = TangermemeWrapper(
         model, wrapper_config, species=species, sum_bins=True, sum_tracks=target is None, extra_inputs=extra_inputs
     )
+    probe = _tangermeme_rows(integer[:1], fixed[:1])  # (1, 4, L)
+    probe_args = _chunk_args(mask_rows, integer, has_fixed, slice(0, 1))
     if target is not None and isinstance(base_model, BaseModel):
-        probe = _tangermeme_rows(integer[:1], fixed[:1])
-        probe_args = _chunk_args(mask_rows, integer, has_fixed, slice(0, 1))
         _validate_target(base_model, target, species, track_names, wrapped_model, probe, probe_args)
 
     if str(device).startswith("cuda"):
@@ -243,6 +251,7 @@ def deep_lift_shap(
         gradient_checkpointing_disabled(base_model),
         shared_modules_separated(base_model),
     ):
+        _reject_repeated_calls(wrapped_model, probe, probe_args)
         for first in tqdm(range(0, n_sequences, chunk), desc="DeepLIFT/SHAP chunks", disable=n_chunks == 1):
             rows = slice(first, min(first + chunk, n_sequences))
             references = (
@@ -407,6 +416,64 @@ def shared_modules_separated(model: nn.Module) -> Iterator[None]:
             setattr(parent, attr, module)
 
 
+def repeatedly_called_modules(
+    wrapped_model: TangermemeWrapper, probe_input: torch.Tensor, probe_args: list[torch.Tensor]
+) -> dict[str, int]:
+    """Rescale-rule modules that run more than once in one forward pass, with their call counts.
+
+    tangermeme saves one input and one output per hooked module, so a later call overwrites
+    the activations the backward pass needs for an earlier one: the scores are silently wrong
+    when the shapes agree and the backward pass fails when they do not. One forward of
+    ``probe_input`` ``(1, 4, L)`` through the wrapper counts the calls. Names are relative to
+    the wrapper, so the wrapped model's modules start with ``model.``.
+    """
+    hooked = tuple(RESCALE_RULE_MODULES)
+    calls: Counter[str] = Counter()
+    handles = [
+        module.register_forward_pre_hook(lambda _module, _inputs, name=name: calls.update([name]))
+        for name, module in wrapped_model.named_modules()
+        if isinstance(module, hooked)
+    ]
+    try:
+        _probe_forward(wrapped_model, probe_input, probe_args)
+    finally:
+        for handle in handles:
+            handle.remove()
+    return {name: count for name, count in calls.items() if count > 1}
+
+
+def _reject_repeated_calls(
+    wrapped_model: TangermemeWrapper, probe_input: torch.Tensor, probe_args: list[torch.Tensor]
+) -> None:
+    repeated = repeatedly_called_modules(wrapped_model, probe_input, probe_args)
+    if not repeated:
+        return
+    listed = ", ".join(f"{name.removeprefix('model.')} (called {count} times)" for name, count in repeated.items())
+    msg = (
+        f"DeepLIFT/SHAP cannot score this model: {listed} run more than once per forward pass, and "
+        "tangermeme keeps one activation pair per module, so the scores would be wrong. "
+        "Give each call its own module instance, for example one nn.ReLU() per use."
+    )
+    logger.error(msg)
+    raise ValueError(msg)
+
+
+def _probe_forward(
+    wrapped_model: TangermemeWrapper, probe_input: torch.Tensor, probe_args: list[torch.Tensor]
+) -> torch.Tensor:
+    """One gradient-free forward of the first row through the wrapper, as tangermeme runs the model.
+
+    On the model's device, in its dtype and in evaluation mode; ``eval_mode`` puts every
+    module's mode back, so a partially frozen model keeps its layout.
+    """
+    param = next(wrapped_model.parameters(), None)
+    device, dtype = (probe_input.device, probe_input.dtype) if param is None else (param.device, param.dtype)
+    with torch.no_grad(), eval_mode(wrapped_model):
+        return wrapped_model(
+            probe_input.to(device=device, dtype=dtype), *(arg[:1].to(device=device, dtype=dtype) for arg in probe_args)
+        )
+
+
 def completeness_residuals(
     wrapped_model: TangermemeWrapper,
     X: torch.Tensor,
@@ -480,14 +547,7 @@ def _validate_target(
         base_model.validate_track_indices([target], species)
         return
     logger.info("%s names no tracks for %r; validating target against its output.", type(base_model).__name__, species)
-    # As tangermeme runs the model: on its device, in its dtype and in evaluation mode;
-    # eval_mode puts every module's mode back, so a partially frozen model keeps its layout.
-    param = next(base_model.parameters(), None)
-    device, dtype = (probe_input.device, probe_input.dtype) if param is None else (param.device, param.dtype)
-    with torch.no_grad(), eval_mode(wrapped_model):
-        out = wrapped_model(
-            probe_input.to(device=device, dtype=dtype), *(arg[:1].to(device=device, dtype=dtype) for arg in probe_args)
-        )
+    out = _probe_forward(wrapped_model, probe_input, probe_args)
     if out.dim() != 2:
         msg = f"Expected the wrapped model to reduce to (1, C); got {tuple(out.shape)}"
         logger.error(msg)
