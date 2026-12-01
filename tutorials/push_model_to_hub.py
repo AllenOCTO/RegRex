@@ -117,8 +117,9 @@ display(Markdown(card))
 # ## Push to the Hub
 #
 # `push_to_hub` creates the repository if it does not exist, uploads the checkpoint and writes the
-# model card. `private=True` keeps the repository visible only to you until you change it on the
-# Hub.
+# model card. `private=True` keeps the repository visible only to you: a new repository is created
+# private, and if the repository already exists as a public one, `push_to_hub` stops instead of
+# uploading.
 #
 # For a real model, add what readers need to reuse it: evaluation metrics with
 # `metrics={"eval__pearson_mean": ..., "train__loss": ...}` (read from a W&B summary next to the

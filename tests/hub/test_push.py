@@ -71,6 +71,27 @@ class TestPushToHub:
         assert url == "https://huggingface.co/org/model"
 
     @patch("huggingface_hub.HfApi")
+    def test_private_push_refuses_existing_public_repo(self, mock_hf_api_cls, fake_checkpoint):
+        mock_api = MagicMock()
+        mock_hf_api_cls.return_value = mock_api
+        mock_api.repo_info.return_value.private = False
+
+        with pytest.raises(ValueError, match="org/model is public"):
+            push_to_hub(fake_checkpoint, "org/model", token="test-token", private=True)
+
+        mock_api.upload_file.assert_not_called()
+
+    @patch("huggingface_hub.HfApi")
+    def test_public_push_uploads_to_public_repo(self, mock_hf_api_cls, fake_checkpoint):
+        mock_api = MagicMock()
+        mock_hf_api_cls.return_value = mock_api
+        mock_api.repo_info.return_value.private = False
+
+        push_to_hub(fake_checkpoint, "org/model", token="test-token", private=False)
+
+        assert mock_api.upload_file.call_count == 2
+
+    @patch("huggingface_hub.HfApi")
     def test_push_without_model_card(self, mock_hf_api_cls, fake_checkpoint):
         mock_api = MagicMock()
         mock_hf_api_cls.return_value = mock_api
