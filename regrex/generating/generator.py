@@ -73,7 +73,7 @@ class _PreparedObjectiveLoss(torch.nn.Module):
     """Adapt a prepared generation objective to Ledidi's two-input loss API.
 
     Both methods optimize and score through this module. It stays in this module
-    because its import path is recorded in run settings (``method_params.output_loss``)
+    because its import path is recorded in run settings (`method_params.output_loss`)
     and digested into run ids; moving it would change candidate identity.
     """
 
@@ -106,7 +106,7 @@ class _PreparedObjectiveLoss(torch.nn.Module):
 
 
 def _coerce_fill_config(raw: "Any") -> "FillConfig | None":
-    """Build a :class:`FillConfig` from a config value (mapping, FillConfig, or None)."""
+    """Build a `FillConfig` from a config value (mapping, FillConfig, or None)."""
     from regrex.utils.fill_strategies import FillConfig
 
     if raw is None or isinstance(raw, FillConfig):
@@ -124,9 +124,9 @@ class DesignOracle(torch.nn.Module):
     """
     Model-agnostic oracle for Ledidi sequence optimization.
 
-    Wraps any model that implements ``predict_on_design()`` (i.e. any
-    :class:`~regrex.models.base.BaseModel` subclass or
-    :class:`~regrex.models.enformer.EnformerWrapper`).
+    Wraps any model that implements `predict_on_design()` (i.e. any
+    [`BaseModel`][regrex.models.base.BaseModel] subclass or
+    [`EnformerWrapper`][regrex.models.enformer.EnformerWrapper]).
 
     The model handles its own padding, forward pass, bin extraction,
     and species selection internally.  This wrapper just freezes the
@@ -186,10 +186,10 @@ class DesignOracle(torch.nn.Module):
         Forward pass: delegates to model.predict_on_design().
 
         Args:
-            x: ``(B, 4, design_length)`` — channels-first one-hot sequence.
+            x: `(B, 4, design_length)` — channels-first one-hot sequence.
 
         Returns:
-            ``(B, n_tracks)`` if reduce is set, else ``(B, design_bins, n_tracks)``.
+            `(B, n_tracks)` if reduce is set, else `(B, design_bins, n_tracks)`.
         """
         # Preserve the legacy call signature when no fill config is set, so
         # implementations that predate the `fill` parameter keep working.
@@ -252,14 +252,14 @@ class DesignOracle(torch.nn.Module):
 
 
 class MultiModelDesignOracle(torch.nn.Module):
-    """Wraps multiple :class:`DesignOracle` instances, concatenating outputs along the last dim.
+    """Wraps multiple `DesignOracle` instances, concatenating outputs along the last dim.
 
     Each oracle retains its own padding, species, and track-reduction config.
 
     Parameters
     ----------
     oracles:
-        One :class:`DesignOracle` per model.
+        One `DesignOracle` per model.
     """
 
     def __init__(self, oracles: list[DesignOracle]):
@@ -270,10 +270,10 @@ class MultiModelDesignOracle(torch.nn.Module):
         """Forward pass: concatenate oracle outputs along the last dimension.
 
         Args:
-            x: ``(B, 4, design_length)`` — channels-first one-hot sequence.
+            x: `(B, 4, design_length)` — channels-first one-hot sequence.
 
         Returns:
-            ``(B, sum_of_n_tracks)`` — predictions from all oracles concatenated.
+            `(B, sum_of_n_tracks)` — predictions from all oracles concatenated.
         """
         return torch.cat([oracle(x) for oracle in self.oracles], dim=-1)
 
@@ -325,7 +325,7 @@ def _tensors_on_cpu(value: Any) -> Any:
 
     Detaching releases the optimization graph, which would otherwise keep
     accelerator memory alive for as long as the result is held. Named tuples and
-    PyTorch's named results (``torch.return_types``) keep their type and field
+    PyTorch's named results (`torch.return_types`) keep their type and field
     names. Other objects, such as live losses or a provider's own dataclasses,
     are returned unchanged with their tensors where they were.
     """
@@ -348,12 +348,12 @@ def _tensors_on_cpu(value: Any) -> Any:
 class SequenceGenerator:
     """Optimizes short sequences using a selected method and one or more oracle models.
 
-    Multiple models are wrapped in a :class:`MultiModelDesignOracle` that
+    Multiple models are wrapped in a `MultiModelDesignOracle` that
     concatenates their predictions before computing the loss.
 
-    ``upload_sequences`` is the run's consent to upload its sequence files to an
-    active W&B run (default ``False``); metrics, tables and heatmaps are reported
-    either way. See :func:`regrex.generating._upload_consent.sequence_upload_notice`.
+    `upload_sequences` is the run's consent to upload its sequence files to an
+    active W&B run (default `False`); metrics, tables and heatmaps are reported
+    either way. See `regrex.generating._upload_consent.sequence_upload_notice()`.
     """
 
     def __init__(
@@ -474,7 +474,7 @@ class SequenceGenerator:
 
         Args:
             device: Target device for tensors.
-            model: Oracle model with ``target_names`` attribute.
+            model: Oracle model with `target_names` attribute.
             config: Target config dict.
 
         Returns:
@@ -696,16 +696,16 @@ class SequenceGenerator:
 
         Returns:
             Dict with original/designed sequences, predictions, history, etc.
-            ``candidate_order`` says how ``designed_sequences`` is ordered:
-            :data:`CANDIDATE_ORDER_RANK` when ``generation_objective`` scored every
+            `candidate_order` says how `designed_sequences` is ordered:
+            `CANDIDATE_ORDER_RANK` when `generation_objective` scored every
             candidate and they are sorted best first, otherwise
-            :data:`CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
+            `CANDIDATE_ORDER_SAMPLE` for draws in the order they were taken.
             The saved filenames and headers use the same word.
             Tensors the generator returns, directly or inside dicts, lists and
             tuples, are detached and on the CPU whichever device ran the search;
-            ``generation_params["device"]`` names that device, including its
+            `generation_params["device"]` names that device, including its
             index. Other objects keep their tensors where they are: optimizer
-            components in ``generation_params["method_params"]``, such as a live
+            components in `generation_params["method_params"]`, such as a live
             output loss, stay on that device, and custom objects in provider
             metadata are returned as the provider supplied them.
         """
@@ -1212,13 +1212,13 @@ class SequenceGenerator:
 
         Returns one inner list per model so that per-model namespaces stay
         separate.  Callers that need a flat list can use
-        ``[n for names in result for n in names]``.
+        `[n for names in result for n in names]`.
 
         Returns:
             List of per-model track-name lists.
 
         Raises:
-            ValueError: If any model does not expose ``target_names``.
+            ValueError: If any model does not expose `target_names`.
         """
         per_model_names: list[list[str]] = []
         for model, config in zip(self.models, self.target_configs, strict=True):
@@ -1244,16 +1244,16 @@ class SequenceGenerator:
         """Name the prediction axis the way the oracles actually produce it.
 
         Each oracle contributes the tracks it was *asked* for, in that order —
-        not every track its model predicts. A run designing for ``cellC`` alone
+        not every track its model predicts. A run designing for `cellC` alone
         records a one-column prediction, so handing the writer the model's whole
-        track list made the count disagree and the column reopen as ``track0``,
+        track list made the count disagree and the column reopen as `track0`,
         losing the biological label the run was about.
 
         A name two oracles both predict is qualified with the oracle it came
         from: those are different numbers from different models, and one column
         cannot stand for both.
 
-        Returns ``None`` when a model names no tracks at all, so positional
+        Returns `None` when a model names no tracks at all, so positional
         labels stay the honest answer rather than a half-invented one.
         """
         per_oracle: list[list[str]] = []
@@ -1275,7 +1275,7 @@ class SequenceGenerator:
         )
 
     def log_results(self, results: dict[str, Any]) -> None:
-        """Report this run to W&B when a run is active; see :mod:`regrex.generating._reporting`."""
+        """Report this run to W&B when a run is active; see `regrex.generating._reporting`."""
         report_run_to_wandb(results, self._output_context(), upload_sequences=self.upload_sequences)
 
     def _record_config(self, results: dict[str, Any]) -> dict[str, Any]:
@@ -1289,11 +1289,11 @@ class SequenceGenerator:
         enough — two runs starting from different sequences, or scored by different
         objectives, would otherwise share one identity and merge in a collection.
 
-        ``replay`` states what this record cannot reconstruct, rather than leaving
+        `replay` states what this record cannot reconstruct, rather than leaving
         a reader to infer that from what is missing.
 
         Whichever document is recorded, it carries the canonical settings block
-        under :data:`SETTINGS_KEY`. That block is what a reader reads: the two
+        under `SETTINGS_KEY`. That block is what a reader reads: the two
         paths spell their own documents differently, so describing a run from
         either one means describing it from something neither of them invented.
         """
@@ -1320,7 +1320,7 @@ class SequenceGenerator:
         return config
 
     def _composed_settings(self, results: dict[str, Any]) -> dict[str, Any]:
-        """The canonical settings block for this run; see :func:`composed_settings`."""
+        """The canonical settings block for this run; see `composed_settings()`."""
         supplied = (self.run_config or {}).get(SETTINGS_KEY, {})
         declared_oracles = supplied.get("oracles", []) if isinstance(supplied, Mapping) else []
         declarations = [entry.get("checkpoint") for entry in declared_oracles]

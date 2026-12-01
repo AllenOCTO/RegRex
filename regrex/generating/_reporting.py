@@ -3,11 +3,11 @@
 Every function here returns without logging when no W&B run is active, so a design
 behaves the same offline, with logging disabled and with no credentials present.
 Nothing here decides a candidate, a score or a file on disk: the writers in
-:mod:`regrex.generating._artifacts` own the run's required outputs and
-:mod:`regrex.generating.evaluation` owns scoring and ordering.
+`regrex.generating._artifacts` own the run's required outputs and
+`regrex.generating.evaluation` owns scoring and ordering.
 
 Sequence content leaves the machine only with explicit consent for the run
-(``upload_sequences``, default ``False``). Without it, W&B receives the losses, edit
+(`upload_sequences`, default `False`). Without it, W&B receives the losses, edit
 counts, composition statistics, prediction heatmaps and tables below, and a run
 config whose inline sequences are withheld; the sequence files stay on disk.
 Consent is never inferred from W&B being active.
@@ -40,7 +40,7 @@ class LoggingWrapper(torch.nn.Module):
         original_sequence: Starting sequence for edit-count computation.
         log_every_n: Log every N forward calls.
         log_sequences: Whether to store sequence snapshots.
-        content_mask: Authoritative biological positions for edit counts, shape ``(1, L)``.
+        content_mask: Authoritative biological positions for edit counts, shape `(1, L)`.
     """
 
     def __init__(
@@ -201,11 +201,11 @@ def display_track_names(
     n_tracks: int,
     per_model_track_names: list[list[str]],
 ) -> list[str]:
-    """Name the ``n_tracks`` prediction columns model by model, in output order.
+    """Name the `n_tracks` prediction columns model by model, in output order.
 
-    Sparse (``"ignore"``) outputs hold only each model's selected tracks, named by
-    ``track_names_resolved`` or, for index-based targets, by looking each model's
-    ``selected_tracks`` up in that model's own track names. Zero-mode outputs hold every
+    Sparse (`"ignore"`) outputs hold only each model's selected tracks, named by
+    `track_names_resolved` or, for index-based targets, by looking each model's
+    `selected_tracks` up in that model's own track names. Zero-mode outputs hold every
     track of every model. When the metadata cannot account for every column, the columns
     are numbered rather than given a plausible name.
     """
@@ -247,7 +247,7 @@ def log_signal_heatmap(
     vmax: float | None = None,
     center: float = 0.0,
 ) -> None:
-    """Log a sequences x tracks heatmap to W&B; diverging maps are centred on ``center``."""
+    """Log a sequences x tracks heatmap to W&B; diverging maps are centred on `center`."""
     import matplotlib.pyplot as plt
 
     from regrex.plotting import plot_heatmap
@@ -444,9 +444,9 @@ def log_results(
 ) -> None:
     """Log results to wandb as tables and summary metrics.
 
-    ``sequences.fasta`` and the record's ``candidates.csv`` are uploaded as the
-    ``designed_sequences`` artifact only when *upload_sequences* is ``True``; see
-    :func:`regrex.generating._upload_consent.sequence_upload_notice`.
+    `sequences.fasta` and the record's `candidates.csv` are uploaded as the
+    `designed_sequences` artifact only when *upload_sequences* is `True`; see
+    `regrex.generating._upload_consent.sequence_upload_notice()`.
     """
     upload_sequences = checked_upload_sequences(upload_sequences)
 

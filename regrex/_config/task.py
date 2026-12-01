@@ -129,9 +129,9 @@ def _merge_task_config(
 
 
 def _task_keys(base: dict[str, Any], params: Mapping[str, object], source: str) -> set[str]:
-    """Reject unknown *params* for *base*; return the parameters that belong under ``task``.
+    """Reject unknown *params* for *base*; return the parameters that belong under `task`.
 
-    Keys an external config declares at its root or under ``task`` are parameters too.
+    Keys an external config declares at its root or under `task` are parameters too.
     """
     task_node = base.setdefault("task", {})
     if not isinstance(task_node, dict):
@@ -156,7 +156,7 @@ def _task_keys(base: dict[str, Any], params: Mapping[str, object], source: str) 
 
 
 def _referenced(base: dict[str, Any], key: str, source: str) -> object:
-    """Return ``base[key]``, replacing a whole-value reference by the mapping it names in *base*.
+    """Return `base[key]`, replacing a whole-value reference by the mapping it names in *base*.
 
     Only that reference is resolved; interpolations inside the mapping stay unresolved.
     """
@@ -238,7 +238,7 @@ def _validate_task_config(base: Mapping[str, Any], config: DictConfig, *, has_li
 
 
 def _requires(config: DictConfig, source: str) -> dict[str, Any] | None:
-    """Return the resolved plain ``task.requires`` of a validated *config*, or ``None`` when undeclared."""
+    """Return the resolved plain `task.requires` of a validated *config*, or `None` when undeclared."""
     node = OmegaConf.select(config, "task.requires")
     if node is None:
         return None

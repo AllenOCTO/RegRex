@@ -17,7 +17,7 @@ logger = setup_logger(__name__)
 
 
 def _stringify_list_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Return a copy of ``df`` with list-valued cells joined with ``;`` for CSV output."""
+    """Return a copy of `df` with list-valued cells joined with `;` for CSV output."""
     out = df.copy()
     for col in out.columns:
         if out[col].dtype == object and out[col].map(lambda v: isinstance(v, list)).any():
@@ -26,9 +26,9 @@ def _stringify_list_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def write_table(df: pd.DataFrame, output_dir: Path, name: str) -> Path:
-    """Write ``df`` to ``{output_dir}/{name}.parquet`` and ``{output_dir}/{name}.csv``.
+    """Write `df` to `{output_dir}/{name}.parquet` and `{output_dir}/{name}.csv`.
 
-    List-valued columns are joined with ``;`` in the CSV for readability;
+    List-valued columns are joined with `;` in the CSV for readability;
     parquet preserves the native list dtype.
 
     Args:
@@ -55,7 +55,7 @@ def write_summary(
     """Write Stage 1 evaluation results to parquet and CSV.
 
     Args:
-        results_df: Tidy DataFrame from :func:`run_evaluation`.
+        results_df: Tidy DataFrame from `run_evaluation()`.
         output_dir: Directory to write artifacts to.
 
     Returns:
@@ -70,33 +70,33 @@ def write_validated_enhancer_summary(
 ) -> None:
     """Write the combined validated-enhancer tables and the per-cohort comparison plots.
 
-    Writes ``validated_enhancers__summary``, ``validated_enhancers__per_row``,
-    ``validated_enhancers__skipped`` and ``validated_enhancers__row_accounting``
+    Writes `validated_enhancers__summary`, `validated_enhancers__per_row`,
+    `validated_enhancers__skipped` and `validated_enhancers__row_accounting`
     (parquet + CSV each) with every entry's rows.
 
     Comparison figures are drawn only inside a declared cohort, because only a
     cohort's members are scored on one matched population. For each cohort,
-    ``plots/_cohorts/<cohort>/accuracy_per_celltype_by_model.png`` shows the
+    `plots/_cohorts/<cohort>/accuracy_per_celltype_by_model.png` shows the
     per-cell-type top-1 accuracy of its members and, when it has more than one
-    member, ``plots/_cohorts/<cohort>/roc_overall.png`` overlays their ROC curves.
-    An independent entry (no ``cohort``) is compared with nothing: its one-model
-    accuracy chart goes to its own ``plots/<entry>/`` directory, beside the
-    per-entry figures, named by :func:`entry_plot_subdirs` exactly as the
+    member, `plots/_cohorts/<cohort>/roc_overall.png` overlays their ROC curves.
+    An independent entry (no `cohort`) is compared with nothing: its one-model
+    accuracy chart goes to its own `plots/<entry>/` directory, beside the
+    per-entry figures, named by `entry_plot_subdirs()` exactly as the
     evaluator names it.
 
-    Comparison figures left in ``output_dir`` by an earlier run are removed first
-    (see :func:`_remove_stale_comparison_figures`), so every comparison figure on
+    Comparison figures left in `output_dir` by an earlier run are removed first
+    (see `_remove_stale_comparison_figures()`), so every comparison figure on
     disk belongs to this result. Cleanup never follows symlinks.
 
     Args:
-        result: Combined result from :func:`run_evaluation` for a
+        result: Combined result from `run_evaluation()` for a
             validated-enhancer manifest.
         output_dir: Root directory for eval artifacts.
 
     Raises:
         ValueError: If two cohorts would share a plot directory (see
-            :func:`cohort_plot_subdirs`).
-        ValueError: If ``plots/``, a comparison figure's directory under it or the
+            `cohort_plot_subdirs()`).
+        ValueError: If `plots/`, a comparison figure's directory under it or the
             figure file itself is a symlink; nothing is drawn, the tables are already
             written.
     """
@@ -155,21 +155,21 @@ _ROC_FIGURE = "roc_overall.png"
 
 
 def _owned_dirs(parent: Path) -> list[Path]:
-    """Real (non-symlink) subdirectories of ``parent``; cleanup never follows a link out of the tree."""
+    """Real (non-symlink) subdirectories of `parent`; cleanup never follows a link out of the tree."""
     if not parent.is_dir() or parent.is_symlink():
         return []
     return sorted(child for child in parent.iterdir() if child.is_dir() and not child.is_symlink())
 
 
 def _remove_stale_comparison_figures(plots_dir: Path) -> None:
-    """Remove every comparison figure this reporter may have written into ``plots_dir`` earlier.
+    """Remove every comparison figure this reporter may have written into `plots_dir` earlier.
 
-    The reporter owns two file names. ``accuracy_per_celltype_by_model.png`` is removed from
-    ``plots_dir``, from every entry directory (current, removed or renamed entries alike) and
-    from every ``_cohorts/<cohort>/``; ``roc_overall.png`` from ``plots_dir`` and every cohort
+    The reporter owns two file names. `accuracy_per_celltype_by_model.png` is removed from
+    `plots_dir`, from every entry directory (current, removed or renamed entries alike) and
+    from every `_cohorts/<cohort>/`; `roc_overall.png` from `plots_dir` and every cohort
     directory (per-entry directories keep theirs, which the evaluator writes). Cohort directories
     left empty are removed. Only regular files are deleted, and symlinked directories are never
-    entered, so cleanup cannot reach outside ``plots_dir``.
+    entered, so cleanup cannot reach outside `plots_dir`.
     """
     from regrex.evaluation.validated_enhancers import COHORT_PLOTS_DIR
 
@@ -190,9 +190,9 @@ def _remove_stale_comparison_figures(plots_dir: Path) -> None:
 
 
 def _refuse_symlinked_path(plots_dir: Path, parts: tuple[str, ...]) -> None:
-    """Raise if ``plots_dir`` or any path below it down to ``plots_dir/<parts>`` is a symlink.
+    """Raise if `plots_dir` or any path below it down to `plots_dir/<parts>` is a symlink.
 
-    ``parts`` ends with the figure's file name, so a linked ``plots/`` directory, a linked
+    `parts` ends with the figure's file name, so a linked `plots/` directory, a linked
     cohort or entry directory and a linked destination file are all refused. Writing a
     comparison figure through a link would overwrite a file outside this run's output.
     """
@@ -215,12 +215,12 @@ def log_to_wandb(
     """Log evaluation metrics to W&B.
 
     Creates a new W&B run (or resumes) and logs each metric row as a summary value keyed as
-    ``eval__{metric}__{model}__{split}``, extended with ``__{species}`` for rows carrying a head
-    identity and ``__{reporting_space}`` when present, so multi-species heads and the same entry
+    `eval__{metric}__{model}__{split}`, extended with `__{species}` for rows carrying a head
+    identity and `__{reporting_space}` when present, so multi-species heads and the same entry
     scored in model vs coverage space do not overwrite each other.
 
     Args:
-        results_df: Tidy DataFrame from :func:`run_evaluation`.
+        results_df: Tidy DataFrame from `run_evaluation()`.
         project: W&B project name.
         run_name: Optional run name.
     """

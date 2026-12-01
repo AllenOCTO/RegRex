@@ -28,7 +28,7 @@ def shade_regions(
     label_offset: float = 1.02,
     row_height: float = 0.13,
 ) -> list[Text]:
-    """Shade ``[x0, x1]`` data-coordinate *regions* and stack their labels above the axes.
+    """Shade `[x0, x1]` data-coordinate *regions* and stack their labels above the axes.
 
     Labels whose extents would overlap are placed on successive rows, so dense annotations stay
     legible. The extents are estimated from the label length and font size at the current figure

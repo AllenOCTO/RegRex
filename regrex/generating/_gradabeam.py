@@ -60,9 +60,9 @@ class _BudgetedChoiceRNG:
 class GrAdaBeamOracle(TISMModelClass):
     """Adapt the shared prepared objective without changing its loss sign.
 
-    GrAdaBeam's ``ModelWrapper`` negates scores and mutation deltas itself.
-    ``content_mask`` is authoritative; N and protected positions remain fixed.
-    The reference has shape ``(1, 4, L)`` and the mask has shape ``(1, L)``.
+    GrAdaBeam's `ModelWrapper` negates scores and mutation deltas itself.
+    `content_mask` is authoritative; N and protected positions remain fixed.
+    The reference has shape `(1, 4, L)` and the mask has shape `(1, L)`.
     """
 
     def __init__(
@@ -116,7 +116,7 @@ class GrAdaBeamOracle(TISMModelClass):
         self.vocab_to_idx = {base: index for index, base in enumerate(self.vocab)}
 
     def encode(self, sequences: Sequence[str]) -> torch.Tensor:
-        """Encode candidates as ``(B, 4, L)``, preserving stage-fixed vectors and reference N/fill."""
+        """Encode candidates as `(B, 4, L)`, preserving stage-fixed vectors and reference N/fill."""
         if not sequences:
             _fail("GrAdaBeam requires at least one candidate sequence")
         for sequence in sequences:
@@ -134,7 +134,7 @@ class GrAdaBeamOracle(TISMModelClass):
         return encoded.to(self.reference.device)
 
     def inference_on_tensor(self, x: torch.Tensor) -> torch.Tensor:
-        """Return differentiable minimized losses of shape ``(B,)``."""
+        """Return differentiable minimized losses of shape `(B,)`."""
         predictions = self.model(x)
         losses = self.objective.per_sequence_loss(predictions, self.targets)
         if losses.shape != (x.shape[0],):
@@ -162,7 +162,7 @@ class GrAdaBeamOracle(TISMModelClass):
         return positions
 
     def tism_torch(self, sequence: str, idxs: list[int] | None = None) -> torch.Tensor:
-        """Return loss derivatives for substitutions, shape ``(4, len(idxs))``.
+        """Return loss derivatives for substitutions, shape `(4, len(idxs))`.
 
         Absolute design positions survive restricted or reordered index lists.
         Autograd computes input gradients without accumulating parameter gradients.
@@ -238,7 +238,7 @@ def optimize_gradabeam(
 ) -> tuple[torch.Tensor, dict[str, Any]]:
     """Run upstream search with feasibility enforced before each expansion.
 
-    Inputs use ``(1, 4, L)``. Returns candidates ``(B, 4, L)`` and the common
+    Inputs use `(1, 4, L)`. Returns candidates `(B, 4, L)` and the common
     scalar history. Upstream continues to own sampling, rollout, PBT and caching.
     """
     from gradabeam.gradabeam_optimizer import GradaBeam
@@ -529,7 +529,7 @@ class GrAdaBeamAdapter:
             _fail("GrAdaBeam requires generation_objective and currently does not support loss_balance")
 
     def check_oracle(self, oracle: torch.nn.Module) -> None:
-        """Refuse oracles whose context is not fixed; see :func:`validate_context`."""
+        """Refuse oracles whose context is not fixed; see `validate_context()`."""
         validate_context(oracle)
 
     def run(self, setup: GeneratorSetup) -> GeneratorResult:

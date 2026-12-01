@@ -1,7 +1,7 @@
 """Borzoi wrapper.
 
 The Borzoi model preset supplies the published kernel L2 coefficients.
-The opt-in ``borzoi_reference`` training preset also selects Adam without weight decay.
+The opt-in `borzoi_reference` training preset also selects Adam without weight decay.
 """
 
 import contextlib
@@ -43,12 +43,12 @@ class _FrozenBatchNormStatistics:
 
     Checkpointing runs a block's forward a second time in the backward pass. In training
     mode BatchNorm normalizes with batch statistics, so the recomputed output is the same,
-    but it would update ``running_mean`` / ``running_var`` / ``num_batches_tracked`` again.
+    but it would update `running_mean` / `running_var` / `num_batches_tracked` again.
     A momentum of 0 makes that update a no-op; the counter is restored afterwards.
 
     PyTorch builds one recompute context per checkpointed forward and enters it on every
     backward through that forward (e.g. one input gradient per target with
-    ``retain_graph=True``), so each entry saves the state afresh.
+    `retain_graph=True`), so each entry saves the state afresh.
     """
 
     def __init__(self, module: nn.Module) -> None:
@@ -73,11 +73,11 @@ class _FrozenBatchNormStatistics:
 
 
 def _checkpointed_forward(module: nn.Module, *args: torch.Tensor) -> torch.Tensor:
-    """Run *module*'s own ``forward`` under non-reentrant activation checkpointing while autograd records.
+    """Run *module*'s own `forward` under non-reentrant activation checkpointing while autograd records.
 
     Its activations are recomputed in the backward pass instead of being kept; dropout masks
     are reproduced (the RNG state is restored) and BatchNorm statistics are updated once.
-    Without gradients (inference, ``torch.no_grad``) the module runs directly.
+    Without gradients (inference, `torch.no_grad`) the module runs directly.
     """
     forward = type(module).forward
     if not torch.is_grad_enabled():
@@ -92,7 +92,7 @@ def _checkpointed_forward(module: nn.Module, *args: torch.Tensor) -> torch.Tenso
 
 
 def _checkpoint_segments(borzoi: Borzoi) -> list[nn.Module]:
-    """The upstream Borzoi blocks that are checkpointed: each conv-tower block, ``unet1`` and each transformer layer.
+    """The upstream Borzoi blocks that are checkpointed: each conv-tower block, `unet1` and each transformer layer.
 
     The tower's shared max-pool keeps no activations worth recomputing and is left out.
     """
@@ -101,9 +101,9 @@ def _checkpoint_segments(borzoi: Borzoi) -> list[nn.Module]:
 
 
 def _set_gradient_checkpointing(borzoi: Borzoi, enabled: bool) -> None:
-    """Turn activation checkpointing of :func:`_checkpoint_segments` on or off, in place.
+    """Turn activation checkpointing of `_checkpoint_segments()` on or off, in place.
 
-    Upstream ``borzoi_pytorch`` implements no checkpointing, so each segment's ``forward``
+    Upstream `borzoi_pytorch` implements no checkpointing, so each segment's `forward`
     is overridden on the instance; parameter and buffer names, hence checkpoints, are unchanged.
     """
     for segment in _checkpoint_segments(borzoi):
@@ -116,9 +116,9 @@ def _set_gradient_checkpointing(borzoi: Borzoi, enabled: bool) -> None:
 
 
 def _checkpoint_segment(segment: nn.Module) -> None:
-    """Override *segment*'s ``forward`` with :func:`_checkpointed_forward`, bound to *segment* itself.
+    """Override *segment*'s `forward` with `_checkpointed_forward()`, bound to *segment* itself.
 
-    ``nn.DataParallel`` builds replicas from a shallow copy of each module's attributes,
+    `nn.DataParallel` builds replicas from a shallow copy of each module's attributes,
     which would leave a replica's override bound to the original module and its
     parameters; the replication hook binds each replica's override to that replica.
     Partials of module-level functions keep the model picklable for spawn workers.
@@ -128,19 +128,19 @@ def _checkpoint_segment(segment: nn.Module) -> None:
 
 
 def _replicate_checkpointed_segment(segment: nn.Module) -> nn.Module:
-    """``nn.Module._replicate_for_data_parallel`` for a checkpointed segment: the replica checkpoints itself."""
+    """`nn.Module._replicate_for_data_parallel` for a checkpointed segment: the replica checkpoints itself."""
     replica = type(segment)._replicate_for_data_parallel(segment)
     _checkpoint_segment(replica)
     return replica
 
 
 def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:
-    """Register *heads* as ``borzoi._heads``, a species-keyed ``nn.ModuleDict``.
+    """Register *heads* as `borzoi._heads`, a species-keyed `nn.ModuleDict`.
 
-    Upstream ``borzoi_pytorch.Borzoi`` has only fixed ``human_head`` / ``mouse_head``
+    Upstream `borzoi_pytorch.Borzoi` has only fixed `human_head` / `mouse_head`
     attributes. RegRex builds it without them and keeps any number of named heads here;
-    :meth:`BorzoiWrapper._run_heads` applies them. The ``model._heads.<species>`` path is
-    what checkpoints, freezing groups and :class:`~regrex.models.head_adapters.BorzoiAdapter`
+    `BorzoiWrapper._run_heads()` applies them. The `model._heads.<species>` path is
+    what checkpoints, freezing groups and `BorzoiAdapter`
     address.
     """
     present = [name for name in UPSTREAM_HEAD_ATTRIBUTES.values() if hasattr(borzoi, name)]
@@ -152,12 +152,12 @@ def _attach_heads(borzoi: Borzoi, heads: dict[str, nn.Module]) -> None:
 
 
 def _set_output_crop(borzoi: Borzoi, output_bins: int) -> None:
-    """Make *borzoi* return exactly ``output_bins`` bins, in place of its upstream crop.
+    """Make *borzoi* return exactly `output_bins` bins, in place of its upstream crop.
 
-    The upstream ``TargetLengthCrop`` trims both ends equally and so returns one bin fewer
+    The upstream `TargetLengthCrop` trims both ends equally and so returns one bin fewer
     than requested for an odd difference (and none for one bin from an even count).
-    ``Borzoi.forward`` and ``Borzoi.predict`` read ``self.crop`` / ``self.crop.target_length``,
-    which :class:`~regrex.models.output_crop.ExactOutputCrop` provides.
+    `Borzoi.forward` and `Borzoi.predict` read `self.crop` / `self.crop.target_length`,
+    which `ExactOutputCrop` provides.
     """
     from borzoi_pytorch.pytorch_borzoi_utils import TargetLengthCrop
 
@@ -176,7 +176,7 @@ class BorzoiWrapper(BaseModel):
     Borzoi wrapper that provides a consistent interface for both
     single-species and multi-species training modes.
 
-    Inherits from :class:`BaseModel` to satisfy the common model API.
+    Inherits from `BaseModel` to satisfy the common model API.
     """
 
     # Crop rule: output_bins <= input_length // bin_size.
@@ -208,21 +208,21 @@ class BorzoiWrapper(BaseModel):
             attn_dropout: Attention-specific dropout probability.
             pos_dropout: Positional encoding dropout probability.
             use_checkpointing: Recompute activations in the backward pass instead of keeping
-                them (each conv-tower block, ``unet1`` and each transformer layer), trading
+                them (each conv-tower block, `unet1` and each transformer layer), trading
                 compute for memory. Outputs and gradients are unchanged.
             input_length: Input sequence length in base pairs.
             bin_size: Base pairs per output bin.
             output_bins: Number of output bins.
             dim: Model hidden dimension.
-            use_flash_attention: Build flashzoi attention (``flash_attn`` multi-head attention
+            use_flash_attention: Build flashzoi attention (`flash_attn` multi-head attention
                 with rotary embeddings) instead of Borzoi's relative-position attention.
                 It is a different architecture: Borzoi weights do not load into it, and it
-                runs only in fp16/bf16. Requires the optional ``flash-attn`` package
-                (run ``uv sync`` first, then ``uv sync --group flash-attn``).
+                runs only in fp16/bf16. Requires the optional `flash-attn` package
+                (run `uv sync` first, then `uv sync --group flash-attn`).
 
         Raises:
-            ImportError: ``use_flash_attention=True`` and ``flash-attn`` cannot be imported.
-            **borzoi_kwargs: Extra kwargs forwarded to ``Borzoi.from_hparams``.
+            ImportError: `use_flash_attention=True` and `flash-attn` cannot be imported.
+            **borzoi_kwargs: Extra kwargs forwarded to `Borzoi.from_hparams`.
         """
         super().__init__()
 
@@ -279,13 +279,13 @@ class BorzoiWrapper(BaseModel):
         _set_gradient_checkpointing(self.model, use_checkpointing)
 
     def _run_heads(self, x: torch.Tensor, species: list[str]) -> dict[str, torch.Tensor]:
-        """Run the shared Borzoi trunk once on channels-first ``(B, 4, L)`` input, then each head in *species*.
+        """Run the shared Borzoi trunk once on channels-first `(B, 4, L)` input, then each head in *species*.
 
-        Mirrors upstream ``Borzoi.forward``: ``final_joined_convs`` after the cropped
-        embeddings, then each head and ``final_softplus`` in fp32 with CUDA autocast off.
+        Mirrors upstream `Borzoi.forward`: `final_joined_convs` after the cropped
+        embeddings, then each head and `final_softplus` in fp32 with CUDA autocast off.
 
         Returns:
-            ``{species: (B, C, output_bins)}``, channels-first as upstream returns it.
+            `{species: (B, C, output_bins)}`, channels-first as upstream returns it.
         """
         embeddings = self.model.final_joined_convs(self.model.get_embs_after_crop(x))
         heads = cast(nn.ModuleDict, self.model._heads)
@@ -314,18 +314,18 @@ class BorzoiWrapper(BaseModel):
         """
         Forward pass (training path).
 
-        Accepts either integer-encoded ``(B, L)`` or one-hot ``(B, L, 4)``
+        Accepts either integer-encoded `(B, L)` or one-hot `(B, L, 4)`
         input. Integer input is converted to one-hot, and channels-last
         format is converted to channels-first before being passed to Borzoi.
 
         Args:
             x: Input sequence tensor.
-                 - Integer-encoded: ``(B, L)`` with values in {0..4, -1}.
-                 - One-hot: ``(B, L, 4)`` (channels-last).
+                 - Integer-encoded: `(B, L)` with values in {0..4, -1}.
+                 - One-hot: `(B, L, 4)` (channels-last).
 
         Returns:
-            Single-species: ``(B, output_bins, C)`` tensor.
-            Multi-species: ``dict[species, (B, output_bins, C)]``.
+            Single-species: `(B, output_bins, C)` tensor.
+            Multi-species: `dict[species, (B, output_bins, C)]`.
         """
         # Convert integer-encoded input to one-hot
         if x.dim() == 2 and x.dtype in (torch.int32, torch.int64, torch.long):
@@ -391,9 +391,9 @@ class BorzoiWrapper(BaseModel):
         Returns:
             Dict mapping group names to module path patterns for Borzoi:
             - "backbone": Full Borzoi model
-            - "conv_tower": Early convolutional layers (``model.conv_dna``, ``model.res_tower``)
-            - "transformer": Transformer layers (``model.transformer``)
-            - "head": Output head layers (``model._heads``)
+            - "conv_tower": Early convolutional layers (`model.conv_dna`, `model.res_tower`)
+            - "transformer": Transformer layers (`model.transformer`)
+            - "head": Output head layers (`model._heads`)
         """
         return {
             "backbone": ["model"],
@@ -499,7 +499,7 @@ class BorzoiWrapper(BaseModel):
         return output, info
 
     def _check_species(self, species: str | None) -> None:
-        """Raise unless *species* is ``None`` or one of this model's heads."""
+        """Raise unless *species* is `None` or one of this model's heads."""
         if species is not None and species not in self.output_heads:
             msg = f"Species '{species}' not in model outputs. Available: {list(self.output_heads)}"
             logger.error(msg)
@@ -509,13 +509,13 @@ class BorzoiWrapper(BaseModel):
         """
         Forward pass on one-hot input (design/generation path).
 
-        Borzoi expects ``(B, 4, L)`` channels-first input.
+        Borzoi expects `(B, 4, L)` channels-first input.
         For multi-species models, selects the requested species head.
 
         Parameters
         ----------
         x
-            One-hot sequence, channels-last: ``(B, input_length, 4)``.
+            One-hot sequence, channels-last: `(B, input_length, 4)`.
         species
             Which species head to use. Required for species-keyed models (several
             heads, or any pretrained artifact), where a species without a head raises.
@@ -523,7 +523,7 @@ class BorzoiWrapper(BaseModel):
 
         Returns
         -------
-        Model predictions: ``(B, output_bins, C)``.
+        Model predictions: `(B, output_bins, C)`.
         """
         # Convert from channels-last to channels-first
         if x.dim() == 3 and x.size(-1) == 4:
@@ -561,22 +561,22 @@ class BorzoiWrapper(BaseModel):
         """
         Load a pretrained Borzoi, verifying every saved tensor, with the target names of its heads.
 
-        The artifact's ``model.safetensors`` is loaded strictly through
-        :func:`~regrex.models._borzoi_loading.load_verified_borzoi`: the published
-        ``human_head.*`` / ``mouse_head.*`` names are translated exactly, every parameter and
+        The artifact's `model.safetensors` is loaded strictly through
+        `load_verified_borzoi()`: the published
+        `human_head.*` / `mouse_head.*` names are translated exactly, every parameter and
         persistent buffer must be present with its saved shape, and each live tensor is
         compared with the saved one. The wrapper carries only the heads the artifact holds,
-        so ``johahi/borzoi-replicate-0`` is human-only and ``johahi/borzoi-replicate-0-mouse``
+        so `johahi/borzoi-replicate-0` is human-only and `johahi/borzoi-replicate-0-mouse`
         mouse-only; an absent species raises wherever it is requested. Outputs stay
-        species-keyed (``{species: (B, output_bins, C)}``) even with one head, and
-        ``forward_onehot`` needs ``species=``. The load record is
-        :attr:`~regrex.models.base.BaseModel.pretrained_load`.
+        species-keyed (`{species: (B, output_bins, C)}`) even with one head, and
+        `forward_onehot` needs `species=`. The load record is
+        `pretrained_load`.
 
         Args:
-            model_name: Hugging Face repo id, or a local directory holding ``config.json``
-                and ``model.safetensors`` (default: johahi/borzoi-replicate-0).
-            targets_dir: Directory containing ``targets_<species>.txt`` for each head.
-                If None, uses the packaged ``regrex/data/borzoi_targets``.
+            model_name: Hugging Face repo id, or a local directory holding `config.json`
+                and `model.safetensors` (default: johahi/borzoi-replicate-0).
+            targets_dir: Directory containing `targets_<species>.txt` for each head.
+                If None, uses the packaged `regrex/data/borzoi_targets`.
             input_length: Input sequence length in base pairs
             bin_size: Base pairs per output bin
             output_bins: Number of output bins
@@ -584,7 +584,7 @@ class BorzoiWrapper(BaseModel):
             revision: Hub commit, branch or tag to load (default: the repo's default
                 branch). The resolved commit is recorded either way.
             use_checkpointing: Recompute activations in the backward pass to save memory
-                when fine-tuning (see ``BorzoiWrapper``).
+                when fine-tuning (see `BorzoiWrapper`).
             **kwargs: Additional kwargs (ignored, for compatibility)
 
         Returns:
@@ -675,10 +675,10 @@ class BorzoiWrapper(BaseModel):
 
 
 def _truncated_unit_normal_std(bound: float) -> float:
-    """Standard deviation of a standard normal truncated to ``[-bound, bound]``.
+    """Standard deviation of a standard normal truncated to `[-bound, bound]`.
 
-    ``Var = 1 - 2 * bound * pdf(bound) / (cdf(bound) - cdf(-bound))``; equals
-    ``scipy.stats.truncnorm.std(-bound, bound)``.
+    `Var = 1 - 2 * bound * pdf(bound) / (cdf(bound) - cdf(-bound))`; equals
+    `scipy.stats.truncnorm.std(-bound, bound)`.
     """
     pdf = math.exp(-bound * bound / 2) / math.sqrt(2 * math.pi)
     mass = math.erf(bound / math.sqrt(2))
@@ -694,11 +694,11 @@ _KERAS_TRUNCATED_NORMAL_STD = _truncated_unit_normal_std(_KERAS_TRUNCATION_BOUND
 
 
 def _keras_variance_scaling_(weight: torch.Tensor, scale: float, fan_in: int | None = None) -> None:
-    """Keras ``VarianceScaling(scale, "fan_in", "truncated_normal")`` in place.
+    """Keras `VarianceScaling(scale, "fan_in", "truncated_normal")` in place.
 
-    ``scale=1`` is ``lecun_normal`` and ``scale=2`` is ``he_normal``; the bounds are two
-    standard deviations of the underlying normal, as in Keras. ``fan_in`` defaults to
-    PyTorch's fan-in of ``weight``.
+    `scale=1` is `lecun_normal` and `scale=2` is `he_normal`; the bounds are two
+    standard deviations of the underlying normal, as in Keras. `fan_in` defaults to
+    PyTorch's fan-in of `weight`.
     """
     if fan_in is None:
         fan_in, _ = nn.init._calculate_fan_in_and_fan_out(weight)
@@ -710,23 +710,23 @@ def _keras_variance_scaling_(weight: torch.Tensor, scale: float, fan_in: int | N
 def initialize_reference_weights(model: Borzoi) -> None:
     """Initialise a newly built Borzoi like the reference Borzoi recipe.
 
-    calico/borzoi ``examples/params.json`` sets ``kernel_initializer: lecun_normal`` for
-    the model and ``he_normal`` for the transformer tower, whose attention is the
-    TensorFlow ``MultiheadAttention`` of the basenji/baskerville lineage (calico/basenji
-    ``06ce5d387e``, ``basenji/layers.py``): projections ``he_normal``, the final output
-    projection zero (``zero_initialize=True``, not overridden by the Borzoi block; borzoi-pytorch
+    calico/borzoi `examples/params.json` sets `kernel_initializer: lecun_normal` for
+    the model and `he_normal` for the transformer tower, whose attention is the
+    TensorFlow `MultiheadAttention` of the basenji/baskerville lineage (calico/basenji
+    `06ce5d387e`, `basenji/layers.py`): projections `he_normal`, the final output
+    projection zero (`zero_initialize=True`, not overridden by the Borzoi block; borzoi-pytorch
     also zeroes it), and the
-    relative-position biases ``r_w_bias``/``r_r_bias`` ``he_normal``.
+    relative-position biases `r_w_bias`/`r_r_bias` `he_normal`.
 
     Here, in Keras' truncated form:
 
-    * every ``nn.Conv1d`` and ``nn.Linear`` outside ``model.transformer`` (convolution
-      towers, U-net, heads) gets ``lecun_normal``;
-    * every ``nn.Linear`` inside ``model.transformer`` gets ``he_normal``, except each
-      attention output projection (``Attention.to_out``, ``FlashAttention.mha.out_proj``),
+    * every `nn.Conv1d` and `nn.Linear` outside `model.transformer` (convolution
+      towers, U-net, heads) gets `lecun_normal`;
+    * every `nn.Linear` inside `model.transformer` gets `he_normal`, except each
+      attention output projection (`Attention.to_out`, `FlashAttention.mha.out_proj`),
       which is zero;
-    * ``Attention.rel_content_bias``/``rel_pos_bias``, shaped ``(1, heads, 1, key)`` as in
-      TensorFlow, get ``he_normal`` with Keras' fan-in for that shape (``heads``);
+    * `Attention.rel_content_bias`/`rel_pos_bias`, shaped `(1, heads, 1, key)` as in
+      TensorFlow, get `he_normal` with Keras' fan-in for that shape (`heads`);
     * every bias of those layers is zero.
 
     Kernel fan-in is PyTorch's (input channels per group times kernel width).
@@ -771,11 +771,11 @@ def create_borzoi(
     target_names
         Track names. List for single-species, dict for multi-species.
     species_list
-        Species names. ``None`` infers single-species (list target_names)
+        Species names. `None` infers single-species (list target_names)
         or multi-species (dict target_names) automatically.
     weight_init
-        ``"pytorch"`` keeps the PyTorch layer defaults. ``"reference"`` applies
-        :func:`initialize_reference_weights` to the new model. Weights loaded afterwards
+        `"pytorch"` keeps the PyTorch layer defaults. `"reference"` applies
+        `initialize_reference_weights()` to the new model. Weights loaded afterwards
         from a checkpoint replace either initialisation.
     **model_config
         All other BorzoiWrapper constructor kwargs (from Hydra config).

@@ -55,22 +55,22 @@ def plot_contribution_scores(
     """Draw contribution scores as a sequence logo or as per-base bars.
 
     Args:
-        scores: ``(L, 4)`` scores in genome orientation; columns are A, C, G, T.
-        seq_indices: ``(L,)`` integer-encoded sequence (A=0 … T=3, N=4, padding=-1). With
-            ``style="logo"`` it restricts the logo to the observed base; ``style="bar"`` requires it.
-        style: ``"logo"`` (letters via logomaker) or ``"bar"`` (one nucleotide-coloured bar per base).
+        scores: `(L, 4)` scores in genome orientation; columns are A, C, G, T.
+        seq_indices: `(L,)` integer-encoded sequence (A=0 … T=3, N=4, padding=-1). With
+            `style="logo"` it restricts the logo to the observed base; `style="bar"` requires it.
+        style: `"logo"` (letters via logomaker) or `"bar"` (one nucleotide-coloured bar per base).
         title: Axes title.
-        colors: Overrides for :data:`~regrex.plotting.palettes.NUCLEOTIDE_COLORS`.
+        colors: Overrides for `NUCLEOTIDE_COLORS`.
         figsize: Figure size in inches when no *ax* is given.
-        ax: Existing axes to draw on; a styled figure is created when ``None``.
-        start: Input position of ``scores[0]``.
-        origin: Input position shown at x = 0 (for example a TSS). ``None`` labels the x axis with
+        ax: Existing axes to draw on; a styled figure is created when `None`.
+        start: Input position of `scores[0]`.
+        origin: Input position shown at x = 0 (for example a TSS). `None` labels the x axis with
             input positions.
-        strand: ``"-"`` shows the reverse complement: letters are complemented, colours follow
+        strand: `"-"` shows the reverse complement: letters are complemented, colours follow
             the displayed letter, and the axis reads in the gene's direction (x increases away
             from *origin* along the gene; without *origin* the axis is inverted so input positions
             stay genomic).
-        regions: Half-open ``[a, b)`` input-position intervals to shade, such as motif hits.
+        regions: Half-open `[a, b)` input-position intervals to shade, such as motif hits.
         region_labels: One label per region; overlapping labels stack on separate rows.
         region_colors: One colour per region or a single colour.
         mark: Input position to mark with a dotted vertical line, such as a TSS.
@@ -79,7 +79,7 @@ def plot_contribution_scores(
         xlabel: X label; defaults to a description of the coordinate system.
         ylabel: Y label.
         max_positions: Readability and speed budget; longer inputs raise a
-            :class:`~regrex.plotting.style.PlotBudgetWarning`.
+            [`PlotBudgetWarning`][regrex.plotting.style.PlotBudgetWarning].
 
     Returns:
         The figure holding the axes. Scores, signs and sequence identity are drawn as given.
@@ -169,20 +169,20 @@ def plot_contribution_tracks(
     bottom one.
 
     Args:
-        scores: ``(C, L, 4)`` scores in genome orientation, one row per track.
-        seq_indices: ``(L,)`` integer-encoded sequence shared by the rows, or ``None`` for full logos.
+        scores: `(C, L, 4)` scores in genome orientation, one row per track.
+        seq_indices: `(L,)` integer-encoded sequence shared by the rows, or `None` for full logos.
         labels: One label per track.
-        label_colors: One colour per label, a single colour, or ``None`` for the category palette.
+        label_colors: One colour per label, a single colour, or `None` for the category palette.
         share_y: Give every row the same y limits (default) or let each row scale alone.
-        axes: ``C`` existing axes, top to bottom; a styled figure is created when ``None``.
+        axes: `C` existing axes, top to bottom; a styled figure is created when `None`.
         figsize: Figure size in inches when no *axes* are given.
         title: Title above the top row.
-        xlabel: X label of the bottom row; defaults as in :func:`plot_contribution_scores`.
+        xlabel: X label of the bottom row; defaults as in `plot_contribution_scores()`.
         ylabel: Shared y label beside the rows of a created figure.
-        region_labels: Labels for ``regions``, drawn above the top row.
-        mark_label: Legend label for ``mark``, drawn under the bottom row.
-        **options: Other options of :func:`plot_contribution_scores`: ``style``, ``colors``, ``start``,
-            ``origin``, ``strand``, ``regions``, ``region_colors``, ``mark``, ``tick_step``, ``max_positions``.
+        region_labels: Labels for `regions`, drawn above the top row.
+        mark_label: Legend label for `mark`, drawn under the bottom row.
+        **options: Other options of `plot_contribution_scores()`: `style`, `colors`, `start`,
+            `origin`, `strand`, `regions`, `region_colors`, `mark`, `tick_step`, `max_positions`.
 
     Returns:
         The figure and its row axes, top to bottom.
@@ -283,7 +283,7 @@ def _display_frame(
 
 
 def _region_extent(a: float, b: float, to_x) -> Interval:
-    """Map the half-open input interval ``[a, b)`` to the shaded x extent covering its cells."""
+    """Map the half-open input interval `[a, b)` to the shaded x extent covering its cells."""
     if b <= a:
         msg = f"region end must exceed start, got [{a}, {b})"
         logger.error(msg)

@@ -1,7 +1,7 @@
 """Layer embedding extraction for sequence-to-function models.
 
 Uses PyTorch forward hooks to capture activations from any named module
-inside a :class:`~regrex.models.base.BaseModel`.
+inside a [`BaseModel`][regrex.models.base.BaseModel].
 """
 
 from __future__ import annotations
@@ -28,19 +28,19 @@ def extract_layer_embeddings(
 
     Sequences are processed in batches that are streamed to the model's
     device one at a time via
-    :meth:`~regrex.data.inputs.base.BaseSequenceData.iter_onehot_batches`,
+    [`iter_onehot_batches()`][regrex.data.inputs.base.BaseSequenceData.iter_onehot_batches],
     and captured activations are moved back to CPU after each batch to
     bound GPU memory usage.
 
     Parameters
     ----------
     model
-        Any model implementing :class:`BaseModel`.
+        Any model implementing `BaseModel`.
     x
-        A :class:`~regrex.data.inputs.base.BaseSequenceData` instance.
+        A [`BaseSequenceData`][regrex.data.inputs.base.BaseSequenceData] instance.
     layer_name
         Fully-qualified name of the submodule to hook (as returned by
-        :meth:`BaseModel.list_layers`).
+        `BaseModel.list_layers()`).
     species
         Species head for multi-species models.
     batch_size
@@ -48,21 +48,21 @@ def extract_layer_embeddings(
     output_index
         Which element to extract when a layer returns a tuple or list
         (e.g. many transformer blocks return
-        ``(hidden_states, attention_weights, ...)``).  Set to ``0``
-        (default) for hidden states, ``1`` for attention weights, etc.
+        `(hidden_states, attention_weights, ...)`).  Set to `0`
+        (default) for hidden states, `1` for attention weights, etc.
         Ignored when the layer output is a plain tensor.
 
     Returns
     -------
-    Concatenated activations on CPU, shape ``(N, ...)`` where the
+    Concatenated activations on CPU, shape `(N, ...)` where the
     trailing dimensions depend on the layer.
 
     Raises
     ------
     ValueError
-        If ``layer_name`` is not found in the model.
+        If `layer_name` is not found in the model.
     IndexError
-        If ``output_index`` is out of range for a tuple/list output.
+        If `output_index` is out of range for a tuple/list output.
     TypeError
         If the selected element is not a tensor.
     """

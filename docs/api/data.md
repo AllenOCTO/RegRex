@@ -37,45 +37,44 @@ usage patterns.
 
 ### Base interface
 
-::: regrex.data.inputs.base
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.inputs.base.*
+-->
 
 ### SequenceData
 
-::: regrex.data.inputs.sequence_data
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.inputs.sequence_data.*
+-->
 
 ### GenomicData
 
-::: regrex.data.inputs.genomic_data
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.inputs.genomic_data.*
+-->
 
 ## DataModule
 
-::: regrex.data.loading.lightning_datamodule
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.loading.lightning_datamodule.*
+-->
 
 ## Dataset format
 
-::: regrex.data.storage.dataset
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.storage.dataset.*
+-->
 
 ## Annotations
 
-::: regrex.data.storage.annotations
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.storage.annotations.AnnotationAxis
+regrex.data.storage.annotations.AnnotationVariable
+regrex.data.storage.annotations.VariableInfo
+regrex.data.storage.annotations.AnnotationDigest
+regrex.data.storage.annotations.MissingAnnotationError
+regrex.data.storage.annotations.InvalidAnnotationError
+-->
 
 ## Dataset store
 
@@ -83,24 +82,20 @@ Store opening, format/schema/layout checks, species lookup and inventory records
 live here. Import array operations, integrity checks and annotation persistence
 from their owners below rather than from this module.
 
-::: regrex.data.storage.dataset_store
-    options:
-      show_source: true
-      members_order: source
-
-## Core arrays
-
-::: regrex.data.storage.store_arrays
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.storage.dataset_store.open_store
+regrex.data.storage.dataset_store.store_path_of
+regrex.data.storage.dataset_store.read_inventory
+regrex.data.storage.dataset_store.AnnotationEntry
+regrex.data.storage.dataset_store.AnnotationInventory
+regrex.data.storage.dataset_store.UnsupportedDatasetError
+-->
 
 ## Sequence integrity
 
-::: regrex.data.storage.sequence_integrity
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.storage.sequence_integrity.*
+-->
 
 ## Annotation storage
 
@@ -109,126 +104,79 @@ modules do not import annotation persistence. Publication follows **stage → ve
 switch inventory → clean up**. A staging or verification failure leaves the prior
 generation authoritative. Metadata-only checks remain distinct from value scans.
 
-::: regrex.data.storage.annotation_storage
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.storage.annotation_storage.publish
+regrex.data.storage.annotation_storage.publish_many
+regrex.data.storage.annotation_storage.resolve
+regrex.data.storage.annotation_storage.AnnotationRef
+regrex.data.storage.annotation_storage.AnnotationStatus
+-->
 
 ## Annotation write operations
 
-::: regrex.data.storage.annotation_access
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.storage.annotation_access.*
+-->
 
 ## Stored sequence inputs
 
 `Data.sequence_inputs()` and training loaders share stored-window padding validation
 through this storage module; attribution does not interpret storage metadata itself.
 
-::: regrex.data.storage.sequence_inputs
-    options:
-      show_source: true
-      members_order: source
-
 ## Zarr dataset
 
-::: regrex.data.loading.zarr_dataset
-    options:
-      show_source: true
-      members_order: source
-
-## Zarr build
-
-::: regrex.data.preparation.zarr_build
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.loading.zarr_dataset.*
+-->
 
 ## Table preparation
 
-::: regrex.data.preparation.table_source
-    options:
-      show_source: true
-      members_order: source
-
-::: regrex.data.preparation.target_conversion
-    options:
-      show_source: true
-      members_order: source
-
-::: regrex.data.preparation.table_preparation
-    options:
-      show_source: true
-      members_order: source
-
-::: regrex.data.preparation.table_export
-    options:
-      show_source: true
-      members_order: source
-
-::: regrex.data.storage.store_assembly
-    options:
-      show_source: true
-      members_order: source
-
-::: regrex.data.storage.store_export
-    options:
-      show_source: true
-      members_order: source
-
-::: regrex.data.preparation.mpra_preparation
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.preparation.target_conversion.*
+regrex.data.preparation.table_preparation.prepare_table
+regrex.data.preparation.table_preparation.TableSpecification
+regrex.data.preparation.table_preparation.ContinuousTargets
+regrex.data.preparation.table_preparation.CategoricalTarget
+regrex.data.preparation.table_preparation.AnnotationColumn
+regrex.data.preparation.table_preparation.PreparedTable
+regrex.data.preparation.table_preparation.PreparedAnnotation
+regrex.data.preparation.table_export.export_table
+regrex.data.preparation.table_export.export_prepared_table
+regrex.data.preparation.table_export.prepare_table_store
+regrex.data.preparation.mpra_preparation.prepare_mpra_store
+-->
 
 ## Sequence providers
 
-::: regrex.data.inputs.sequences.SequenceProvider
-    options:
-      show_source: true
-
-::: regrex.data.inputs.sequences.RandomSequenceProvider
-    options:
-      show_source: true
-
-::: regrex.data.inputs.sequences.FileSequenceProvider
-    options:
-      show_source: true
-
-::: regrex.data.inputs.sequences.YamlSequenceProvider
-    options:
-      show_source: true
-
-::: regrex.data.inputs.sequences.GenomicRegionProvider
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.data.inputs.sequences.SequenceProvider
+regrex.data.inputs.sequences.RandomSequenceProvider
+regrex.data.inputs.sequences.FileSequenceProvider
+regrex.data.inputs.sequences.YamlSequenceProvider
+regrex.data.inputs.sequences.GenomicRegionProvider
+-->
 
 ## Orthology
 
-::: regrex.data.preparation.orthology
-    options:
-      show_source: true
-      members_order: source
+<!-- autosummary:
+regrex.data.preparation.orthology.*
+-->
 
 ## Target encoding and numerical specificity
 
-::: regrex.data.targets.encoding
-    options:
-      show_source: true
-
-::: regrex.data.targets.specificity
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.data.targets.encoding.*
+regrex.data.targets.specificity.*
+-->
 
 ## Stored-data specificity
 
-::: regrex.api.data.Data.compute_specificity
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.api.data.Data.compute_specificity
+-->
 
 ## Validation reuse
 
-::: regrex.data.storage.validation_session
-    options:
-      show_source: true
+<!-- autosummary:
+regrex.data.storage.validation_session.*
+-->

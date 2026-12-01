@@ -213,12 +213,12 @@ def set_train_modes(model: nn.Module, inherited: bool = True) -> None:
     A module without parameters (Dropout, activations, pooling) follows its parent when
     the parent is wholly trainable or wholly frozen, and is put in eval under a partially
     frozen parent, where it cannot be attributed to the trainable part. Call it after
-    changing ``requires_grad``; ``model.train()`` alone would put frozen modules back in
+    changing `requires_grad`; `model.train()` alone would put frozen modules back in
     train mode.
 
     Args:
         model: Module to update in place.
-        inherited: Mode for a parameterless ``model``.
+        inherited: Mode for a parameterless `model`.
     """
     flags = {p.requires_grad for p in model.parameters()}
     model.training = True in flags if flags else inherited
@@ -231,8 +231,8 @@ def apply_run_freezing(model: nn.Module, freezing_config: dict[str, Any] | None)
     """Make *model* trainable exactly as one run's *freezing_config* says, whatever it was before.
 
     Every parameter is unfrozen first: a model loaded from a checkpoint keeps the
-    ``requires_grad`` flags of the run that saved it, and a live model those of its last run.
-    ``None`` or an empty config leaves the whole model trainable.
+    `requires_grad` flags of the run that saved it, and a live model those of its last run.
+    `None` or an empty config leaves the whole model trainable.
     """
     unfreeze_params(model)
     if freezing_config:

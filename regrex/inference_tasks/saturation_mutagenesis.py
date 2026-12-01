@@ -33,7 +33,7 @@ def run_saturation_mutagenesis(
     Args:
         model: Model implementing BaseModel.
         seq_data: Encoded sequences and optional metadata.
-        cfg: Full config with saturation mutagenesis parameters in ``method``.
+        cfg: Full config with saturation mutagenesis parameters in `method`.
         output_dir: Directory for saved outputs.
     """
     from tangermeme.saturation_mutagenesis import saturation_mutagenesis

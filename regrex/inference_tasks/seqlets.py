@@ -29,7 +29,7 @@ def run_seqlets(
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full config with seqlet parameters in ``method``.
+        cfg: Full config with seqlet parameters in `method`.
         output_dir: Directory for saved outputs.
     """
     from regrex.interpretation import analyze_seqlets, deep_lift_shap

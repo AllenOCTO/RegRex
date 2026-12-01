@@ -60,11 +60,11 @@ def setup_logger(name: str = "python_pkg", level: str = "INFO", show_stats: bool
 
     Args:
         name: Logger name.
-        level: Log level (``DEBUG``, ``INFO``, ``WARNING``, ``ERROR``, ``CRITICAL``).
+        level: Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`).
         show_stats: Whether to show GPU/RAM stats in log lines.
 
     Returns:
-        Configured :class:`logging.Logger`.
+        Configured `logging.Logger`.
     """
     logger = logging.getLogger(name)
 

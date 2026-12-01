@@ -27,12 +27,12 @@ def run_contributions(
 
     Supports both gradient-based methods (model-agnostic) and tangermeme-based
     methods (optimized for Enformer). The backend is selected via
-    ``method.backend`` config.
+    `method.backend` config.
 
     Args:
         model: Model implementing BaseModel.
         seq_data: BaseSequenceData carrying encoded sequences and optional metadata.
-        cfg: Full config with contribution parameters in ``method``.
+        cfg: Full config with contribution parameters in `method`.
         output_dir: Directory for saved outputs.
     """
     from regrex.plotting import plot_contribution_scores
@@ -223,8 +223,8 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
 def _compute_gradient(model, seq_data, idx, target_idx, cont_cfg, species, seed):
     """Compute attributions via gradient-based method.
 
-    Options match :func:`regrex.contributions`. Sequence *idx* uses baseline seed
-    ``seed + idx``, as it would in one Python call over all sequences.
+    Options match `regrex.contributions()`. Sequence *idx* uses baseline seed
+    `seed + idx`, as it would in one Python call over all sequences.
     """
     from omegaconf import ListConfig
 

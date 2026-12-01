@@ -1,10 +1,10 @@
 """Abstract base class for sequence data containers.
 
-:class:`BaseSequenceData` defines the interface shared by
-:class:`~regrex.data.inputs.sequence_data.SequenceData` (raw DNA
-strings) and :class:`~regrex.data.inputs.genomic_data.GenomicData`
+`BaseSequenceData` defines the interface shared by
+[`SequenceData`][regrex.data.inputs.sequence_data.SequenceData] (raw DNA
+strings) and [`GenomicData`][regrex.data.inputs.genomic_data.GenomicData]
 (genomic coordinates).  Downstream code (interpretation, generation, …)
-should type-hint against ``BaseSequenceData`` so that either concrete
+should type-hint against `BaseSequenceData` so that either concrete
 class can be passed interchangeably.
 """
 
@@ -29,37 +29,37 @@ logger = setup_logger(__name__)
 class BaseSequenceData(ABC):
     """Read-only batch of encoded DNA sequences.
 
-    Subclasses must populate ``_integer_encoded``, ``_metadata_df``,
-    ``_input_length``, ``_bin_size``, and ``_model_device`` during
+    Subclasses must populate `_integer_encoded`, `_metadata_df`,
+    `_input_length`, `_bin_size`, and `_model_device` during
     construction.  All other properties are derived from those
     attributes.
 
-    The interface guarantees that any ``BaseSequenceData`` instance
+    The interface guarantees that any `BaseSequenceData` instance
     exposes:
 
-    * :attr:`input_length` — target sequence length (``int``)
-    * :attr:`bin_size` — bin size used for padding alignment (``int``)
-    * :attr:`model_device` — device that one-hot batches are moved to
-    * :attr:`integer_encoded` — ``(N, L)`` ``int64`` tensor
-    * :attr:`one_hot` — ``(N, L, 4)`` ``float32`` tensor (recomputed lazily)
-    * :attr:`padding_mask` — ``(N, L)`` boolean tensor
-    * :attr:`device` — device of the underlying integer-encoded tensor
-    * :attr:`metadata_df` — per-sequence metadata DataFrame (or ``None``)
-    * :attr:`names` — list of identifiers (or ``None``)
-    * :attr:`original_lengths` — per-sequence lengths before padding
-    * :attr:`target_length` — resolved sequence length (``int``)
-    * :meth:`metadata` — list of per-sequence dicts
-    * :meth:`prepare_onehot` — full one-hot tensor on device
-    * :meth:`iter_onehot_batches` — memory-bounded batched iterator
-    * :meth:`__getitem__` — slice/index/boolean-mask into a new instance
+    * `input_length` — target sequence length (`int`)
+    * `bin_size` — bin size used for padding alignment (`int`)
+    * `model_device` — device that one-hot batches are moved to
+    * `integer_encoded` — `(N, L)` `int64` tensor
+    * `one_hot` — `(N, L, 4)` `float32` tensor (recomputed lazily)
+    * `padding_mask` — `(N, L)` boolean tensor
+    * `device` — device of the underlying integer-encoded tensor
+    * `metadata_df` — per-sequence metadata DataFrame (or `None`)
+    * `names` — list of identifiers (or `None`)
+    * `original_lengths` — per-sequence lengths before padding
+    * `target_length` — resolved sequence length (`int`)
+    * `metadata()` — list of per-sequence dicts
+    * `prepare_onehot()` — full one-hot tensor on device
+    * `iter_onehot_batches()` — memory-bounded batched iterator
+    * `__getitem__()` — slice/index/boolean-mask into a new instance
 
     Notes
     -----
-    The :attr:`one_hot` property re-derives the one-hot tensor from
-    :attr:`integer_encoded` on every access and is not cached.
+    The `one_hot` property re-derives the one-hot tensor from
+    `integer_encoded` on every access and is not cached.
     Callers that need the full tensor on a specific device should use
-    :meth:`prepare_onehot`; callers that cannot fit the full tensor in
-    memory should use :meth:`iter_onehot_batches`.
+    `prepare_onehot()`; callers that cannot fit the full tensor in
+    memory should use `iter_onehot_batches()`.
     """
 
     # Subclasses set these during __init__
@@ -98,30 +98,30 @@ class BaseSequenceData(ABC):
     @property
     @abstractmethod
     def integer_encoded(self) -> torch.Tensor:
-        """Integer-encoded sequences, shape ``(N, L)``, dtype ``int64``."""
+        """Integer-encoded sequences, shape `(N, L)`, dtype `int64`."""
 
     @property
     def one_hot(self) -> torch.Tensor:
-        """One-hot encoded sequences, channels-last ``(N, L, 4)``.
+        """One-hot encoded sequences, channels-last `(N, L, 4)`.
 
-        Recomputed from :attr:`integer_encoded` on every access; not
-        cached.  For repeated access prefer :meth:`prepare_onehot` or
-        :meth:`iter_onehot_batches`.
+        Recomputed from `integer_encoded` on every access; not
+        cached.  For repeated access prefer `prepare_onehot()` or
+        `iter_onehot_batches()`.
         """
         return indices_to_onehot(self.integer_encoded).float()
 
     @property
     def padding_mask(self) -> torch.Tensor:
-        """Boolean mask, shape ``(N, L)``. ``True`` at padding positions."""
+        """Boolean mask, shape `(N, L)`. `True` at padding positions."""
         return self.integer_encoded == PADDING_INDEX
 
     @property
     def content_mask(self) -> torch.Tensor:
-        """Boolean content mask ``(N, L)``: ``True`` = real content, ``False`` = fill.
+        """Boolean content mask `(N, L)`: `True` = real content, `False` = fill.
 
         This default holds for containers that always fill with
-        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`; a container that knows its fill
-        geometry (for example :class:`~regrex.data.inputs.sequence_data.SequenceData`) overrides it.
+        `PADDING_INDEX`; a container that knows its fill
+        geometry (for example [`SequenceData`][regrex.data.inputs.sequence_data.SequenceData]) overrides it.
         """
         return self.integer_encoded != PADDING_INDEX
 
@@ -132,7 +132,7 @@ class BaseSequenceData(ABC):
 
     @property
     def input_length(self) -> int:
-        """Target sequence length (``L`` dimension of encoded tensors)."""
+        """Target sequence length (`L` dimension of encoded tensors)."""
         return self._input_length
 
     @property
@@ -142,19 +142,19 @@ class BaseSequenceData(ABC):
 
     @property
     def model_device(self) -> torch.device:
-        """Device that one-hot batches are moved to in :meth:`prepare_onehot`."""
+        """Device that one-hot batches are moved to in `prepare_onehot()`."""
         return self._model_device
 
     def assert_compatible_with(self, model: BaseModel) -> None:
-        """Raise ``ValueError`` if *model* is not compatible with this batch.
+        """Raise `ValueError` if *model* is not compatible with this batch.
 
-        Verifies that ``model.spec`` geometry (``input_length``,
-        ``bin_size``) and the device of ``model``'s parameters match the
+        Verifies that `model.spec` geometry (`input_length`,
+        `bin_size`) and the device of `model`'s parameters match the
         values cached on this container at construction time.  Call this
         at the start of any function that takes both a
-        :class:`BaseSequenceData` and a model and forwards batches from
+        `BaseSequenceData` and a model and forwards batches from
         the former through the latter — the container's
-        :meth:`prepare_onehot` / :meth:`iter_onehot_batches` rely on the
+        `prepare_onehot()` / `iter_onehot_batches()` rely on the
         cached values, so a mismatch silently produces wrong-shape
         inputs, wrong padding, or device errors.
 
@@ -166,7 +166,7 @@ class BaseSequenceData(ABC):
         Raises
         ------
         ValueError
-            If ``input_length``, ``bin_size``, or device disagree.
+            If `input_length`, `bin_size`, or device disagree.
         """
         spec = model.spec
         mismatches: list[str] = []
@@ -190,25 +190,25 @@ class BaseSequenceData(ABC):
     # ------------------------------------------------------------------ #
 
     def prepare_onehot(self, requires_grad: bool = False) -> torch.Tensor:
-        """One-hot encode sequences and move to :attr:`model_device`.
+        """One-hot encode sequences and move to `model_device`.
 
-        Converts :attr:`integer_encoded` to a channels-last one-hot
-        tensor and moves the result to :attr:`model_device`.
+        Converts `integer_encoded` to a channels-last one-hot
+        tensor and moves the result to `model_device`.
 
         Parameters
         ----------
         requires_grad
-            If ``True``, enable autograd on the returned tensor (a
-            detached clone).  Defaults to ``False`` since most callers
+            If `True`, enable autograd on the returned tensor (a
+            detached clone).  Defaults to `False` since most callers
             (embeddings, ISM, contribution scoring) do not need
             gradients.  Saliency / IG should set this explicitly or
             clone-and-enable per batch.
 
         Returns
         -------
-        ``torch.Tensor``
-            One-hot tensor of shape ``(N, input_length, 4)``,
-            ``float32``, on :attr:`model_device`.
+        `torch.Tensor`
+            One-hot tensor of shape `(N, input_length, 4)`,
+            `float32`, on `model_device`.
         """
         onehot = self.one_hot.to(self._model_device)
         if requires_grad:
@@ -221,12 +221,12 @@ class BaseSequenceData(ABC):
         desc: str | None = None,
         requires_grad: bool = False,
     ) -> Iterator[tuple[int, int, torch.Tensor]]:
-        """Yield one-hot batches moved to :attr:`model_device`.
+        """Yield one-hot batches moved to `model_device`.
 
-        Unlike :meth:`prepare_onehot`, this iterator never materialises
+        Unlike `prepare_onehot()`, this iterator never materialises
         the full one-hot tensor on GPU.  Each batch is taken from the
         CPU integer-encoded tensor, one-hot encoded, and transferred to
-        :attr:`model_device`.
+        `model_device`.
         Use this when the full batch would not fit in GPU memory.
 
         Parameters
@@ -234,18 +234,18 @@ class BaseSequenceData(ABC):
         batch_size
             Number of sequences per yielded batch.
         desc
-            Optional ``tqdm`` description; if provided, the iterator is
+            Optional `tqdm` description; if provided, the iterator is
             wrapped in a progress bar.
         requires_grad
-            If ``True``, each yielded batch is a detached clone with
-            ``requires_grad=True``.
+            If `True`, each yielded batch is a detached clone with
+            `requires_grad=True`.
 
         Yields
         ------
         tuple
-            ``(start, end, batch)`` where ``batch`` has shape
-            ``(end - start, input_length, 4)``, dtype ``float32``,
-            and lives on :attr:`model_device`.
+            `(start, end, batch)` where `batch` has shape
+            `(end - start, input_length, 4)`, dtype `float32`,
+            and lives on `model_device`.
         """
         device = self._model_device
         int_enc = self.integer_encoded
@@ -274,14 +274,14 @@ class BaseSequenceData(ABC):
     def metadata_df(self) -> pd.DataFrame | None:
         """Per-sequence metadata DataFrame (one row per sequence).
 
-        Default implementation returns ``self._metadata_df``.  Subclasses
+        Default implementation returns `self._metadata_df`.  Subclasses
         may override.
         """
         return self._metadata_df
 
     @property
     def names(self) -> list[str] | None:
-        """Human-readable identifiers (from ``metadata_df.index``)."""
+        """Human-readable identifiers (from `metadata_df.index`)."""
         if self._metadata_df is None:
             return None
         return [str(n) for n in self._metadata_df.index]
@@ -293,7 +293,7 @@ class BaseSequenceData(ABC):
 
     @property
     def target_length(self) -> int:
-        """Alias for :attr:`input_length` (kept for backward compatibility)."""
+        """Alias for `input_length` (kept for backward compatibility)."""
         return self._input_length
 
     @abstractmethod
@@ -303,7 +303,7 @@ class BaseSequenceData(ABC):
     def _merge_extra_metadata(self, entry: dict, row_idx: int, reserved: set[str]) -> None:
         """Merge user metadata columns into *entry*, warning on collisions.
 
-        Helper for subclasses' :meth:`metadata` implementations.
+        Helper for subclasses' `metadata()` implementations.
         Columns whose names overlap with *reserved* are skipped and a
         warning is emitted.
         """
@@ -339,15 +339,15 @@ class BaseSequenceData(ABC):
         """
 
     def _normalize_index(self, key: int | slice | list[int] | torch.Tensor) -> list[int]:
-        """Convert a ``__getitem__`` key into a flat list of integer indices.
+        """Convert a `__getitem__` key into a flat list of integer indices.
 
-        Helper for subclasses' :meth:`__getitem__` implementations.
-        Supports the same key types as :meth:`__getitem__`.
+        Helper for subclasses' `__getitem__()` implementations.
+        Supports the same key types as `__getitem__()`.
 
         Raises
         ------
         IndexError
-            If a boolean mask length does not match ``len(self)``.
+            If a boolean mask length does not match `len(self)`.
         TypeError
             If the key type is unsupported.
         """

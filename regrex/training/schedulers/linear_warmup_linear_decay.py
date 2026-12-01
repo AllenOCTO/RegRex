@@ -26,7 +26,7 @@ class LinearWarmupLinearDecayLR:
             end_factor_linear: Ending LR multiplier after warmup.
 
         Returns:
-            Configured ``SequentialLR`` scheduler.
+            Configured `SequentialLR` scheduler.
         """
         base_lr = optimizer.defaults["lr"]
         warmup_scheduler = LinearLR(

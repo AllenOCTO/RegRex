@@ -1,19 +1,19 @@
 """Training composition: bind Model state, Data facts and a task recipe into one CLI training config.
 
-:func:`compose_training` composes the CLI's own primary config (``config_train`` for a Model
-declared without weights, ``config_finetune`` for one that starts from weights) with the
-chosen ``training/`` setup, then applies, in increasing precedence: the task's loss, metrics,
-callbacks and ``task`` node; the bound model and the Data view; named controls; and Hydra
+`compose_training()` composes the CLI's own primary config (`config_train` for a Model
+declared without weights, `config_finetune` for one that starts from weights) with the
+chosen `training/` setup, then applies, in increasing precedence: the task's loss, metrics,
+callbacks and `task` node; the bound model and the Data view; named controls; and Hydra
 value overrides. A value set both by a named control and an override fails. The result is a
-:class:`TrainingComposition`: the canonical config, the bound inputs with their provenance,
+`TrainingComposition`: the canonical config, the bound inputs with their provenance,
 and every compatibility check, kept apart as failures, missing declarations and checks that
 only execution can perform.
 
-Core inputs are core state and plain facts: a :class:`~regrex.models._model_state._ModelState`
-(the runtime owner, never replaced or changed), a :class:`TrainingData` snapshot and a declared
+Core inputs are core state and plain facts: a `_ModelState`
+(the runtime owner, never replaced or changed), a `TrainingData` snapshot and a declared
 task config. Nothing here builds a model, loads weights, reads sequence or target values,
 creates directories, seeds random generators or changes Hydra's global state. Only
-:meth:`TrainingComposition.export` writes, and only the requested YAML file.
+`TrainingComposition.export()` writes, and only the requested YAML file.
 """
 
 from __future__ import annotations
@@ -94,11 +94,11 @@ Status = Literal["incompatible", "incomplete", "pending"]
 class TrainingData:
     """A snapshot of the training Data view's metadata; no Data object reaches core.
 
-    ``preview`` is ``Data.preview()``; ``track_ids`` the selected track IDs per species, in
-    order; ``config`` the replayable ``Data.config`` (escaped strings) of a persistent store,
-    or ``None`` with ``config_reason`` when the Data is held in memory. ``partitions`` counts
-    the selected rows per ``train``/``val``/``test`` assignment of the chosen split, or is
-    ``None`` when no split is chosen or the store is in memory. Build it with :func:`training_data`.
+    `preview` is `Data.preview()`; `track_ids` the selected track IDs per species, in
+    order; `config` the replayable `Data.config` (escaped strings) of a persistent store,
+    or `None` with `config_reason` when the Data is held in memory. `partitions` counts
+    the selected rows per `train`/`val`/`test` assignment of the chosen split, or is
+    `None` when no split is chosen or the store is in memory. Build it with `training_data()`.
     """
 
     preview: Mapping[str, Any]
@@ -121,10 +121,10 @@ def training_data(
     """Snapshot a Data view's metadata, counting its selected rows per split partition.
 
     For a persistent single-species view with a chosen split, reads only the split's sequences
-    annotation column (the split column, or ``chromosome``), selecting rows before reading
+    annotation column (the split column, or `chromosome`), selecting rows before reading
     values. This unverified preview reads no IDs, sequence or target values and does not replace
     full annotation validation at execution. Chromosome splits assign rows as the
-    loader does: listed ``val_chroms``/``test_chroms``, then ``train_chroms`` or, for ``"auto"``,
+    loader does: listed `val_chroms`/`test_chroms`, then `train_chroms` or, for `"auto"`,
     every other chromosome.
 
     Missing target kinds and strandedness remain unknown. Task and augmentation requirements
@@ -164,12 +164,12 @@ class TrainingTask:
 class TrainingComposition:
     """One bound training run, from metadata only; see the module docstring.
 
-    ``config`` is the canonical composed config, read-only, with lazy interpolations (such as
-    ``${hydra:runtime.output_dir}``) left for the run. ``model`` keeps the caller's model state
-    as runtime owner and the Data-bound declaration the runner builds. ``results`` are metadata
-    checks; ``obligations`` are checks only execution can perform. ``blockers`` say why YAML
+    `config` is the canonical composed config, read-only, with lazy interpolations (such as
+    `${hydra:runtime.output_dir}`) left for the run. `model` keeps the caller's model state
+    as runtime owner and the Data-bound declaration the runner builds. `results` are metadata
+    checks; `obligations` are checks only execution can perform. `blockers` say why YAML
     cannot replay these inputs, apart from weights edited in place (checked at export, or once
-    by :meth:`for_run` before execution changes them).
+    by `for_run()` before execution changes them).
     """
 
     config: DictConfig
@@ -190,9 +190,9 @@ class TrainingComposition:
 
     @property
     def status(self) -> Status:
-        """``incompatible`` (a known failure), ``incomplete`` (a missing declaration) or ``pending``.
+        """`incompatible` (a known failure), `incomplete` (a missing declaration) or `pending`.
 
-        ``pending`` means every metadata check passed or waits for loaded weights; execution
+        `pending` means every metadata check passed or waits for loaded weights; execution
         checks remain. No status means training is safe to start.
         """
         if any(result.outcome == "FAIL" for result in self.results):
@@ -247,12 +247,12 @@ class TrainingComposition:
         )
 
     def run_config(self) -> DictConfig:
-        """Return a new, writable config to execute, with ``${hydra:runtime.output_dir}`` filled in."""
+        """Return a new, writable config to execute, with `${hydra:runtime.output_dir}` filled in."""
         output_dir = str(escape_config_literals(str(self.output_dir)))
         return OmegaConf.create(cast(dict[str, Any], _substitute(_mapping(self.config), output_dir)))
 
     def preview(self) -> dict[str, Any]:
-        """Describe the composition as plain values; see ``Training.preview``."""
+        """Describe the composition as plain values; see `Training.preview`."""
         blockers = self.export_blockers()
         results = [asdict(result) for result in self.results]
         model = self.model
@@ -304,9 +304,9 @@ class TrainingComposition:
     def export(self, path: str | Path) -> Path:
         """Write the canonical config as CLI training YAML; fail with every blocker otherwise.
 
-        The file names the model (and a ``checkpoint/`` config reference) in ``defaults``,
-        records the captured search directories in ``hydra.searchpath`` and the output
-        directory in ``hydra.run.dir``, and keeps interpolations and escaped literals as composed.
+        The file names the model (and a `checkpoint/` config reference) in `defaults`,
+        records the captured search directories in `hydra.searchpath` and the output
+        directory in `hydra.run.dir`, and keeps interpolations and escaped literals as composed.
         """
         blockers = self.export_blockers()
         if blockers:
@@ -354,10 +354,10 @@ def compose_training(
 ) -> TrainingComposition:
     """Compose a training run from Model state, Data facts and a task; see the module docstring.
 
-    *setup* is a ``training/`` option, or ``None`` to choose it from the Model: ``finetune``
-    when it starts from a checkpoint, ``default`` for a declaration without weights; a borrowed
+    *setup* is a `training/` option, or `None` to choose it from the Model: `finetune`
+    when it starts from a checkpoint, `default` for a declaration without weights; a borrowed
     module needs an explicit setup. *controls* holds only the supplied named controls (see
-    ``CONTROL_PATHS``); an explicit ``None`` is kept as null where null is valid and rejected
+    `CONTROL_PATHS`); an explicit `None` is kept as null where null is valid and rejected
     elsewhere. *overrides* are Hydra override strings: group overrides select setup presets,
     value overrides apply last.
 
@@ -530,9 +530,9 @@ def _check_setup(config: DictConfig, source: str, bound: BoundModel) -> None:
 
 
 def _check_controls(controls: Mapping[str, object], bound: BoundModel) -> None:
-    """Check supplied named controls together; ``None`` is valid only for nullable ones.
+    """Check supplied named controls together; `None` is valid only for nullable ones.
 
-    Raises ``TypeError`` when every problem is a wrong type or null, otherwise ``ValueError``.
+    Raises `TypeError` when every problem is a wrong type or null, otherwise `ValueError`.
     """
     problems: list[tuple[type[Exception], str]] = []
     for name, value in controls.items():
@@ -741,7 +741,7 @@ def _plain(value: object) -> object:
 
 
 def _default_name(config: DictConfig, bound: BoundModel, task: TrainingTask) -> str:
-    """Return ``<model>_<task>_<hash>``: a short SHA-256 of the composed config, without its name."""
+    """Return `<model>_<task>_<hash>`: a short SHA-256 of the composed config, without its name."""
     content = _mapping(config)
     content.pop("name", None)
     digest = hashlib.sha256(OmegaConf.to_yaml(OmegaConf.create(content), resolve=False).encode()).hexdigest()[:8]
@@ -855,7 +855,7 @@ def _task_results(config: DictConfig, task: TrainingTask, data: TrainingData, bo
 
 
 def _missing_values(config: DictConfig | ListConfig, prefix: str = "") -> list[RuleResult]:
-    """Return one ``missing`` result for each mandatory ``???`` value the composition leaves."""
+    """Return one `missing` result for each mandatory `???` value the composition leaves."""
     results = []
     keys: list[Any] = list(range(len(config))) if isinstance(config, ListConfig) else list(config.keys())
     for key in keys:
@@ -885,7 +885,7 @@ def _freezing_groups(config: DictConfig) -> list[str]:
 
 
 def _freezing_results(config: DictConfig, bound: BoundModel) -> list[RuleResult]:
-    """Check freezing groups against a live module's ``freezing_structure``; an unbuilt one checks at the run."""
+    """Check freezing groups against a live module's `freezing_structure`; an unbuilt one checks at the run."""
     groups = _freezing_groups(config)
     if not groups or not bound.state.live:
         return []
@@ -949,10 +949,10 @@ def _mapping_or_none(node: object) -> dict[str, Any] | None:
 
 
 def _resolved(config: DictConfig, output_dir: Path) -> dict[str, Any]:
-    """Return *config* resolved as the run resolves it, with ``???`` kept and errors in place.
+    """Return *config* resolved as the run resolves it, with `???` kept and errors in place.
 
-    ``${hydra:runtime.output_dir}`` is the output directory the run will use. A value that
-    cannot resolve is shown as ``<unresolved: reason>``.
+    `${hydra:runtime.output_dir}` is the output directory the run will use. A value that
+    cannot resolve is shown as `<unresolved: reason>`.
     """
     plain = cast(dict[str, Any], _substitute(_mapping(config), str(escape_config_literals(str(output_dir)))))
     return cast(dict[str, Any], _resolve_node(OmegaConf.create(plain)))
@@ -994,8 +994,8 @@ _TASK_ROOT_KEYS = ("loss", "metrics", "task")
 class LoadedTraining:
     """An exported training config read back: its search context, output directory and content.
 
-    ``content`` is the file without ``defaults`` and ``hydra``, as written (escaped literals and
-    interpolations intact). ``model_name`` and ``checkpoint_name`` come from ``defaults``.
+    `content` is the file without `defaults` and `hydra`, as written (escaped literals and
+    interpolations intact). `model_name` and `checkpoint_name` come from `defaults`.
     """
 
     path: Path
@@ -1009,13 +1009,13 @@ class LoadedTraining:
         return _select(OmegaConf.create(copy.deepcopy(dict(self.content))), path)
 
     def model_nodes(self) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-        """Return the written ``model`` node and the model part of ``finetuning``, literals resolved."""
+        """Return the written `model` node and the model part of `finetuning`, literals resolved."""
         finetuning = {key: self._resolved(f"finetuning.{key}") for key in _MODEL_FINETUNING_KEYS}
         finetuning = {key: value for key, value in finetuning.items() if value is not None}
         return self._resolved("model"), finetuning or None
 
     def data_settings(self) -> dict[str, Any]:
-        """Return the Data view keys with literals resolved, as ``Data(config=...)`` parameters."""
+        """Return the Data view keys with literals resolved, as `Data(config=...)` parameters."""
         data = self.content.get("data")
         if not isinstance(data, dict):
             raise _config_error(ValueError, f"{self.path}: 'data' must be a mapping, got {data!r}.")
@@ -1023,10 +1023,10 @@ class LoadedTraining:
 
 
 def load_training(path: str | Path) -> LoadedTraining:
-    """Read training YAML written by :meth:`TrainingComposition.export`; nothing else is consulted.
+    """Read training YAML written by `TrainingComposition.export()`; nothing else is consulted.
 
-    The file's ``hydra.searchpath`` is the only config-directory source and ``hydra.run.dir`` the
-    output directory. Raises ``ValueError`` for a file that export did not write.
+    The file's `hydra.searchpath` is the only config-directory source and `hydra.run.dir` the
+    output directory. Raises `ValueError` for a file that export did not write.
     """
     path = Path(path)
     loaded = OmegaConf.load(path)

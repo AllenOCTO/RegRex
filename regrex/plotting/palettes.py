@@ -81,7 +81,7 @@ def category_colors(names: Iterable[str]) -> dict[str, str]:
     """Return a fixed-order colour for each distinct name in *names*.
 
     Raises:
-        ValueError: when more than ``len(CATEGORY_COLORS)`` distinct names are given. Fold the
+        ValueError: when more than `len(CATEGORY_COLORS)` distinct names are given. Fold the
             remainder into one "other" category or use small multiples instead of cycling colours.
     """
     distinct = list(dict.fromkeys(names))
@@ -114,10 +114,10 @@ def colors_for_labels(colors: Sequence[str] | str | None, labels: Sequence[str],
 
 
 def ordered_colors(names: Iterable[str]) -> dict[str, str]:
-    """Return :func:`category_colors` when the names fit, else evenly spaced samples of the
+    """Return `category_colors()` when the names fit, else evenly spaced samples of the
     sequential map in the given order.
 
-    More than ``len(CATEGORY_COLORS)`` series cannot be told apart by hue alone; the fallback keeps
+    More than `len(CATEGORY_COLORS)` series cannot be told apart by hue alone; the fallback keeps
     a monotone order (first name darkest) and callers must label every series.
     """
     distinct = list(dict.fromkeys(names))
@@ -130,7 +130,7 @@ def ordered_colors(names: Iterable[str]) -> dict[str, str]:
 
 
 def nucleotide_color_scheme(colors: dict[str, str] | None = None) -> dict[str, str]:
-    """Return the ``A``/``C``/``G``/``T`` colours for logomaker, with caller overrides applied."""
+    """Return the `A`/`C`/`G`/`T` colours for logomaker, with caller overrides applied."""
     scheme = dict(NUCLEOTIDE_COLORS)
     if colors:
         scheme.update(colors)

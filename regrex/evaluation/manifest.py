@@ -1,18 +1,18 @@
 """Evaluation manifest — declares what to evaluate.
 
-A single :class:`EvaluationManifest` holds every entry; each entry's
-``entry_type`` (defaulting to ``stage1``) dispatches it to the matching
+A single `EvaluationManifest` holds every entry; each entry's
+`entry_type` (defaulting to `stage1`) dispatches it to the matching
 dataclass, so one config can request both evaluation modes at once:
 
-- :class:`EvalEntry` — Stage 1 model × dataset × split benchmarking.
-- :class:`ValidatedEnhancerEntry` — validated natural enhancer evaluation,
+- `EvalEntry` — Stage 1 model × dataset × split benchmarking.
+- `ValidatedEnhancerEntry` — validated natural enhancer evaluation,
   where the user supplies an explicit label-to-track mapping.
 
-All modes share the same config shape and vocabulary: a top-level ``manifest``
-mapping holding optional **shared fields** plus an ``entries`` list. Each entry
-names a ``model`` (the reference to load — a checkpoint path, model-zoo name, or
-HuggingFace id) and an optional ``name`` (identity label, defaulting to
-``model``). Shared fields are merged into every entry, so models that differ
+All modes share the same config shape and vocabulary: a top-level `manifest`
+mapping holding optional **shared fields** plus an `entries` list. Each entry
+names a `model` (the reference to load — a checkpoint path, model-zoo name, or
+HuggingFace id) and an optional `name` (identity label, defaulting to
+`model`). Shared fields are merged into every entry, so models that differ
 only in their checkpoint can be listed compactly.
 """
 
@@ -54,7 +54,7 @@ VALIDATED_ENHANCER_ENTRY_TYPE = "validated_enhancer_eval"
 
 
 def _require_entry_fields(raw: Mapping[str, object], required: tuple[str, ...], index: int) -> None:
-    """Raise a consistent error if any ``required`` field is absent or null in ``raw``."""
+    """Raise a consistent error if any `required` field is absent or null in `raw`."""
     missing = [key for key in required if raw.get(key) is None]
     if missing:
         msg = f"Entry {index} missing required fields: {missing}"
@@ -86,7 +86,7 @@ _DEFERRED_INTERPOLATION_KEYS = frozenset({"data_overrides"})
 
 
 def _deferred_nodes(raw: object, prefix: str = "") -> Iterator[tuple[str, object]]:
-    """Yield ``(dotted path, unresolved subtree)`` for every deferred key in *raw*."""
+    """Yield `(dotted path, unresolved subtree)` for every deferred key in *raw*."""
     if isinstance(raw, dict):
         for key, value in raw.items():
             path = f"{prefix}.{key}" if prefix else str(key)
@@ -113,15 +113,15 @@ def _restore_deferred(resolved: object, unresolved: object) -> None:
 
 
 def _to_plain_mapping(cfg: DictConfig | Mapping[str, Any]) -> dict:
-    """Resolve a Hydra ``DictConfig`` (or plain mapping) to a plain ``dict``.
+    """Resolve a Hydra `DictConfig` (or plain mapping) to a plain `dict`.
 
     Everything resolves against the eval config except the deferred keys above.
-    ``data_overrides`` describes the entry's own composed data config, so
-    ``${data.batch_size}`` there must mean the overridden value, not whatever the
+    `data_overrides` describes the entry's own composed data config, so
+    `${data.batch_size}` there must mean the overridden value, not whatever the
     eval config happens to carry at its top level; resolving it here would read the
     wrong node, or fail outright when the eval config has no such node. Those
     subtrees are blanked on a copy before resolution and put back unresolved, for
-    :func:`~regrex.evaluation.evaluator._resolve_data_config` to resolve after the
+    `_resolve_data_config()` to resolve after the
     merge.
     """
     if isinstance(cfg, DictConfig):
@@ -143,26 +143,26 @@ def _to_plain_mapping(cfg: DictConfig | Mapping[str, Any]) -> dict:
 
 
 def _expand_entries(manifest: Mapping[str, object]) -> list[dict]:
-    """Expand a ``manifest`` mapping into one config dict per entry.
+    """Expand a `manifest` mapping into one config dict per entry.
 
-    All fields other than ``entries`` are treated as shared parameters and merged
+    All fields other than `entries` are treated as shared parameters and merged
     into every entry; entry-specific values win on conflict. Expansion looks at
-    the *merged* ``model``, so a list of models works at either level:
+    the *merged* `model`, so a list of models works at either level:
 
     - On an entry, it fans that entry out across the listed models.
-    - At the shared ``manifest`` level, it fans **every** entry across the
+    - At the shared `manifest` level, it fans **every** entry across the
       models, which is the idiom for benchmarking one model set across several
       eval methods (e.g. a Stage 1 entry and a validated-enhancer entry). An
-      entry that sets its own ``model`` overrides the shared list for itself.
+      entry that sets its own `model` overrides the shared list for itself.
 
-    A validated-enhancer entry may instead set ``model_groups`` (see
-    :func:`_expand_model_groups`) to pair groups of models with the
-    ``target_to_track`` mapping they share, which is the idiom for scoring
+    A validated-enhancer entry may instead set `model_groups` (see
+    `_expand_model_groups()`) to pair groups of models with the
+    `target_to_track` mapping they share, which is the idiom for scoring
     architectures with different track vocabularies on the same table.
 
     Raises:
-        ValueError: If any item under ``entries`` is not a mapping, or an entry
-            sets both ``model`` and ``model_groups``.
+        ValueError: If any item under `entries` is not a mapping, or an entry
+            sets both `model` and `model_groups`.
     """
     raw = dict(manifest)
     entries = raw.pop("entries", []) or []
@@ -196,12 +196,12 @@ def _expand_entries(manifest: Mapping[str, object]) -> list[dict]:
 
 
 def _expand_model_groups(merged: Mapping[str, object], index: int) -> list[dict]:
-    """Expand a ``model_groups`` validated-enhancer entry into one config per model.
+    """Expand a `model_groups` validated-enhancer entry into one config per model.
 
-    Each group pairs a non-empty ``models`` list (models that share a track
-    vocabulary) with the ``target_to_track`` mapping to use for them. Every model
+    Each group pairs a non-empty `models` list (models that share a track
+    vocabulary) with the `target_to_track` mapping to use for them. Every model
     expands into its own config carrying that group's mapping, so downstream
-    parsing and per-model validation are unchanged. The entry's own ``model`` (if
+    parsing and per-model validation are unchanged. The entry's own `model` (if
     inherited from a shared field) is dropped in favour of the group models.
 
     Args:
@@ -212,9 +212,9 @@ def _expand_model_groups(merged: Mapping[str, object], index: int) -> list[dict]
         One config dict per model across all groups.
 
     Raises:
-        ValueError: If the entry is not a validated-enhancer entry, ``model_groups``
-            is not a non-empty list, or any group lacks ``models`` /
-            ``target_to_track``.
+        ValueError: If the entry is not a validated-enhancer entry, `model_groups`
+            is not a non-empty list, or any group lacks `models` /
+            `target_to_track`.
     """
     if _entry_type_of(merged) != VALIDATED_ENHANCER_ENTRY_TYPE:
         msg = f"Entry {index}: 'model_groups' is only valid for '{VALIDATED_ENHANCER_ENTRY_TYPE}' entries."
@@ -254,26 +254,26 @@ class EvalEntry:
     """A single evaluation job: one model on one dataset/split(s).
 
     Args:
-        name: Identity label for this entry (defaults to ``model`` when omitted).
-        model: Model reference to load — a Lightning ``.ckpt`` path for Stage 1.
-        dataset: Name of a ``conf/data/*`` config (resolved by Hydra compose).
-        datamodule: Loading preset from ``conf/datamodule/*`` for dataset-only configs.
+        name: Identity label for this entry (defaults to `model` when omitted).
+        model: Model reference to load — a Lightning `.ckpt` path for Stage 1.
+        dataset: Name of a `conf/data/*` config (resolved by Hydra compose).
+        datamodule: Loading preset from `conf/datamodule/*` for dataset-only configs.
             Omit for data configs that already define a complete datamodule.
         data_overrides: Entry-specific data settings merged into the composed data config
-            before its interpolations resolve, e.g. ``zarr_root``, ``target_array`` or
-            ``batch_size``. They participate in prediction-cache identity.
+            before its interpolations resolve, e.g. `zarr_root`, `target_array` or
+            `batch_size`. They participate in prediction-cache identity.
         accessibility: Opt-in paired peak accessibility plots and correlations.
         splits: Which data splits to evaluate on.
-        metrics: Which metrics to compute (keys into :data:`METRIC_REGISTRY`).
+        metrics: Which metrics to compute (keys into `METRIC_REGISTRY`).
         eval_species: Species whose data to score (for multi-species datasets).
-        eval_tracks: Ordered target names to score; ``None`` scores the full vocabulary.
+        eval_tracks: Ordered target names to score; `None` scores the full vocabulary.
         model_species: Head to route predictions through (multi-species models).
             Reserved for stage 2+ (multi-head routing); currently unused.
         inverse_transform: Report metrics in raw coverage space instead of the model's target
-            space. ``None`` (default) scores predictions as the model emits them;
-            ``"auto"`` inverts using the target-space params recorded on the dataset; a
+            space. `None` (default) scores predictions as the model emits them;
+            `"auto"` inverts using the target-space params recorded on the dataset; a
             mapping is an explicit
-            :func:`~regrex.data.targets.target_transforms.build_target_transform` spec.
+            `build_target_transform()` spec.
     """
 
     name: str
@@ -294,7 +294,7 @@ class EvalEntry:
 
 
 def _build_eval_entry(raw: Mapping[str, object], index: int) -> EvalEntry:
-    """Construct an :class:`EvalEntry` from an expanded entry config dict."""
+    """Construct an `EvalEntry` from an expanded entry config dict."""
     _require_entry_fields(raw, ("model", "dataset"), index)
 
     if str(raw["dataset"]).strip() in ("", "??", "???"):
@@ -412,68 +412,68 @@ class ValidatedEnhancerEntry:
 
     Sequences come from one of two sources:
 
-    1. If ``sequence_column`` is set and present in the table, the column is
-       read directly and centre-cropped/padded to ``model.input_length``; rows
+    1. If `sequence_column` is set and present in the table, the column is
+       read directly and centre-cropped/padded to `model.input_length`; rows
        whose value is not valid DNA are reported in the skipped table.
     2. Otherwise sequences are fetched from genome FASTA(s) using coordinates
        in the enhancer table.
 
     Args:
-        entry_type: Must be ``"validated_enhancer_eval"``.
+        entry_type: Must be `"validated_enhancer_eval"`.
         model: Model reference to load — a model-zoo name, HuggingFace id, or
-            local ``.ckpt`` path.
-        name: Identity label for this entry (defaults to ``model`` when omitted).
+            local `.ckpt` path.
+        name: Identity label for this entry (defaults to `model` when omitted).
         metrics: Metric names to compute.
-        enhancer_table: Path to a ``.csv`` or ``.parquet`` file with enhancer data.
+        enhancer_table: Path to a `.csv` or `.parquet` file with enhancer data.
         sequence_column: Optional column containing pre-extracted DNA sequence
-            strings. When set, ``fasta`` is not required.
+            strings. When set, `fasta` is not required.
         fasta: Mapping from species/assembly name to FASTA path. Use the
-            single key ``"_default"`` for single-assembly tables
-            (``species_column`` is ignored in that case).
-        coord_column: Column containing ``chr:start-end`` coordinates.
+            single key `"_default"` for single-assembly tables
+            (`species_column` is ignored in that case).
+        coord_column: Column containing `chr:start-end` coordinates.
         species_column: Column naming the assembly per row (used when
-            ``fasta`` contains multiple assemblies).
+            `fasta` contains multiple assemblies).
         enhancer_id_column: Column containing unique enhancer identifiers.
         target_column: Column containing cell-type / target labels.
         target_to_track: Mapping from target label to a model track name, a list
-            of track names (multi-track target), or ``None``/empty list to
+            of track names (multi-track target), or `None`/empty list to
             explicitly skip rows with that label.
-        species_filter: Optional list of species to keep (requires a ``Species`` column).
-        species: Species key for multi-species models (passed to ``forward_onehot``).
+        species_filter: Optional list of species to keep (requires a `Species` column).
+        species: Species key for multi-species models (passed to `forward_onehot`).
         batch_size: Batch size for inference.
-        topk: ``k`` for top-k accuracy metric.
+        topk: `k` for top-k accuracy metric.
         class_column: Optional column containing experimental hit-class labels
-            (e.g., ``On_Target_strong`` / ``Off_Target_weak`` / ``No_Labeling_none``).
+            (e.g., `On_Target_strong` / `Off_Target_weak` / `No_Labeling_none`).
             When set, rows whose value starts with any prefix in
-            ``positive_class_prefixes`` are treated as true positives for AUROC;
+            `positive_class_prefixes` are treated as true positives for AUROC;
             ranking/accuracy plots restrict to those rows.
         positive_class_prefixes: Prefixes that identify positive (true target hit)
-            rows in ``class_column``. A row is positive iff its class value starts
-            with any of these prefixes. Defaults to ``["On_Target"]``. May be
+            rows in `class_column`. A row is positive iff its class value starts
+            with any of these prefixes. Defaults to `["On_Target"]`. May be
             specified in YAML as a single string or a list.
-        restrict_to_shared_targets: When ``True``, evaluate every model in the
+        restrict_to_shared_targets: When `True`, evaluate every model in the
             manifest only on the cell-type labels shared by all of them (the
             intersection of labels each model can predict). Both the scored rows
             and the ranking candidate set are restricted to the shared labels, so
             top-1 / rank / specificity are comparable across models with different
             track vocabularies. A label is "supported" by a model when at least
-            one of its mapped tracks is in ``model.target_names``; with this flag
+            one of its mapped tracks is in `model.target_names`; with this flag
             set, mapped tracks absent from a model are dropped (logged) instead of
-            raising. Applies within the entry's ``cohort``; an independent entry
-            (no ``cohort``) is restricted to its own supported labels.
+            raising. Applies within the entry's `cohort`; an independent entry
+            (no `cohort`) is restricted to its own supported labels.
         cohort: Optional name of the matched comparison cohort this entry belongs
-            to. Entries sharing a ``cohort`` are evaluated on the enhancer IDs
-            retained by every member (and, with ``restrict_to_shared_targets``,
+            to. Entries sharing a `cohort` are evaluated on the enhancer IDs
+            retained by every member (and, with `restrict_to_shared_targets`,
             on the target labels every member supports). Entries without a
-            ``cohort`` are independent jobs: their populations are never
+            `cohort` are independent jobs: their populations are never
             intersected with other entries. Members of one cohort must share
-            ``enhancer_table``, ``enhancer_id_column``, ``target_column`` and
-            ``restrict_to_shared_targets``.
-        signal_summary: Interval summary (``"mean"`` or ``"max"``) applied when the
+            `enhancer_table`, `enhancer_id_column`, `target_column` and
+            `restrict_to_shared_targets`.
+        signal_summary: Interval summary (`"mean"` or `"max"`) applied when the
             model is a bigWig-signal oracle
-            (:class:`~regrex.evaluation.score_source.BigWigScoreSource`); each
+            (`BigWigScoreSource`); each
             enhancer's score per track is that statistic over its coordinate
-            span. Ignored by checkpoint/pretrained models. Defaults to ``"mean"``.
+            span. Ignored by checkpoint/pretrained models. Defaults to `"mean"`.
     """
 
     entry_type: str
@@ -517,14 +517,14 @@ def load_table(table_path: Path) -> pd.DataFrame:
 
 
 def resolve_track_names(model: BaseModel, species: str | None) -> list[str]:
-    """Return the track names a model predicts, selecting the ``species`` head if needed.
+    """Return the track names a model predicts, selecting the `species` head if needed.
 
-    For multi-species models (``model.target_names`` is a dict keyed by species),
-    ``species`` is required and must name an available head; single-species models
+    For multi-species models (`model.target_names` is a dict keyed by species),
+    `species` is required and must name an available head; single-species models
     return their track list directly.
 
     Raises:
-        ValueError: If ``species`` is required but missing or unknown.
+        ValueError: If `species` is required but missing or unknown.
     """
     target_names = model.target_names
     if isinstance(target_names, dict):
@@ -542,9 +542,9 @@ def resolve_track_names(model: BaseModel, species: str | None) -> list[str]:
 
 
 def _normalize_track_value(label: str, value: object) -> list[str]:
-    """Coerce a ``target_to_track`` value to a list of track names.
+    """Coerce a `target_to_track` value to a list of track names.
 
-    ``None`` and empty list both indicate "skip rows with this label".
+    `None` and empty list both indicate "skip rows with this label".
     A bare string is wrapped into a single-element list.
     """
     if value is None:
@@ -568,10 +568,10 @@ def validate_validated_enhancer_entry(
 ) -> None:
     """Validate table/mapping consistency for a validated-enhancer entry.
 
-    ``model`` may be a :class:`~regrex.evaluation.score_source.ScoreSource` or a
-    plain :class:`~regrex.models.base.BaseModel` (wrapped automatically). Pass
-    ``table`` to reuse an already-loaded enhancer table (the scoring path loads
-    it too); it is loaded from ``entry.enhancer_table`` when omitted.
+    `model` may be a `ScoreSource` or a
+    plain [`BaseModel`][regrex.models.base.BaseModel] (wrapped automatically). Pass
+    `table` to reuse an already-loaded enhancer table (the scoring path loads
+    it too); it is loaded from `entry.enhancer_table` when omitted.
     """
     from regrex.evaluation.score_source import as_score_source
 
@@ -666,9 +666,9 @@ def validate_validated_enhancer_entry(
 
 
 def _normalize_positive_class_prefixes(raw: Mapping[str, object]) -> list[str]:
-    """Accept either a single string or a list for ``positive_class_prefixes``.
+    """Accept either a single string or a list for `positive_class_prefixes`.
 
-    Also accepts the legacy singular key ``positive_class_prefix`` (string) for
+    Also accepts the legacy singular key `positive_class_prefix` (string) for
     backwards compatibility with older manifest files.
     """
     if "positive_class_prefixes" in raw:
@@ -694,12 +694,12 @@ def _normalize_positive_class_prefixes(raw: Mapping[str, object]) -> list[str]:
 
 
 def _normalize_cohort(value: object, where: str) -> str | None:
-    """Return the stripped ``cohort`` name, or ``None`` for an independent entry.
+    """Return the stripped `cohort` name, or `None` for an independent entry.
 
-    ``where`` identifies the entry in the error (its manifest index or name).
+    `where` identifies the entry in the error (its manifest index or name).
 
     Raises:
-        ValueError: If ``cohort`` is set but is not a non-blank string.
+        ValueError: If `cohort` is set but is not a non-blank string.
     """
     if value is None:
         return None
@@ -723,13 +723,13 @@ _COHORT_SHARED_FIELDS: tuple[str, ...] = (
 def validate_validated_enhancer_cohorts(entries: list[ValidatedEnhancerEntry]) -> None:
     """Check the cohort declarations of a manifest's validated-enhancer entries.
 
-    Every entry needs a distinct ``name`` because the combined output tables and
+    Every entry needs a distinct `name` because the combined output tables and
     the per-model plot directories are keyed by it. Within a matched cohort every
-    member must share the fields in :data:`_COHORT_SHARED_FIELDS`; otherwise the
+    member must share the fields in `_COHORT_SHARED_FIELDS`; otherwise the
     intersected enhancer IDs or target labels would equate rows from different
     tables or label vocabularies. Each cohort also needs its own comparison plot
     directory, so two cohort names that differ only in case or punctuation are
-    rejected. Independent entries (``cohort`` ``None``) are not compared with
+    rejected. Independent entries (`cohort` `None`) are not compared with
     anything and need no further checks.
 
     Raises:
@@ -776,19 +776,19 @@ def validate_validated_enhancer_cohorts(entries: list[ValidatedEnhancerEntry]) -
 def _build_validated_enhancer_entry(
     entry_cfg: Mapping[str, object] | DictConfig, index: int = 0
 ) -> ValidatedEnhancerEntry:
-    """Construct a :class:`ValidatedEnhancerEntry` from config without model coupling.
+    """Construct a `ValidatedEnhancerEntry` from config without model coupling.
 
     Performs config-only parsing and normalization. Model-dependent checks
     (track-name resolution, table/mapping consistency) are deferred to
-    :func:`validate_validated_enhancer_entry`, which runs at evaluation time
+    `validate_validated_enhancer_entry()`, which runs at evaluation time
     once a model is loaded.
 
     Args:
-        entry_cfg: Raw config mapping (Hydra ``DictConfig`` or plain dict).
+        entry_cfg: Raw config mapping (Hydra `DictConfig` or plain dict).
         index: Position of this entry in the manifest, for error messages.
 
     Returns:
-        Parsed :class:`ValidatedEnhancerEntry`.
+        Parsed `ValidatedEnhancerEntry`.
 
     Raises:
         ValueError: If the config is malformed or missing required fields.
@@ -867,19 +867,19 @@ def _build_validated_enhancer_entry(
 def load_validated_enhancer_entry(
     entry_cfg: Mapping[str, object] | DictConfig, model: ScoreSource | BaseModel
 ) -> ValidatedEnhancerEntry:
-    """Create and validate a :class:`ValidatedEnhancerEntry` from config.
+    """Create and validate a `ValidatedEnhancerEntry` from config.
 
     Convenience wrapper that builds the entry
-    (:func:`_build_validated_enhancer_entry`) and validates it against a
-    loaded model or score source (:func:`validate_validated_enhancer_entry`).
+    (`_build_validated_enhancer_entry()`) and validates it against a
+    loaded model or score source (`validate_validated_enhancer_entry()`).
 
     Args:
-        entry_cfg: Raw config mapping (Hydra ``DictConfig`` or plain dict).
+        entry_cfg: Raw config mapping (Hydra `DictConfig` or plain dict).
         model: Loaded model or score source; used to validate
-            ``target_to_track`` values.
+            `target_to_track` values.
 
     Returns:
-        Validated :class:`ValidatedEnhancerEntry`.
+        Validated `ValidatedEnhancerEntry`.
 
     Raises:
         ValueError: If the config is invalid or mapping references unknown tracks.
@@ -895,23 +895,23 @@ def load_validated_enhancer_entry(
 
 
 def _entry_type_of(raw: Mapping[str, object]) -> str:
-    """Return an entry's declared ``entry_type``, defaulting to Stage 1."""
+    """Return an entry's declared `entry_type`, defaulting to Stage 1."""
     value = raw.get("entry_type")
     return str(value) if value is not None else STAGE1_ENTRY_TYPE
 
 
 def build_entry(raw: Mapping[str, object], index: int) -> EvalEntry | ValidatedEnhancerEntry:
-    """Dispatch one expanded entry config to its dataclass by ``entry_type``.
+    """Dispatch one expanded entry config to its dataclass by `entry_type`.
 
     Args:
         raw: Expanded entry config (shared fields already merged in).
         index: Position of the entry, used in error messages.
 
     Returns:
-        An :class:`EvalEntry` (Stage 1) or :class:`ValidatedEnhancerEntry`.
+        An `EvalEntry` (Stage 1) or `ValidatedEnhancerEntry`.
 
     Raises:
-        ValueError: If ``entry_type`` is set to an unrecognized value.
+        ValueError: If `entry_type` is set to an unrecognized value.
     """
     entry_type = _entry_type_of(raw)
     if entry_type == VALIDATED_ENHANCER_ENTRY_TYPE:
@@ -930,10 +930,10 @@ def build_entry(raw: Mapping[str, object], index: int) -> EvalEntry | ValidatedE
 class EvaluationManifest:
     """Heterogeneous manifest mixing Stage 1 and validated-enhancer entries.
 
-    Each entry is dispatched to its dataclass by ``entry_type`` (defaulting to
-    ``stage1`` when absent), so a single config can request both evaluation
+    Each entry is dispatched to its dataclass by `entry_type` (defaulting to
+    `stage1` when absent), so a single config can request both evaluation
     modes at once. The evaluator partitions entries by type via
-    :attr:`stage1_entries` / :attr:`validated_enhancer_entries` and runs each
+    `stage1_entries` / `validated_enhancer_entries` and runs each
     pipeline.
 
     Args:
@@ -946,15 +946,15 @@ class EvaluationManifest:
     def from_config(cls, cfg: DictConfig | Mapping[str, Any]) -> EvaluationManifest:
         """Build a unified manifest from an eval config subtree.
 
-        Expects ``cfg.manifest`` to hold optional shared fields plus an
-        ``entries`` list; each entry is merged with the shared fields and
-        dispatched on its ``entry_type``.
+        Expects `cfg.manifest` to hold optional shared fields plus an
+        `entries` list; each entry is merged with the shared fields and
+        dispatched on its `entry_type`.
 
         Args:
-            cfg: Eval config subtree (Hydra ``DictConfig`` or plain mapping).
+            cfg: Eval config subtree (Hydra `DictConfig` or plain mapping).
 
         Returns:
-            Parsed :class:`EvaluationManifest`.
+            Parsed `EvaluationManifest`.
 
         Raises:
             ValueError: If the config has no entries or any entry is malformed.

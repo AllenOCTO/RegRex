@@ -40,13 +40,13 @@ class NormalizedLossComposition:
 
     Output objectives are responsible for their own stable, stage-frozen
     normalization. The input term is the cumulative edit fraction divided by
-    ``edit_budget_fraction``. A separate constraint must enforce any hard cap.
+    `edit_budget_fraction`. A separate constraint must enforce any hard cap.
 
     Args:
         output_weight: Relative output contribution in the closed interval
-            ``[0, 1]``; input contribution uses ``1 - output_weight``.
+            `[0, 1]`; input contribution uses `1 - output_weight`.
         edit_budget_fraction: Positive fraction of all design positions used as
-            the input normalization scale, in the interval ``(0, 1]``.
+            the input normalization scale, in the interval `(0, 1]`.
     """
 
     output_weight: float

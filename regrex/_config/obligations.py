@@ -1,8 +1,8 @@
 """Execution obligations: checks that need observed values or loaded weights.
 
-Metadata evaluation (:mod:`regrex._config.requirements`) never reports these as ``PASS``.
+Metadata evaluation (`regrex._config.requirements`) never reports these as `PASS`.
 They depend on a loss's or recipe's runtime semantics, such as a Poisson loss's input
-space, and are recorded here so the training runner (:mod:`regrex.training.execution`) can
+space, and are recorded here so the training runner (`regrex.training.execution`) can
 enforce them.
 """
 
@@ -24,8 +24,8 @@ _POISSON_MULTINOMIAL_LOSSES = frozenset(
 class Obligation:
     """A check that execution must perform.
 
-    ``check`` is a stable identifier, ``rule`` the declaration that implies it, and
-    ``reason`` what execution must verify.
+    `check` is a stable identifier, `rule` the declaration that implies it, and
+    `reason` what execution must verify.
     """
 
     check: str
@@ -36,11 +36,11 @@ class Obligation:
 def training_obligations(
     loss_classes: Sequence[str], requires: Mapping[str, Any] | None, *, log_input: object = True
 ) -> tuple[Obligation, ...]:
-    """Return the value-dependent checks that executing a task with this loss and ``requires`` must perform.
+    """Return the value-dependent checks that executing a task with this loss and `requires` must perform.
 
-    *loss_classes* are the loss recipe's ``_target_``, or every class path of a borrowed
-    loss. *log_input* is a ``PoissonNLLLoss`` input mode (PyTorch defaults to log-rates);
-    predictions may be negative only when it is exactly ``True``.
+    *loss_classes* are the loss recipe's `_target_`, or every class path of a borrowed
+    loss. *log_input* is a `PoissonNLLLoss` input mode (PyTorch defaults to log-rates);
+    predictions may be negative only when it is exactly `True`.
     """
     classes = set(loss_classes)
     poisson_nll = bool(classes & _POISSON_NLL_LOSSES)

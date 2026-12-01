@@ -16,6 +16,10 @@
   // MD040/fenced-code-language : Fenced code blocks should have a language specified : https://github.com/DavidAnson/markdownlint/blob/v0.40.0/doc/md040.md
   "MD040": true,
 
+  // MD025/single-title/single-h1 : Multiple top-level headings : https://github.com/DavidAnson/markdownlint/blob/v0.40.0/doc/md025.md
+  // section landing pages set the browser title in front matter and repeat it as the hero H1; still flag a second H1
+  "MD025": { "front_matter_title": "" },
+
   // MD041/first-line-heading/first-line-h1 : First line in a file should be a top-level heading : https://github.com/DavidAnson/markdownlint/blob/v0.40.0/doc/md041.md
   "MD041": false,
 

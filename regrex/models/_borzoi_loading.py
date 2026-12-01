@@ -1,23 +1,23 @@
 """Verified loading of pretrained Borzoi artifacts.
 
-``borzoi_pytorch.Borzoi.from_pretrained`` is the transformers ``PreTrainedModel`` loader:
+`borzoi_pytorch.Borzoi.from_pretrained` is the transformers `PreTrainedModel` loader:
 a tensor the artifact lacks is reported in a warning and left randomly initialized, and
 nothing is compared after loading. RegRex also keeps Borzoi's heads at
-``_heads.<species>.*`` (see :mod:`regrex.models.borzoi`), while the published ``johahi``
-checkpoints store them as upstream's ``human_head.*`` / ``mouse_head.*``.
+`_heads.<species>.*` (see `regrex.models.borzoi`), while the published `johahi`
+checkpoints store them as upstream's `human_head.*` / `mouse_head.*`.
 
-:func:`load_verified_borzoi` replaces it for pretrained use:
+`load_verified_borzoi()` replaces it for pretrained use:
 
 1. resolve the artifact (a Hub repo at a revision, or a local directory) to
-   ``config.json`` + ``model.safetensors`` and record its identity;
-2. translate the legacy head names with an exact table (:data:`LEGACY_HEAD_PREFIXES`);
-3. build the module (:func:`build_module`) with exactly the heads the artifact holds, load every parameter and
+   `config.json` + `model.safetensors` and record its identity;
+2. translate the legacy head names with an exact table (`LEGACY_HEAD_PREFIXES`);
+3. build the module (`build_module()`) with exactly the heads the artifact holds, load every parameter and
    persistent buffer strictly, and compare each live tensor with the saved one. The only
-   non-persistent buffers (each attention layer's relative ``positions``) are not part of
+   non-persistent buffers (each attention layer's relative `positions`) are not part of
    the checkpoint; the module derives them from the config.
 
 Any discrepancy raises; nothing is skipped or initialized silently. The returned record is
-what :attr:`regrex.models.base.BaseModel.pretrained_load` holds.
+what `regrex.models.base.BaseModel.pretrained_load` holds.
 """
 
 from __future__ import annotations
@@ -69,17 +69,17 @@ def _sha256(path: Path) -> str:
 
 
 def resolve_artifact(model_name: str, *, revision: str | None, token: str | None) -> ResolvedArtifact:
-    """Resolve *model_name* to a directory holding ``config.json`` and ``model.safetensors``.
+    """Resolve *model_name* to a directory holding `config.json` and `model.safetensors`.
 
-    An existing local directory is used as is (``revision`` must be ``None``); any other name
+    An existing local directory is used as is (`revision` must be `None`); any other name
     is a Hugging Face Hub repo id, downloaded (or read from the local Hub cache) at
-    ``revision``. The identity records the resolved Hub commit, which is the cache snapshot's
+    `revision`. The identity records the resolved Hub commit, which is the cache snapshot's
     directory name, so a cached or offline load keeps the commit it actually read. The token
     is used for the download only and never recorded.
 
     Raises:
-        ValueError: ``revision`` given for a local directory.
-        FileNotFoundError: The directory lacks ``config.json`` or ``model.safetensors``.
+        ValueError: `revision` given for a local directory.
+        FileNotFoundError: The directory lacks `config.json` or `model.safetensors`.
     """
     local = Path(model_name).expanduser()
     if local.is_dir():
@@ -116,7 +116,7 @@ def resolve_artifact(model_name: str, *, revision: str | None, token: str | None
 
 
 def dependency_identity() -> dict[str, Any]:
-    """Return the installed ``borzoi-pytorch`` distribution's version and VCS commit, when recorded."""
+    """Return the installed `borzoi-pytorch` distribution's version and VCS commit, when recorded."""
     dist = metadata.distribution("borzoi-pytorch")
     record: dict[str, Any] = {"package": "borzoi-pytorch", "version": dist.version, "url": None, "commit": None}
     direct_url = dist.read_text("direct_url.json")
@@ -128,9 +128,9 @@ def dependency_identity() -> dict[str, Any]:
 
 
 def translate_state_dict(saved: Mapping[str, torch.Tensor]) -> tuple[dict[str, torch.Tensor], dict[str, str]]:
-    """Rename legacy head keys to RegRex's ``_heads.<species>.`` names; return the state and the renames.
+    """Rename legacy head keys to RegRex's `_heads.<species>.` names; return the state and the renames.
 
-    ``human_head.weight`` becomes ``_heads.human.weight`` (see :data:`LEGACY_HEAD_PREFIXES`);
+    `human_head.weight` becomes `_heads.human.weight` (see `LEGACY_HEAD_PREFIXES`);
     every other key is kept unchanged, so unknown keys still fail the strict load.
 
     Raises:
@@ -157,11 +157,11 @@ def translate_state_dict(saved: Mapping[str, torch.Tensor]) -> tuple[dict[str, t
 
 
 def saved_heads(state: Mapping[str, torch.Tensor]) -> dict[str, int]:
-    """Return ``{species: tracks}`` for the complete heads in a translated state dict.
+    """Return `{species: tracks}` for the complete heads in a translated state dict.
 
     Raises:
         ValueError: A head lacks its weight or bias, holds another parameter, or has a shape
-            other than ``(tracks, 1920, 1)`` / ``(tracks,)``.
+            other than `(tracks, 1920, 1)` / `(tracks,)`.
     """
     parameters: dict[str, dict[str, torch.Tensor]] = {}
     for key, tensor in state.items():
@@ -215,7 +215,7 @@ def build_module(config: BorzoiConfig, heads: Mapping[str, int]) -> Borzoi:
     """Build upstream Borzoi from *config* without its fixed heads, with RegRex's named *heads* attached.
 
     The module is built on the CPU in float32 whatever the caller's default device or
-    dtype (``torch.set_default_dtype``, ``torch.set_default_device``), so the comparison with
+    dtype (`torch.set_default_dtype`, `torch.set_default_device`), so the comparison with
     the saved CPU tensors does not depend on global PyTorch state; the globals are not changed.
     """
     config.enable_human_head = False
@@ -230,13 +230,13 @@ def build_module(config: BorzoiConfig, heads: Mapping[str, int]) -> Borzoi:
 
 
 def qualified_class_name(module: nn.Module) -> str:
-    """Return ``<module>.<qualname>`` of *module*'s exact class, e.g. ``torch.nn.modules.conv.Conv1d``."""
+    """Return `<module>.<qualname>` of *module*'s exact class, e.g. `torch.nn.modules.conv.Conv1d`."""
     cls = type(module)
     return f"{cls.__module__}.{cls.__qualname__}"
 
 
 def combined_digest(state: Mapping[str, torch.Tensor], keys: list[str]) -> str:
-    """Return one SHA-256 over ``keys`` of *state*: each key with its :func:`tensor_digest`, sorted."""
+    """Return one SHA-256 over `keys` of *state*: each key with its `tensor_digest()`, sorted."""
     combined = hashlib.sha256()
     for key in sorted(keys):
         combined.update(key.encode("utf-8"))
@@ -252,15 +252,15 @@ def load_verified_borzoi(
     The module is built on the CPU in float32 with exactly the heads the artifact holds (no
     spare randomly initialized head), so a human-only artifact yields a human-only module; a
     saved tensor of another dtype is rejected, not cast. After a strict load every live
-    parameter and persistent buffer is compared with the saved tensor by ``torch.equal``
+    parameter and persistent buffer is compared with the saved tensor by `torch.equal`
     before any device move or cast.
 
     Returns:
-        The module in eval mode and the load record: ``artifact`` identity, ``dependency``
-        identity, ``trunk`` (``{"tensors": count, "digest", "excludes"}``: :func:`combined_digest`
-        of every tensor whose key does not start with ``excludes``, the head namespace), ``heads`` (``{species: {"tracks", "module", "class", "tensors": {key: digest}}}``),
-        ``renamed_keys``, ``verified_tensors`` and ``audit`` (``"verified"``). Keys are
-        relative to the wrapper (``model.<state key>``).
+        The module in eval mode and the load record: `artifact` identity, `dependency`
+        identity, `trunk` (`{"tensors": count, "digest", "excludes"}`: `combined_digest()`
+        of every tensor whose key does not start with `excludes`, the head namespace), `heads` (`{species: {"tracks", "module", "class", "tensors": {key: digest}}}`),
+        `renamed_keys`, `verified_tensors` and `audit` (`"verified"`). Keys are
+        relative to the wrapper (`model.<state key>`).
 
     Raises:
         ValueError: Ambiguous or malformed heads, config/tensor disagreement, missing or

@@ -2,45 +2,45 @@
 Base Lightning module for all sequence-to-function models.
 
 All model architectures (Enformer, DilatedCNN, etc.) use this single
-Lightning module.  The underlying ``nn.Module`` is built via
-:func:`regrex.models.model_factory.build_model_from_config` on the
-``model_config`` dict, which must contain a ``_target_`` key pointing to
+Lightning module.  The underlying `nn.Module` is built via
+`regrex.models.model_factory.build_model_from_config()` on the
+`model_config` dict, which must contain a `_target_` key pointing to
 the model factory function.
 
 Metrics
 -------
 Two separate metric lists are instantiated from config
-(``conf/metrics/<model>.yaml``):
+(`conf/metrics/<model>.yaml`):
 
-``train_metrics_config``
+`train_metrics_config`
     Metrics computed on every training batch.  Typically a single Pearson
     correlation variant:
-    :class:`~regrex.training.metrics.PearsonCorrPerSequencePerTarget`
+    [`PearsonCorrPerSequencePerTarget`][regrex.training.metrics.PearsonCorrPerSequencePerTarget]
     for multi-bin models (Enformer) or
-    :class:`~regrex.training.metrics.PearsonCorrMeanAcrossBatchPerTarget`
+    [`PearsonCorrMeanAcrossBatchPerTarget`][regrex.training.metrics.PearsonCorrMeanAcrossBatchPerTarget]
     for scalar-output models (DilatedCNN with GAP).  The metric (its mean over
     targets for a per-target metric) is logged per step and per epoch as
-    ``train__corr``; per-target values are logged once per epoch only, as
-    ``train__corr__{name}_epoch``, through
-    :class:`~regrex.training.target_epoch_metrics.TargetEpochSums`.
+    `train__corr`; per-target values are logged once per epoch only, as
+    `train__corr__{name}_epoch`, through
+    `TargetEpochSums`.
 
-``val_metrics_config``
+`val_metrics_config`
     Full epoch-level metrics logged at the end of every validation epoch.
-    Metrics whose ``is_per_target`` attribute is ``True`` (Pearson variants)
-    produce a ``(C,)`` tensor; the module logs both the per-target values
-    (``val__corr__{name}``) and the scalar mean (``val__corr``).  A metric
-    whose ``compute`` returns a mapping logs each entry under its own key
-    (``val__track_r``).  All other metrics are logged as scalars using their
-    ``log_key`` attribute.
+    Metrics whose `is_per_target` attribute is `True` (Pearson variants)
+    produce a `(C,)` tensor; the module logs both the per-target values
+    (`val__corr__{name}`) and the scalar mean (`val__corr`).  A metric
+    whose `compute` returns a mapping logs each entry under its own key
+    (`val__track_r`).  All other metrics are logged as scalars using their
+    `log_key` attribute.
 
-    A metric with a ``selection_key`` attribute (``PooledTrackPearsonR2``)
+    A metric with a `selection_key` attribute (`PooledTrackPearsonR2`)
     contributes that entry to the run's selection statistic: the sum over
-    species, logged as ``val__<selection_key>`` (``val__weighted_r_r2``), which
+    species, logged as `val__<selection_key>` (`val__weighted_r_r2`), which
     checkpointing and early stopping can monitor.
 
 For multi-species runs each species gets its own set of metric instances
 so that accumulation is independent.  Log keys include the species name,
-e.g. ``train__corr__human``, ``val__corr__mouse__track1``.
+e.g. `train__corr__human`, `val__corr__mouse__track1`.
 """
 
 import copy
@@ -88,9 +88,9 @@ class BaseLightningModule(L.LightningModule):
     Shared Lightning module for training any sequence-to-function model.
 
     Handles single-species and multi-species modes.
-    The underlying ``nn.Module`` is built via
-    :func:`regrex.models.model_factory.build_model_from_config` on the
-    ``model_config`` dict, which must contain a ``_target_`` key pointing
+    The underlying `nn.Module` is built via
+    `regrex.models.model_factory.build_model_from_config()` on the
+    `model_config` dict, which must contain a `_target_` key pointing
     to the model factory function.
     """
 
@@ -116,15 +116,15 @@ class BaseLightningModule(L.LightningModule):
         Args:
             input_length: Effective input length in bp from the training data. Saved in
                 the hyperparameters; a finetuning head at a cut point is built for it,
-                and a finetuned model must match it. ``None`` when unknown (e.g. a
+                and a finetuned model must match it. `None` when unknown (e.g. a
                 checkpoint saved before this argument existed).
             network: A live model to train as is, instead of building one from
-                ``model_config`` or loading and adapting ``finetuning_config``. It must
-                already predict ``target_names`` in order at ``input_length``;
-                ``finetuning_config.freezing`` still applies. The configs are saved
+                `model_config` or loading and adapting `finetuning_config`. It must
+                already predict `target_names` in order at `input_length`;
+                `finetuning_config.freezing` still applies. The configs are saved
                 unchanged, so a checkpoint reloads without it.
             loss_fn: A live loss to train with as is, instead of instantiating
-                ``loss_fn_config`` (then ``None``); it is not saved in the hyperparameters.
+                `loss_fn_config` (then `None`); it is not saved in the hyperparameters.
             regularization_config: Training-owned kernel L2 coefficients, disabled when omitted.
         """
         super().__init__()
@@ -220,7 +220,7 @@ class BaseLightningModule(L.LightningModule):
     def train(self, mode: bool = True) -> "BaseLightningModule":
         """Set the training mode; in training, frozen submodules stay in eval.
 
-        See :func:`~regrex.training.freezing.set_train_modes`. Lightning restores these
+        See `set_train_modes()`. Lightning restores these
         per-module modes after each validation run.
         """
         super().train(mode)
@@ -260,31 +260,31 @@ class BaseLightningModule(L.LightningModule):
         Build model for finetuning mode.
 
         Loads a pretrained model, optionally attaches a new head through the shared
-        head builder (:func:`~regrex.models.head_builder.attach_head`) or keeps only the
-        learned outputs named in ``output_tracks``
-        (:func:`~regrex.models.head_builder.select_outputs`), and applies freezing. The
-        resolved head config (``auto`` values filled) replaces
-        ``hparams["finetuning_config"]["adapter"]`` so a checkpoint reloads without data;
-        ``output_tracks`` is kept as is and reapplied to the same source checkpoint on
+        head builder (`attach_head()`) or keeps only the
+        learned outputs named in `output_tracks`
+        (`select_outputs()`), and applies freezing. The
+        resolved head config (`auto` values filled) replaces
+        `hparams["finetuning_config"]["adapter"]` so a checkpoint reloads without data;
+        `output_tracks` is kept as is and reapplied to the same source checkpoint on
         reload, before the saved weights replace the selected rows.
 
         Args:
             finetuning_config: Dict with keys:
                 - pretrained_model: config for loading pretrained model
-                - adapter: optional head config (``_target_``, optional ``attach``)
+                - adapter: optional head config (`_target_`, optional `attach`)
                 - output_tracks: optional names of the pretrained model's learned outputs
-                  to keep, in order; must equal ``target_names``; excludes ``adapter``
+                  to keep, in order; must equal `target_names`; excludes `adapter`
                 - freezing: config for freezing (freeze_groups or unfreeze_groups)
             target_names: Target names for the new head
-            input_length: Effective input length in bp from the data, or ``None``
+            input_length: Effective input length in bp from the data, or `None`
 
         Returns:
             Model ready for finetuning
 
         Raises:
-            ValueError: If ``output_tracks`` is combined with ``adapter`` or differs from
-                ``target_names``, if the finetuned model's ``input_length`` differs from
-                ``input_length`` (a checkpoint's length is kept unless the head
+            ValueError: If `output_tracks` is combined with `adapter` or differs from
+                `target_names`, if the finetuned model's `input_length` differs from
+                `input_length` (a checkpoint's length is kept unless the head
                 attaches at a cut point).
         """
         from regrex.models.head_builder import attach_head, select_outputs
@@ -418,11 +418,11 @@ class BaseLightningModule(L.LightningModule):
         """Forward pass through the underlying model.
 
         Args:
-            seq: Integer-encoded input sequence ``(B, L)``.
+            seq: Integer-encoded input sequence `(B, L)`.
 
         Returns:
-            Model predictions. Single-species: ``(B, output_bins, C)``.
-            Multi-species: ``dict[species, (B, output_bins, C)]``.
+            Model predictions. Single-species: `(B, output_bins, C)`.
+            Multi-species: `dict[species, (B, output_bins, C)]`.
         """
         return self.model(seq)
 
@@ -460,8 +460,8 @@ class BaseLightningModule(L.LightningModule):
         """Shared forward/loss/metric step for single-species mode.
 
         Args:
-            batch: Dict with keys ``"seq"`` and ``"target"``.
-            prefix: ``"train"`` or ``"val"``.
+            batch: Dict with keys `"seq"` and `"target"`.
+            prefix: `"train"` or `"val"`.
 
         Returns:
             Scalar loss.
@@ -559,7 +559,7 @@ class BaseLightningModule(L.LightningModule):
 
         Args:
             batch: Dict mapping species name to batch dicts.
-            prefix: ``"train"`` or ``"val"``.
+            prefix: `"train"` or `"val"`.
 
         Returns:
             Average data loss across species plus optional model regularization.
@@ -690,8 +690,8 @@ class BaseLightningModule(L.LightningModule):
 
         Raises:
             ValueError: Distributed one-species steps with a loss whose split-batch value is neither a
-                mean nor a sum of per-rank parts: ``loss_fn.depends_on_whole_batch`` (CosineMSELogLoss
-                with ``max_weight != 1``) or a ``reduction`` other than ``"mean"`` or ``"sum"``.
+                mean nor a sum of per-rank parts: `loss_fn.depends_on_whole_batch` (CosineMSELogLoss
+                with `max_weight != 1`) or a `reduction` other than `"mean"` or `"sum"`.
         """
         super().on_train_start()
         sampler = getattr(self.trainer.train_dataloader, "sampler", None)
@@ -721,18 +721,18 @@ class BaseLightningModule(L.LightningModule):
         """Reweight this rank's loss in a one-species step so the DDP update is the one-process update.
 
         DDP averages gradients equally over ranks. Ranks of a one-species step can hold different
-        numbers of supervised units ``c_r`` (an uneven last batch, or masks), with ``C`` their sum.
-        A mean-reduced loss is scaled by ``c_r * world_size / C``, so the averaged gradient is that
-        of the global supervised mean. A sum-reduced loss (``loss_fn.reduction == "sum"``) is scaled
-        by ``world_size``, so the averaged gradient is that of the global sum.
+        numbers of supervised units `c_r` (an uneven last batch, or masks), with `C` their sum.
+        A mean-reduced loss is scaled by `c_r * world_size / C`, so the averaged gradient is that
+        of the global supervised mean. A sum-reduced loss (`loss_fn.reduction == "sum"`) is scaled
+        by `world_size`, so the averaged gradient is that of the global sum.
 
         Args:
-            loss: This rank's loss over its ``count`` supervised units.
-            count: This rank's supervised units (:func:`supervised_count`).
+            loss: This rank's loss over its `count` supervised units.
+            count: This rank's supervised units (`supervised_count()`).
 
         Returns:
             The scaled loss for backward, the global step loss for logging (equal on every rank:
-            ``sum(c_r * loss_r) / C`` for a mean, ``sum(loss_r)`` for a sum), and ``C`` as its
+            `sum(c_r * loss_r) / C` for a mean, `sum(loss_r)` for a sum), and `C` as its
             logging weight.
         """
         local = torch.tensor(float(count), device=loss.device)
@@ -781,10 +781,10 @@ class BaseLightningModule(L.LightningModule):
         return self._train_target_sums
 
     def _silence_target_sync_advice(self, keys: list[str]) -> None:
-        """Hide Lightning's ``sync_dist=True`` advice for exactly these already-reduced keys.
+        """Hide Lightning's `sync_dist=True` advice for exactly these already-reduced keys.
 
-        The values were reduced across ranks by :class:`TargetEpochSums` before being logged
-        with ``sync_dist=False``; Lightning would still advise syncing once per key, thousands
+        The values were reduced across ranks by `TargetEpochSums` before being logged
+        with `sync_dist=False`; Lightning would still advise syncing once per key, thousands
         of lines for a Borzoi head. The advice is emitted after this hook, when Lightning
         collects the epoch's metrics, so the filter stays until the next epoch starts or
         training ends; any other key keeps its warning.
@@ -817,8 +817,8 @@ class BaseLightningModule(L.LightningModule):
     def on_train_epoch_end(self) -> None:
         """Log each target's training metric for the epoch after one all-reduce of all their sums.
 
-        Each value is the supervised-row-weighted mean ``sum(value * rows) / sum(rows)`` of the
-        per-batch values over every rank, logged as ``<key>_epoch``.
+        Each value is the supervised-row-weighted mean `sum(value * rows) / sum(rows)` of the
+        per-batch values over every rank, logged as `<key>_epoch`.
         """
         sums = self._train_target_epoch_sums()
         epoch = sums.compute(lambda state: self.trainer.strategy.reduce(state, reduce_op="sum"), device=self.device)
@@ -837,17 +837,17 @@ class BaseLightningModule(L.LightningModule):
     ) -> dict[str, torch.Tensor]:
         """Compute, log, and reset all metrics in *metrics*.
 
-        Shared helper used by :meth:`on_validation_epoch_end`.
+        Shared helper used by `on_validation_epoch_end()`.
 
         Args:
-            metrics: ``nn.ModuleList`` of TorchMetrics.
+            metrics: `nn.ModuleList` of TorchMetrics.
             names: Target names for per-target logging.
-            prefix: Logging prefix (``"val"``).
+            prefix: Logging prefix (`"val"`).
             sp: Optional species name inserted into the log key for
                 multi-species runs.
 
         Returns:
-            Selection scores keyed by each metric's ``selection_key``.
+            Selection scores keyed by each metric's `selection_key`.
         """
         selection: dict[str, torch.Tensor] = {}
         for metric in metrics:
@@ -904,14 +904,14 @@ class BaseLightningModule(L.LightningModule):
     def on_validation_epoch_end(self) -> None:
         """Compute and log all validation metrics accumulated during the epoch.
 
-        Metrics whose ``is_per_target`` attribute is ``True`` return a ``(C,)``
+        Metrics whose `is_per_target` attribute is `True` return a `(C,)`
         tensor; the module logs per-target values and the scalar mean.  All
-        other metrics are logged as scalars keyed by their ``log_key``.
+        other metrics are logged as scalars keyed by their `log_key`.
 
         For multi-species runs each species gets its own set of metrics,
         with the species name embedded in the log key
-        (e.g. ``val__corr__human__track1``).  Multi-species selection
-        statistics are summed over species into ``val__<selection_key>``, as
+        (e.g. `val__corr__human__track1`).  Multi-species selection
+        statistics are summed over species into `val__<selection_key>`, as
         baskerville sums its stop statistic over datasets; a single-species run
         logs its one species' score under the same key.
         """
@@ -937,7 +937,7 @@ class BaseLightningModule(L.LightningModule):
         """Build optimizer and LR scheduler from Hydra configs.
 
         Returns:
-            Dict with ``"optimizer"`` and ``"lr_scheduler"`` entries.
+            Dict with `"optimizer"` and `"lr_scheduler"` entries.
         """
         if isinstance(self.optimizer_config, dict):
             self.optimizer_config["lr"] = self.learning_rate

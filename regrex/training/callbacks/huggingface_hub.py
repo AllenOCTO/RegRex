@@ -13,7 +13,7 @@ class HuggingFaceHubCallback(L.Callback):
     Parameters
     ----------
     repo_id : str
-        HuggingFace repository ID (e.g. ``"org/model-name"``).
+        HuggingFace repository ID (e.g. `"org/model-name"`).
     private : bool
         Whether to create a private repository.
     description : str or None

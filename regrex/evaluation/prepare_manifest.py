@@ -2,18 +2,18 @@
 
 Generates Hydra-compatible evaluation manifests. Two flavours are supported:
 
-* A single validated-enhancer manifest via :func:`prepare_validated_enhancer_eval`
-  (shared fields at the ``manifest:`` level, one entry). This is what the CLI
-  (``python -m regrex.evaluation.prepare_manifest``) scaffolds: a stub
-  with ``target_to_track`` pre-seeded for the user to fill in.
-* A combined, multi-entry manifest via :func:`prepare_evaluation_manifest`, which
+* A single validated-enhancer manifest via `prepare_validated_enhancer_eval()`
+  (shared fields at the `manifest:` level, one entry). This is what the CLI
+  (`python -m regrex.evaluation.prepare_manifest`) scaffolds: a stub
+  with `target_to_track` pre-seeded for the user to fill in.
+* A combined, multi-entry manifest via `prepare_evaluation_manifest()`, which
   mixes any number of Stage 1 and validated-enhancer entries built with
-  :func:`build_stage1_entry` / :func:`build_validated_enhancer_entry`. Each entry
-  carries its own ``entry_type`` so the evaluator dispatches per entry. This is a
-  programmatic API; for hand-authored manifests, copy the example in ``conf/eval/``.
+  `build_stage1_entry()` / `build_validated_enhancer_entry()`. Each entry
+  carries its own `entry_type` so the evaluator dispatches per entry. This is a
+  programmatic API; for hand-authored manifests, copy the example in `conf/eval/`.
 
 For validated-enhancer entries, sequences are fetched at evaluation time via
-:class:`~regrex.data.inputs.genomic_data.GenomicData`, so no derived sequence
+[`GenomicData`][regrex.data.inputs.genomic_data.GenomicData], so no derived sequence
 table is written here.
 """
 
@@ -39,7 +39,7 @@ class _Omitted(Enum):
 
 
 def _target_labels(df: pd.DataFrame, target_column: str) -> list[str]:
-    """Return sorted unique non-null target labels (as strings) from ``df``."""
+    """Return sorted unique non-null target labels (as strings) from `df`."""
     return sorted(df[target_column].dropna().astype(str).unique().tolist())
 
 
@@ -107,10 +107,10 @@ def _build_manifest_yaml(
 
 
 def _parse_fasta_arg(values: list[str]) -> dict[str, str]:
-    """Parse ``--fasta`` CLI values into an assembly→path mapping.
+    """Parse `--fasta` CLI values into an assembly→path mapping.
 
-    Each value is either ``SPECIES=PATH`` or a bare ``PATH`` (stored under
-    ``"_default"`` for single-assembly tables). Bare paths cannot be mixed
+    Each value is either `SPECIES=PATH` or a bare `PATH` (stored under
+    `"_default"` for single-assembly tables). Bare paths cannot be mixed
     with keyed entries.
     """
     result: dict[str, str] = {}
@@ -152,23 +152,23 @@ def prepare_validated_enhancer_eval(
     Args:
         csv_path: Path to the enhancer CSV referenced by the manifest.
         target_column: Column name for target cell-type labels.
-        fasta_map: Assembly→FASTA-path mapping. Use ``{"_default": path}`` for
-            single-assembly tables. Optional when ``sequence_column`` is set.
+        fasta_map: Assembly→FASTA-path mapping. Use `{"_default": path}` for
+            single-assembly tables. Optional when `sequence_column` is set.
         sequence_column: If given, the eval reads sequences directly from this
             column of the CSV (fasta/coord are not required at runtime). If
-            the column does not exist in the CSV, this raises ``ValueError``.
-        species_filter: If given, only rows whose ``species_column`` value is in
+            the column does not exist in the CSV, this raises `ValueError`.
+        species_filter: If given, only rows whose `species_column` value is in
             this list are scanned when enumerating target labels.
         coord_column: Column containing genomic coordinates.
         species_column: Column naming the assembly per row.
         enhancer_id_column: Column for unique enhancer identifiers.
         output_yaml: Destination for the manifest YAML. Defaults to
-            ``<repo_root>/conf/eval/<csv_stem>.manifest.yaml``.
+            `<repo_root>/conf/eval/<csv_stem>.manifest.yaml`.
         batch_size: Batch size for inference (written into the manifest).
         topk: k for top-k accuracy metric (written into the manifest).
 
     Returns:
-        The manifest YAML string that was written to ``output_yaml``.
+        The manifest YAML string that was written to `output_yaml`.
     """
     fasta_map = fasta_map or {}
     if not fasta_map and sequence_column is None:
@@ -257,44 +257,44 @@ def build_validated_enhancer_entry(
 
     All fields live at the entry level (not shared) so the entry can be combined
     with entries of other types in one manifest. The target-to-track mapping is
-    seeded with every target label mapped to ``null`` for the user to fill in.
+    seeded with every target label mapped to `null` for the user to fill in.
 
     Args:
-        csv_path: Path to the enhancer CSV (becomes ``enhancer_table``).
+        csv_path: Path to the enhancer CSV (becomes `enhancer_table`).
         target_column: Column holding cell-type / target labels.
         model: Model reference. Omit to supply the model(s) at the shared
-            ``manifest`` level instead (see :func:`prepare_evaluation_manifest`).
-        name: Optional identity label (defaults to ``model`` at eval time).
-        fasta_map: Assembly→FASTA-path mapping. Use ``{"_default": path}`` for
-            single-assembly tables. Optional when ``sequence_column`` is set.
+            `manifest` level instead (see `prepare_evaluation_manifest()`).
+        name: Optional identity label (defaults to `model` at eval time).
+        fasta_map: Assembly→FASTA-path mapping. Use `{"_default": path}` for
+            single-assembly tables. Optional when `sequence_column` is set.
         sequence_column: Column with pre-extracted sequences; skips FASTA fetch.
         species_filter: Restrict label enumeration to these species.
         coord_column: Column with genomic coordinates.
         species_column: Column naming the assembly per row.
         enhancer_id_column: Column with unique enhancer identifiers.
-        class_column: Experimental hit-class column. When ``None``, a column named
-            ``"Class"`` is auto-detected from the CSV and seeded (with
-            ``positive_class_prefixes``) so the eval computes ``is_positive`` /
+        class_column: Experimental hit-class column. When `None`, a column named
+            `"Class"` is auto-detected from the CSV and seeded (with
+            `positive_class_prefixes`) so the eval computes `is_positive` /
             AUROC by default; pass a name to override, or omit the field from the
             YAML afterwards to disable.
         batch_size: Inference batch size written into the entry.
-        topk: ``k`` for the top-k accuracy metric.
+        topk: `k` for the top-k accuracy metric.
         model_groups: Groups of models that share a track vocabulary. When given,
-            the entry emits a ``model_groups`` block instead of a flat ``model`` +
-            ``target_to_track``; each group gets its own seeded mapping to fill
-            in. Mutually exclusive with ``model``.
+            the entry emits a `model_groups` block instead of a flat `model` +
+            `target_to_track`; each group gets its own seeded mapping to fill
+            in. Mutually exclusive with `model`.
         cohort: Matched-comparison cohort written into the entry. Models fanned
-            out from this entry (a ``model`` list or ``model_groups``) inherit it
+            out from this entry (a `model` list or `model_groups`) inherit it
             and are evaluated on the enhancer rows every one of them retains;
             omit it for an independent job.
 
     Returns:
-        Entry dict ready to drop into ``manifest.entries``.
+        Entry dict ready to drop into `manifest.entries`.
 
     Raises:
-        ValueError: If neither ``fasta_map`` nor ``sequence_column`` is given,
-            ``sequence_column`` is missing from the CSV, or both ``model`` and
-            ``model_groups`` are given.
+        ValueError: If neither `fasta_map` nor `sequence_column` is given,
+            `sequence_column` is missing from the CSV, or both `model` and
+            `model_groups` are given.
     """
     if model and model_groups:
         msg = "Provide either 'model' or 'model_groups', not both."
@@ -372,26 +372,26 @@ def build_stage1_entry(
     """Build a single Stage 1 manifest entry as a plain dict.
 
     Args:
-        dataset: Name of a ``conf/data/*`` config.
+        dataset: Name of a `conf/data/*` config.
         model: Checkpoint path, model-zoo name, or HuggingFace id. Omit to supply
-            the model(s) at the shared ``manifest`` level instead (see
-            :func:`prepare_evaluation_manifest`).
-        name: Optional identity label (defaults to ``model`` at eval time).
-        splits: Splits to evaluate (defaults to ``["test"]``).
+            the model(s) at the shared `manifest` level instead (see
+            `prepare_evaluation_manifest()`).
+        name: Optional identity label (defaults to `model` at eval time).
+        splits: Splits to evaluate (defaults to `["test"]`).
         metrics: Metric keys; omitted to use the evaluator defaults.
         eval_species: Species to score for multi-species datasets.
-        inverse_transform: Opt into coverage-space reporting; ``"auto"`` reads the stored
+        inverse_transform: Opt into coverage-space reporting; `"auto"` reads the stored
             target-transform params, or an explicit transform-spec mapping.
-        datamodule: Loading preset from ``conf/datamodule/*`` for dataset-only configs.
-            Omit to inherit a shared manifest selector; pass ``None`` to disable it.
+        datamodule: Loading preset from `conf/datamodule/*` for dataset-only configs.
+            Omit to inherit a shared manifest selector; pass `None` to disable it.
         eval_tracks: Ordered target names to score. Omit to inherit a shared selector;
-            pass ``None`` to score all targets.
+            pass `None` to score all targets.
 
     Returns:
-        Entry dict ready to drop into ``manifest.entries``.
+        Entry dict ready to drop into `manifest.entries`.
 
     Raises:
-        ValueError: If ``dataset``, ``datamodule``, or ``eval_tracks`` is invalid.
+        ValueError: If `dataset`, `datamodule`, or `eval_tracks` is invalid.
     """
     if not dataset:
         msg = "stage1 entry requires a non-empty 'dataset'."
@@ -435,10 +435,10 @@ def render_manifest_yaml(
     """Render entry dicts into a combined manifest YAML string.
 
     Args:
-        entries: Entry dicts (e.g. from :func:`build_stage1_entry` /
-            :func:`build_validated_enhancer_entry`).
-        shared: Optional fields placed at the ``manifest`` level and merged into
-            every entry by the evaluator. A shared ``model`` (string or list) is
+        entries: Entry dicts (e.g. from `build_stage1_entry()` /
+            `build_validated_enhancer_entry()`).
+        shared: Optional fields placed at the `manifest` level and merged into
+            every entry by the evaluator. A shared `model` (string or list) is
             the idiom for running one model set across all entries; a list fans
             every entry out across the models.
 
@@ -446,7 +446,7 @@ def render_manifest_yaml(
         Manifest YAML with a documentation header.
 
     Raises:
-        ValueError: If ``entries`` is empty.
+        ValueError: If `entries` is empty.
     """
     if not entries:
         msg = "Cannot render a manifest with no entries."
@@ -468,8 +468,8 @@ def prepare_evaluation_manifest(
     Args:
         entries: Entry dicts mixing Stage 1 and validated-enhancer entries.
         output_yaml: Destination for the manifest YAML.
-        shared: Optional ``manifest``-level fields merged into every entry (e.g.
-            ``{"model": [...]}`` to benchmark a model set across all entries).
+        shared: Optional `manifest`-level fields merged into every entry (e.g.
+            `{"model": [...]}` to benchmark a model set across all entries).
 
     Returns:
         The manifest YAML string that was written.
@@ -485,13 +485,13 @@ def prepare_evaluation_manifest(
 def main() -> None:
     """CLI entry point — scaffold a single validated-enhancer manifest stub.
 
-    Reads the enhancer CSV, enumerates the labels in ``--target-column``, and
-    writes a manifest YAML with ``target_to_track`` pre-seeded (every label mapped
-    to ``null``) for the user to fill in. For combined multi-entry manifests
+    Reads the enhancer CSV, enumerates the labels in `--target-column`, and
+    writes a manifest YAML with `target_to_track` pre-seeded (every label mapped
+    to `null`) for the user to fill in. For combined multi-entry manifests
     (mixing Stage 1 and validated-enhancer entries, shared models, or model
-    groups), use the library functions :func:`build_stage1_entry`,
-    :func:`build_validated_enhancer_entry`, and :func:`prepare_evaluation_manifest`,
-    or copy the example manifest in ``conf/eval/``.
+    groups), use the library functions `build_stage1_entry()`,
+    `build_validated_enhancer_entry()`, and `prepare_evaluation_manifest()`,
+    or copy the example manifest in `conf/eval/`.
     """
     parser = argparse.ArgumentParser(
         prog="python -m regrex.evaluation.prepare_manifest",

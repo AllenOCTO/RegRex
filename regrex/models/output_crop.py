@@ -15,18 +15,18 @@ NO_CROP = -1
 
 
 class ExactOutputCrop(nn.Module):
-    """Keep exactly ``target_length`` central bins of a ``(B, bins, C)`` tensor.
+    """Keep exactly `target_length` central bins of a `(B, bins, C)` tensor.
 
-    Drop-in replacement for the upstream ``TargetLengthCrop`` of enformer-pytorch and
+    Drop-in replacement for the upstream `TargetLengthCrop` of enformer-pytorch and
     borzoi-pytorch, which trim both ends equally and so return one bin fewer than requested
-    whenever ``bins - target_length`` is odd (and nothing at all for one bin from an even
-    count). The kept bins are :func:`~regrex.utils.crop_geometry.center_crop_bounds`: the
+    whenever `bins - target_length` is odd (and nothing at all for one bin from an even
+    count). The kept bins are `center_crop_bounds()`: the
     same bins upstream keeps for an even difference, and for an odd difference the extra bin
     comes off the end.
 
-    ``target_length`` is a plain mutable attribute because upstream code writes it at runtime
-    (``Enformer.set_target_length`` via the fine-tuning adapters, ``Borzoi.predict`` reads it);
-    :data:`NO_CROP` (``-1``) returns the input unchanged, as upstream does. The crop is a pure
+    `target_length` is a plain mutable attribute because upstream code writes it at runtime
+    (`Enformer.set_target_length` via the fine-tuning adapters, `Borzoi.predict` reads it);
+    `NO_CROP` (`-1`) returns the input unchanged, as upstream does. The crop is a pure
     slice, so gradients, dtype and device pass through.
     """
 
@@ -35,7 +35,7 @@ class ExactOutputCrop(nn.Module):
         self.target_length = _checked_target_length(target_length)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Crop the bin axis (``-2``) of ``x`` to ``target_length`` bins."""
+        """Crop the bin axis (`-2`) of `x` to `target_length` bins."""
         target_length = _checked_target_length(self.target_length)
         if target_length == NO_CROP:
             return x

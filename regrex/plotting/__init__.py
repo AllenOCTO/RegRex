@@ -1,8 +1,8 @@
 """Publication-style plotting shared by tutorials, evaluation, interpretation and training.
 
 Every helper draws on caller-supplied axes or a new styled figure, returns the figure (or
-``(figure, axes)`` for multi-row layouts), never writes files and never changes global Matplotlib
-state. Opt in to the style for your own figures with ``plt.style.use(PUBLICATION_RC)``.
+`(figure, axes)` for multi-row layouts), never writes files and never changes global Matplotlib
+state. Opt in to the style for your own figures with `plt.style.use(PUBLICATION_RC)`.
 """
 
 from regrex.plotting.annotations import mark_position, relative_ticks, shade_regions

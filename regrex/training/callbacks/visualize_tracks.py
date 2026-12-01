@@ -17,7 +17,7 @@ from regrex.training.callbacks._figure_logging import log_figure
 
 
 class VisualizeTracksCallback(L.Callback):
-    """Sample validation predictions and log overlay plots with ``log_figure``.
+    """Sample validation predictions and log overlay plots with `log_figure`.
 
     Uses reservoir sampling to pick representative samples without
     requiring an extra data pass.

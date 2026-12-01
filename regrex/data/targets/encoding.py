@@ -20,13 +20,13 @@ def _fail(exc_type: type[Exception], message: str) -> NoReturn:
 
 
 def one_hot_targets(labels: npt.ArrayLike, num_classes: int) -> npt.NDArray[np.float32]:
-    """One-hot class targets ``(N, 1, C)`` as ``float32`` from class indices ``(N,)``.
+    """One-hot class targets `(N, 1, C)` as `float32` from class indices `(N,)`.
 
-    The singleton bin axis lines up with a scalar model's ``(B, 1, C)`` output in the
+    The singleton bin axis lines up with a scalar model's `(B, 1, C)` output in the
     cross-entropy path; it is the stored and in-memory categorical target layout.
 
     Raises:
-        ValueError: ``labels`` is not 1-D or holds an index outside ``[0, num_classes)``.
+        ValueError: `labels` is not 1-D or holds an index outside `[0, num_classes)`.
     """
     indices = np.asarray(labels, dtype=np.int64)
     if indices.ndim != 1:

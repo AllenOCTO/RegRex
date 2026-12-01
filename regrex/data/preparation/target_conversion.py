@@ -2,8 +2,8 @@
 
 Table parsing used by table preparation. It reads nothing, splits nothing and
 knows no store or Lightning; diagnostics name rows through a caller-supplied
-:data:`~regrex.data.preparation.table_source.RowLabel`. Target-space transformations of stored signal
-(:mod:`regrex.data.targets.target_transforms`, :mod:`regrex.data.targets.target_processing`) are a different
+`RowLabel`. Target-space transformations of stored signal
+(`regrex.data.targets.target_transforms`, `regrex.data.targets.target_processing`) are a different
 concern and do not live here.
 """
 
@@ -34,11 +34,11 @@ def continuous_targets(
     label: str,
     row: RowLabel = plain_row,
 ) -> npt.NDArray[np.float32]:
-    """Convert ordered target columns to finite ``float32`` ``(N, C)``; negative and zero values are valid.
+    """Convert ordered target columns to finite `float32` `(N, C)`; negative and zero values are valid.
 
     Raises:
-        ValueError: ``columns`` is empty, or a cell is missing, non-numeric, NaN, infinite or
-            overflows ``float32``. The message names the first bad row and column.
+        ValueError: `columns` is empty, or a cell is missing, non-numeric, NaN, infinite or
+            overflows `float32`. The message names the first bad row and column.
     """
     if not columns:
         _fail(ValueError, f"{label}: target columns must be non-empty.")
@@ -69,9 +69,9 @@ def categorical_labels(
     label: str,
     row: RowLabel = plain_row,
 ) -> tuple[npt.NDArray[np.int64], list[str]]:
-    """Resolve the class order and convert a label column to class indices ``(N,)``.
+    """Resolve the class order and convert a label column to class indices `(N,)`.
 
-    ``class_order=None`` resolves the sorted distinct labels (the named default of the
+    `class_order=None` resolves the sorted distinct labels (the named default of the
     classification datamodule); a supplied order is kept exactly, including a non-alphabetical one.
 
     Raises:

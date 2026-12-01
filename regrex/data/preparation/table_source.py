@@ -1,13 +1,13 @@
 """Lossless reading of supervised sequence tables and literal column parsing.
 
 This is the lowest layer of table handling: it knows CSV/TSV structure, source identity and row
-locations, but nothing about DNA, targets, splits or stores. :func:`read_table` fingerprints and
+locations, but nothing about DNA, targets, splits or stores. `read_table()` fingerprints and
 parses the same bytes, rejects NUL bytes before the parser could truncate a field, rejects
 repeated header names before pandas renames them, and rejects records whose width differs from
-the header before pandas could turn a field into an index. The returned :class:`TableSource` is a
+the header before pandas could turn a field into an index. The returned `TableSource` is a
 parsed snapshot: its frame is borrowed read-only by every consumer, and its content digest lets
-preparation detect a frame that was modified after reading. :func:`integer_column` and
-:func:`float_column` parse single scalar columns under the stored contract and are shared by
+preparation detect a frame that was modified after reading. `integer_column()` and
+`float_column()` parse single scalar columns under the stored contract and are shared by
 assay checks and export annotations.
 """
 
@@ -84,11 +84,11 @@ class TableSource:
         sha256: SHA-256 of its bytes.
         n_bytes: Its size.
         delimiter: The field delimiter used.
-        frame: One row per data record, all columns ``str``; the index is a ``RangeIndex``.
-            Borrowed read-only by every consumer; see :meth:`check_unchanged`.
+        frame: One row per data record, all columns `str`; the index is a `RangeIndex`.
+            Borrowed read-only by every consumer; see `check_unchanged()`.
         lines: 1-based file line on which each data record starts, so a quoted multi-line record
             is still named by its first line.
-        frame_digest: Content digest of ``frame`` at read time (:func:`frame_digest`).
+        frame_digest: Content digest of `frame` at read time (`frame_digest()`).
     """
 
     path: Path
@@ -100,7 +100,7 @@ class TableSource:
     frame_digest: str
 
     def check_unchanged(self) -> None:
-        """Fail unless ``frame`` still holds exactly the values parsed from the file.
+        """Fail unless `frame` still holds exactly the values parsed from the file.
 
         Consumers borrow the frame read-only. A caller that edits it and then prepares or exports
         it would otherwise get provenance naming the file and its SHA-256 for values that are not in
@@ -147,8 +147,8 @@ def _scan_records(
     """Header, start line of each non-empty data record, the first NUL-bearing field and the first bad width.
 
     Blank lines are skipped as pandas skips them, so record positions match frame rows. The
-    returned NUL location is ``(record_index, line, column_name)`` with ``record_index=-1`` for
-    the header; the width location is ``(record_index, line, n_fields)`` for the first data record
+    returned NUL location is `(record_index, line, column_name)` with `record_index=-1` for
+    the header; the width location is `(record_index, line, n_fields)` for the first data record
     whose field count differs from the header's.
     """
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
@@ -182,14 +182,14 @@ def read_table(path: str | Path, *, delimiter: str | None = None) -> TableSource
     bytes are decoded as UTF-8 and parsed, so the recorded identity is exactly what was read. NUL
     bytes and repeated header names are rejected before parsing: the pandas C parser would
     otherwise silently truncate a field at a NUL and rename repeated columns. Blank lines are
-    skipped; empty fields stay ``""`` and literal text such as ``"NA"`` or ``"None"`` stays text.
+    skipped; empty fields stay `""` and literal text such as `"NA"` or `"None"` stays text.
 
     Args:
-        path: The table. ``.tsv``/``.tab`` files default to a tab delimiter, others to a comma.
+        path: The table. `.tsv`/`.tab` files default to a tab delimiter, others to a comma.
         delimiter: Explicit single-character field delimiter.
 
     Raises:
-        FileNotFoundError: ``path`` is not a file.
+        FileNotFoundError: `path` is not a file.
         ValueError: The bytes are not UTF-8, a field holds a NUL byte, the header is empty or
             repeats a name, or the table has no data rows. Messages name the row, file line and
             column where relevant.
@@ -240,7 +240,7 @@ def read_table(path: str | Path, *, delimiter: str | None = None) -> TableSource
 
 
 def require_columns(source: TableSource, columns: Mapping[str, str | None]) -> None:
-    """Check that every declared ``{role: column}`` exists once, and that no column serves two roles.
+    """Check that every declared `{role: column}` exists once, and that no column serves two roles.
 
     Raises:
         ValueError: A declared column is missing (the message lists the table's columns) or is

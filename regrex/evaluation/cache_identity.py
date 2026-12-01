@@ -257,10 +257,10 @@ def _target_view_identity(dataset: object) -> dict[str, object]:
     The prediction cache stores the dataset's raw targets, so a changed target view or space must
     invalidate it: a rebuilt store with different transform parameters, or one read from a
     different array, produces different cached targets. This adds the target-processing pipeline
-    ``.fingerprint`` (the recorded stored-target provenance) and the target array name.
+    `.fingerprint` (the recorded stored-target provenance) and the target array name.
 
     A published derived array carries the authoritative fingerprint as an attr but need not
-    carry the legacy Borzoi ``track_*`` params, so that attr is read first and only legacy
+    carry the legacy Borzoi `track_*` params, so that attr is read first and only legacy
     squashed source arrays fall back to reconstructing the fingerprint from their params.
 
     Both keys are omitted when neither is available -- a legacy or untransformed store whose
@@ -291,7 +291,7 @@ def _annotation_identity(dataset: object) -> dict[str, object]:
     """Content identity of the sequence/tracks annotations the dataset actually read.
 
     The sequence annotation determines split membership and the padding-derived masks; its
-    ``is_specific`` variable, when the filter is enabled, determines which rows are selected.
+    `is_specific` variable, when the filter is enabled, determines which rows are selected.
     Both therefore change what a cache holds and must be part of its identity. A verified
     annotation contributes its registered logical digest. With verification disabled, it is
     digested from what is on disk and marked unverified. Only content -- rows, digest, axis, and
@@ -343,7 +343,7 @@ def build_prediction_cache_identity(
 
     Args:
         model: Loaded model whose exact state will be fingerprinted.
-        model_reference: Manifest model reference used to load ``model``, if known.
+        model_reference: Manifest model reference used to load `model`, if known.
         data_config: Fully resolved data-module configuration.
 
     Returns:

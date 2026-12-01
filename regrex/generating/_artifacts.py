@@ -2,8 +2,8 @@
 
 These are the run's required outputs, so a failure here is raised rather than
 swallowed: a design whose files did not reach disk has not been produced. Optional
-W&B reporting lives in :mod:`regrex.generating._reporting`, and the durable record
-with its readback stays in :mod:`regrex.generating._record`.
+W&B reporting lives in `regrex.generating._reporting`, and the durable record
+with its readback stays in `regrex.generating._record`.
 """
 
 from __future__ import annotations
@@ -29,9 +29,9 @@ logger = setup_logger(__name__)
 class RunOutputContext:
     """What the writers need about a run beyond its results.
 
-    ``per_model_track_names`` holds one list per oracle, in oracle order;
-    ``qualified_track_names`` is the same, with a name two oracles both predict
-    prefixed by the oracle it came from. ``log_all_predictions`` asks the FASTA for
+    `per_model_track_names` holds one list per oracle, in oracle order;
+    `qualified_track_names` is the same, with a name two oracles both predict
+    prefixed by the oracle it came from. `log_all_predictions` asks the FASTA for
     every track the models predict, not only the ones the run designed for.
     """
 
@@ -46,7 +46,7 @@ def aggregate_target_metadata(target_metadata: list[dict]) -> dict:
 
     Concatenates biological names, prediction positions and signal values
     across models. Original oracle indices remain in each model's metadata;
-    differing policies are reported as ``mixed``.
+    differing policies are reported as `mixed`.
 
     Returns:
         Combined reporting metadata with prediction_indices in the concatenated
@@ -154,10 +154,10 @@ def save_optimization_trajectories(history: object, *, output_path: Path) -> lis
 def save_sequences(results: dict[str, Any], context: RunOutputContext) -> dict[str, Any]:
     """Save designed sequences to simple text files.
 
-    Candidate files are named for how they are ordered: ``designed_sequence_rank{i}.txt``
-    only when ``results["candidate_order"]`` is :data:`CANDIDATE_ORDER_RANK`, and
-    ``designed_sequence_sample{i}.txt`` otherwise. A single candidate keeps the plain
-    ``designed_sequence.txt`` name.
+    Candidate files are named for how they are ordered: `designed_sequence_rank{i}.txt`
+    only when `results["candidate_order"]` is `CANDIDATE_ORDER_RANK`, and
+    `designed_sequence_sample{i}.txt` otherwise. A single candidate keeps the plain
+    `designed_sequence.txt` name.
 
     Args:
         results: Results dictionary from generate()

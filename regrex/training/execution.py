@@ -1,7 +1,7 @@
-"""Execute a :class:`~regrex.training.composition.TrainingComposition` on the core training path.
+"""Execute a `TrainingComposition` on the core training path.
 
-:func:`execute` builds (or takes) the caller's model, trains it with :func:`regrex.train.fit`,
-the same path as ``python -m regrex.train``, restores the selected best checkpoint into it and
+`execute()` builds (or takes) the caller's model, trains it with `regrex.train.fit()`,
+the same path as `python -m regrex.train`, restores the selected best checkpoint into it and
 describes the Model by that checkpoint from then on (a borrowed module stays borrowed).
 Execution checks the composition could not perform are enforced here: built-model facts are
 bound again, each target and prediction obligation is checked on every batch, and an
@@ -83,7 +83,7 @@ _STRAND_PAIRING_RULE = "requires.augment.reverse_complement"
 
 @dataclass(frozen=True)
 class TrainingRun:
-    """What :func:`execute` did: the trained module (holding the best weights) and the run's records."""
+    """What `execute()` did: the trained module (holding the best weights) and the run's records."""
 
     composition: TrainingComposition  # frozen for replay before training
     network: BaseModel
@@ -180,7 +180,7 @@ def execute(composition: TrainingComposition) -> TrainingRun:
 
 
 def _checkpoint_dir(cfg: Any) -> Path:
-    """Where the ``model_checkpoint`` callback writes; selecting the best weights needs it."""
+    """Where the `model_checkpoint` callback writes; selecting the best weights needs it."""
     dirpath = OmegaConf.select(cfg, "callbacks.model_checkpoint.dirpath")
     if not dirpath:
         raise _config_error(
@@ -260,7 +260,7 @@ class _BatchContract(L.Callback):
 
     Batch checks run at batch start, before the batch reaches the loss, an optimizer step or a
     metric. Target checks apply to the supervised bins under the loss's effective mask (an
-    explicit ``target_mask``, else the ``content_mask``); excluded bins carry placeholder values
+    explicit `target_mask`, else the `content_mask`); excluded bins carry placeholder values
     that neither the loss nor the metrics read.
     """
 
@@ -340,7 +340,7 @@ def _species_datasets(dataset: Any) -> list[Any]:
 
 
 def _require_bound_targets(model: BaseModel, dataset: Any, split: str) -> None:
-    """Re-evaluate ``binding.target_names`` on a loaded split: its track axis is the model's names, in order.
+    """Re-evaluate `binding.target_names` on a loaded split: its track axis is the model's names, in order.
 
     The composition bound the model to the Data's tracks as captured at construction; the
     loaded store is authoritative for the columns the loss and metrics see. A store whose
@@ -361,7 +361,7 @@ def _require_bound_targets(model: BaseModel, dataset: Any, split: str) -> None:
 
 
 def _effective_targets(batch: dict[str, torch.Tensor], model: BaseModel) -> tuple[torch.Tensor, torch.Tensor]:
-    """Crop targets ``(B, output_bins, C)`` and resolve their mask exactly as the core loss does."""
+    """Crop targets `(B, output_bins, C)` and resolve their mask exactly as the core loss does."""
     return prepare_targets(
         batch["target"],
         batch.get("target_mask"),

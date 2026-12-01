@@ -4,16 +4,16 @@ Runs model benchmarking / evaluation using a config-driven manifest.
 Computes the same metrics used during training, writes tidy result tables,
 and optionally logs to W&B.
 
-A single manifest may mix both modes; each entry's ``entry_type`` selects its
-pipeline (defaulting to ``stage1`` when omitted):
+A single manifest may mix both modes; each entry's `entry_type` selects its
+pipeline (defaulting to `stage1` when omitted):
 
-- **Stage 1** (``entry_type: stage1``): model × dataset × split benchmarking using
-  :class:`~regrex.evaluation.manifest.EvalEntry`.
-- **Validated-enhancer** (``entry_type: validated_enhancer_eval``): rank-based
+- **Stage 1** (`entry_type: stage1`): model × dataset × split benchmarking using
+  [`EvalEntry`][regrex.evaluation.manifest.EvalEntry].
+- **Validated-enhancer** (`entry_type: validated_enhancer_eval`): rank-based
   metrics on validated natural enhancer sequences using
-  :class:`~regrex.evaluation.manifest.ValidatedEnhancerEntry`.
+  [`ValidatedEnhancerEntry`][regrex.evaluation.manifest.ValidatedEnhancerEntry].
 
-Usage::
+Usage:
 
     uv run python regrex/evaluate.py
     uv run python regrex/evaluate.py eval=example device=cuda:0
@@ -39,7 +39,7 @@ load_dotenv()
 
 
 def _build_manifest(cfg: DictConfig) -> EvaluationManifest:
-    """Build the unified manifest; entries dispatch per-entry on ``entry_type``."""
+    """Build the unified manifest; entries dispatch per-entry on `entry_type`."""
     return EvaluationManifest.from_config(cfg.eval)
 
 
@@ -48,7 +48,7 @@ def main(cfg: DictConfig) -> None:
     """Run evaluation from Hydra config.
 
     Reads the eval config into a unified manifest, runs it through the single
-    :func:`run_evaluation` entry point, then writes the artifacts for whichever
+    `run_evaluation()` entry point, then writes the artifacts for whichever
     evaluation modes the manifest's entries requested.
     """
     torch.manual_seed(cfg.get("seed", 42))

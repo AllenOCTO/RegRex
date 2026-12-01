@@ -1,12 +1,12 @@
 """Compose a generation run from explicit arguments.
 
-The settings block a run is recorded with lives in :mod:`regrex.generating._settings`,
+The settings block a run is recorded with lives in `regrex.generating._settings`,
 which the generator writes from either path; this module only composes the run.
 
 The Python API supplies its own oracle and starting sequence, so nothing is
-inherited from a ``generator/`` preset: a preset the caller never named would
-otherwise decide scientific settings such as ``sparsity_mode`` for them. Method
-defaults are composed separately from ``generator/method/``. Named objectives and losses go through the same config locator the CLI uses.
+inherited from a `generator/` preset: a preset the caller never named would
+otherwise decide scientific settings such as `sparsity_mode` for them. Method
+defaults are composed separately from `generator/method/`. Named objectives and losses go through the same config locator the CLI uses.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def resolve_preset(group: str, name: str, *, context: _ConfigContext | None = No
     """Instantiate one named option of a config *group*.
 
     Uses the generation config's own composition, so a Python caller and the CLI
-    resolve ``generation_objective=composite_specificity`` identically.
+    resolve `generation_objective=composite_specificity` identically.
 
     Raises:
         ValueError: If *group* has no declared path, or *name* is not one of its
@@ -94,7 +94,7 @@ def resolve_objective(
 
 
 def resolve_loss(loss: str | object | None, *, context: _ConfigContext | None = None) -> object | None:
-    """Return a Ledidi loss, resolving a ``loss/`` preset name."""
+    """Return a Ledidi loss, resolving a `loss/` preset name."""
     if loss is None or not isinstance(loss, str):
         return loss
     return resolve_preset("loss", loss, context=context)
@@ -112,7 +112,7 @@ def build_target_config(
 ) -> dict[str, Any]:
     """Build the oracle's target configuration from explicitly named tracks.
 
-    ``"all"`` makes every other oracle track compete; ``"none"`` selects only
+    `"all"` makes every other oracle track compete; `"none"` selects only
     on-targets. An explicit list selects exactly those competitors. Unlisted
     outputs are excluded from the objective and its prediction axis.
 
@@ -181,10 +181,10 @@ def build_target_configs(
     the order the caller gave them.
 
     Every oracle must predict at least one on-target track. The engine requires a
-    non-empty ``target_names`` per oracle, and an oracle contributing only
+    non-empty `target_names` per oracle, and an oracle contributing only
     off-targets would otherwise be a silent scientific choice made here.
 
-    A listed ``off_target`` is resolved once, against every track the oracles
+    A listed `off_target` is resolved once, against every track the oracles
     predict together, then narrowed to the names each oracle predicts.
 
     Raises:
@@ -239,7 +239,7 @@ def build_method_params(
 ) -> dict[str, Any]:
     """Build the selected method's parameters from the common design arguments.
 
-    ``design_window`` is inclusive on both ends and names the region that may be
+    `design_window` is inclusive on both ends and names the region that may be
     edited; the method records its complement as the positions it freezes. Each
     method's adapter owns its defaults and refusals.
 
@@ -283,14 +283,14 @@ def generation_config(
 ) -> dict[str, Any]:
     """Return the replayable record of what this run was composed from.
 
-    ``stated`` keeps the arguments as the caller gave them, for the pieces the
+    `stated` keeps the arguments as the caller gave them, for the pieces the
     composed values cannot be read back into: a loss preset becomes a live
     module, which a record stores as a type descriptor, and a design window
     becomes the complementary frozen mask. Recording what was said is what makes
     the settings replayable.
 
-    ``model_context`` is the canonical settings block from :func:`composed_settings`,
-    stored under :data:`SETTINGS_KEY` — the same place and the same shape a CLI run
+    `model_context` is the canonical settings block from `composed_settings()`,
+    stored under `SETTINGS_KEY` — the same place and the same shape a CLI run
     records, so one reader describes a run from either path.
     """
     from regrex.generating.edit_policy import validate_edit_budget
@@ -318,7 +318,7 @@ def composed_preview(config: Mapping[str, Any]) -> DictConfig:
 
     Canonicalised first, as the run record canonicalises it: a composed run
     holds live objects such as loss modules, which a config node rejects and
-    whose ``repr`` would embed a memory address. A preview therefore shows the
+    whose `repr` would embed a memory address. A preview therefore shows the
     same descriptors the record will store, not something only it can read.
     """
     from regrex.generating._record import canonical_config
