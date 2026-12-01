@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+
+{% block outdated %}
+  You are not viewing the current stable release. Development documentation is
+  unstable, and historical documentation may describe older APIs.
+  <a href="{{ '../' ~ base_url }}">
+    <strong>Open the stable documentation.</strong>
+  </a>
+{% endblock %}
+
+{% block libs %}
+  {{ super() }}
+  {#- Interface badge data from `extra.interface_badges` in mkdocs.yml. -#}
+  <script id="interface-badges" type="application/json">
+    {{- config.extra.interface_badges | default({}, true) | tojson -}}
+  </script>
+{% endblock %}
+
+{% block site_nav %}
+  {{ super() }}
+  {#- `toc.integrate` draws a page's table of contents inside its sidebar entry. Pages left
+      out of `nav` (the generated API symbol pages) have no entry, so give them the standard
+      right-hand table of contents instead. -#}
+  {%- set toc = page.toc -%}
+  {%- if toc and (toc | first).level == 1 -%}
+    {%- set toc = (toc | first).children -%}
+  {%- endif -%}
+  {% if "toc.integrate" in features and toc and page not in nav.pages %}
+    <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc">
+      <div class="md-sidebar__scrollwrap">
+        <div class="md-sidebar__inner">
+          {% include "partials/toc.html" %}
+        </div>
+      </div>
+    </div>
+  {% endif %}
+{% endblock %}
