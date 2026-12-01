@@ -1675,18 +1675,22 @@ class TestRunVariantEffects:
         pngs = list(tmp_path.glob("variant_effects_top1_*.png"))
         assert len(pngs) >= 1
 
-    def test_top_hit_plot_spans_the_window_for_a_scalar_model(
-        self, conv_model, tmp_path, fasta_path, gwas_tsv, monkeypatch
+    @pytest.mark.parametrize("geometry", ["scalar", "profile"])
+    def test_top_hit_plot_bins_follow_the_declared_geometry(
+        self, conv_model, tmp_path, fasta_path, gwas_tsv, monkeypatch, geometry
     ):
         from regrex.interpretation.genomic import visualization
+        from regrex.models.base import ModelConstraints
 
+        monkeypatch.setattr(conv_model, "constraints", ModelConstraints(geometry), raising=False)
         calls = []
         plot = visualization.plot_variant_effect
         monkeypatch.setattr(visualization, "plot_variant_effect", lambda **kw: calls.append(kw) or plot(**kw))
         run_variant_effects(conv_model, self._make_cfg(tmp_path, fasta_path, gwas_tsv), tmp_path)
         assert calls
-        for kw in calls:  # one pooled bin covers the model's whole input window
-            assert len(kw["wt_bins"]) * kw["bin_size"] == kw["window_end"] - kw["window_start"]
+        for kw in calls:  # a pooled scalar spans the input window; a one-bin profile keeps its bin size
+            window = kw["window_end"] - kw["window_start"]
+            assert kw["bin_size"] == (window if geometry == "scalar" else conv_model.bin_size)
 
     def test_output_has_delta_column(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)

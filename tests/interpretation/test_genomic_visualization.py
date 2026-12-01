@@ -86,6 +86,25 @@ def test_variant_effect_tracks_are_centred_in_a_cropped_window() -> None:
     visualization.plt.close(fig)
 
 
+def test_variant_effect_bins_follow_the_model_bin_grid() -> None:
+    # 2,048 bp as sixteen 128 bp bins, seven kept: the model crops bins 4-10 (512-1408 bp), so the
+    # first centre is 576 bp in, not the 640 bp a base-pair crop would give.
+    fig = visualization.plot_variant_effect(
+        chrom="chr1",
+        window_start=0,
+        window_end=2048,
+        var_pos=1024,
+        ref_base="A",
+        alt_allele="G",
+        wt_bins=np.zeros(7),
+        alt_bins=np.zeros(7),
+        bin_size=128,
+        dpi=60,
+    )
+    assert fig.axes[0].lines[0].get_xdata()[0] == 576
+    visualization.plt.close(fig)
+
+
 def test_variant_effect_rejects_bins_wider_than_the_window() -> None:
     with pytest.raises(ValueError, match="do not fit"):
         _variant_figure(window_end=1030)

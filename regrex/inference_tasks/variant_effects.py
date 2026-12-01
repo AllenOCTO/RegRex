@@ -10,7 +10,7 @@ from omegaconf import DictConfig
 from tqdm import tqdm
 
 from regrex.inference_tasks._common import sanitize_track_name
-from regrex.models.base import BaseModel
+from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -556,6 +556,7 @@ def _plot_top_hits(
     plot_variant_effect,
 ) -> None:
     """Generate top-N annotated WT vs ALT plots for one track."""
+    output_geometry = model_output_geometry(model)
     top_rows = result_df.reindex(result_df[delta_col].abs().nlargest(plot_top_n).index)
     logger.info(f"Generating top-{plot_top_n} hit plots for {tname}")
 
@@ -595,7 +596,7 @@ def _plot_top_hits(
 
         n_input_bins = input_length // model_bin_size
         # A pooled scalar output summarises the whole input, so its one bin spans the window.
-        track_bin_size = input_length if len(wt_bins) == 1 else model_bin_size
+        track_bin_size = input_length if output_geometry == "scalar" else model_bin_size
 
         # Genomic annotations
         genes = load_genes_from_gtf(ve_cfg.gtf_file, chrom, window_start, window_end) if ve_cfg.get("gtf_file") else []

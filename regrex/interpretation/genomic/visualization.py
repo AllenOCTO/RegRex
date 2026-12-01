@@ -703,17 +703,17 @@ def plot_variant_effect(
     """
     delta_bins = alt_bins - wt_bins
     n_bins = len(wt_bins)
-    # The output bins cover the centre of the input window: models such as Enformer crop the same
-    # number of base pairs from both ends.
-    uncovered = (window_end - window_start) - n_bins * bin_size
-    if uncovered < 0:
+    # The output bins cover the centre of the input window, cropped on the bin grid as models such
+    # as Enformer crop their binned output.
+    if n_bins * bin_size > window_end - window_start:
         msg = (
             f"{n_bins} output bins of {bin_size} bp do not fit in the {window_end - window_start:,} bp window "
             f"{chrom}:{window_start}-{window_end}; pass the model's output bin size and the input window it predicted from."
         )
         logger.error(msg)
         raise ValueError(msg)
-    bin_centers = window_start + uncovered / 2 + (np.arange(n_bins) + 0.5) * bin_size
+    crop_start, _ = center_crop_bins_to_bp(window_end - window_start, bin_size, n_bins)
+    bin_centers = window_start + crop_start + (np.arange(n_bins) + 0.5) * bin_size
     var_genomic = window_start + var_pos  # genomic coordinate of variant
     _model_bin_size = model_bin_size if model_bin_size is not None else bin_size
 
