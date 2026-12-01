@@ -6,6 +6,7 @@ joined up rather than only in isolation. The oracle is random, so these tests
 assert about bookkeeping and never about a sequence being good.
 """
 
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -269,6 +270,14 @@ def test_every_candidate_carries_its_runs_settings(sweep):
     assert len(table) == 12
     assert "config.seed" in table.columns
     assert table["config.seed"].notna().all()
+
+
+def test_the_collection_table_is_built_without_fragmenting(sweep):
+    """Every flattened setting becomes a column; adding them one at a time warned in notebooks."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.PerformanceWarning)
+        table = sweep.candidates
+    assert table.columns.is_unique
 
 
 def test_the_whole_sweep_becomes_one_container(sweep, oracle):

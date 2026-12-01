@@ -114,6 +114,19 @@ card = generate_model_card(checkpoint_path, REPO_ID, description=DESCRIPTION, ta
 display(Markdown(card))
 
 # %% [markdown]
+# ## Check what will be uploaded
+#
+# The checkpoint file goes to the Hub unchanged. Besides the weights it holds the full resolved
+# run config and a provenance record: package versions and git commit, the seed, the hardware
+# settings, and the identity of the training data, including the **local path** of the dataset
+# store. Anyone who can read the repository can read these. Look at them before you push, and
+# keep the repository private if a path or setting should not be shared.
+
+# %%
+provenance = rr.Model.from_checkpoint(checkpoint_path).provenance
+{key: provenance[key] for key in ("data", "versions", "seed")}
+
+# %% [markdown]
 # ## Push to the Hub
 #
 # `push_to_hub` creates the repository if it does not exist, uploads the checkpoint and writes the

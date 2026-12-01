@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from regrex.interpretation import load_target_metadata
 from regrex.models import load_model
 from regrex.plotting import plot_grouped_bars
 from regrex.utils.fill_strategies import FillConfig
@@ -44,7 +45,7 @@ logger = setup_logger("inference_fill_strategies")
 
 # %%
 DESIGN_LENGTH = 2048  # bp of "real" insert (< model.input_length)
-TRACKS = [4675, 5110, 4799]  # a few Enformer human tracks to inspect
+TRACKS = [4675, 5110, 4799]  # Enformer human CAGE tracks: universal reference RNA, GM12878, keratinocyte
 SPECIES = "human"
 SEED = 0
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
@@ -104,13 +105,15 @@ for strategy in STRATEGIES:
 # context is filled.
 
 # %%
-table = pd.DataFrame({strategy: signals[strategy] for strategy in STRATEGIES}, index=[f"track {t}" for t in TRACKS])
+descriptions = load_target_metadata(SPECIES).set_index("index").loc[TRACKS, "description"]
+labels = descriptions.str.removeprefix("CAGE:").str.rstrip(" ,_").str.wrap(24)  # readable tick labels
+table = pd.DataFrame({strategy: signals[strategy] for strategy in STRATEGIES}, index=labels.tolist())
 fig = plot_grouped_bars(
     table,
     ylabel="predicted signal (insert mean)",
     legend_title="fill",
     title=f"Fill-strategy effect on a {DESIGN_LENGTH} bp insert",
-    figsize=(5, 2.8),
+    figsize=(7.2, 3.2),
 )
 plt.show()
 

@@ -111,8 +111,9 @@ logger.info(f"Predictions shape: {predictions_np.shape}")
 # ## Compute attribution scores
 
 # %%
-TARGET_IDX = 0  # first track (DNASE:GM12878 for pretrained Enformer)
-logger.info(f"Computing saliency attribution for track {TARGET_IDX}")
+TARGET_IDX = 0  # first human track of pretrained Enformer
+TARGET_NAME = model.target_names["human"][TARGET_IDX]
+logger.info(f"Computing saliency attribution for track {TARGET_IDX}: {TARGET_NAME}")
 
 scores, _ = contribution_scores(
     model,
@@ -291,7 +292,7 @@ plot_genomic_region(
     phylop_scores=phylop_scores,
     viz_cfg=viz_cfg,
     output_dir=OUTPUT_DIR,
-    cell_type="Simulated",
+    cell_type="Synthetic sequence",
     enhancers=None,
     ccre_tracks=None,
     bin_size=BIN_SIZE,
@@ -305,12 +306,16 @@ logger.info(f"Saved genomic region plot to {OUTPUT_DIR / 'genomic_region_simulat
 # renders WT, ALT, and Δ = ALT − WT tracks in one figure.
 #
 # We simulate a SNP by substituting one base near the sequence centre and
-# running a second forward pass.
+# running a second forward pass. The reference base is read from the sequence,
+# and the alternative is the next base in A, C, G, T order.
+#
+# Pass the full input window with the model's `bin_size`: the function centres
+# the output bins in that window, matching Enformer's crop of the input edges.
 
 # %%
 SNP_OFFSET = INPUT_LENGTH // 2  # position within the input window
-REF_BASE = "C"
-ALT_BASE = "T"
+REF_BASE = seq_str[SNP_OFFSET]
+ALT_BASE = "ACGT"[("ACGT".index(REF_BASE) + 1) % 4]
 
 seq_str_alt = seq_str[:SNP_OFFSET] + ALT_BASE + seq_str[SNP_OFFSET + 1 :]
 alt_data = SequenceData(

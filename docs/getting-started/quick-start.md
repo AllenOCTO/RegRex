@@ -44,7 +44,7 @@ training from scratch are listed [below](#available-models).
 ### Load two real sequences
 
 **Try it yourself!** This example predicts CAGE activity around two human promoters,
-**HBE1** and **ACTB**, for **K562** and **HepG2**. It uses one CUDA GPU, downloads
+**HBE1** and **ACTB**, for **K562** and **HepG2**. It uses a CUDA GPU when one is available and the CPU otherwise, downloads
 pretrained weights on first use, and caches a checksum-verified hg38 sequence file under 1 MB.
 The [input bundle](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/README.md)
 records sources and licences. No training or W&B setup is required.
@@ -63,8 +63,8 @@ With the imports and input above, this is the path from checkpoint to figure:
 
 `load_model` returns an evaluation-mode model. `SequenceData` handles DNA encoding
 and device placement; `inference_mode` avoids storing gradients. Select Enformer's
-`human` head, then its K562 and HepG2 CAGE tracks (4828 and 5109, FANTOM5 libraries
-`CNhs11250` and `CNhs12328`). The [runnable notebook](../generated/tutorials/api_quick_start.ipynb)
+`human` head, then its K562 and HepG2 CAGE tracks by their FANTOM5 library identifiers
+`CNhs11250` and `CNhs12328` (tracks 4828 and 5109). The [runnable notebook](../generated/tutorials/api_quick_start.ipynb)
 checks those identities, the output shape and the expected cell-type pattern at each promoter.
 
 ![Two stacked tracks showing pretrained Enformer CAGE predictions for K562 and HepG2 across the HBE1 window, with a shared vertical scale](../assets/quick-start-hbe1.png)

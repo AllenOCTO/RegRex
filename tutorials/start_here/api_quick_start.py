@@ -26,12 +26,14 @@
 # cell types show a strong peak at its TSS, within fivefold of each other. These ratios
 # describe this checkpoint on these sequences; they are not thresholds every model must meet.
 #
-# **Requirements:** install RegRex first. This example uses one CUDA GPU and network
-# access for public model weights and a checksum-verified sequence file under 1 MB.
-# Tested on an NVIDIA H200: about one minute with cached downloads and 6.5 GB peak
-# GPU tensor allocation for the two sequences in one batch; total device memory use
-# also includes runtime overhead. Smaller GPUs have not been verified for this example;
-# to halve the peak, predict the two rows of `loci` one at a time.
+# **Requirements:** install RegRex first. This example needs network access for public
+# model weights and a checksum-verified sequence file under 1 MB. It uses a CUDA GPU when
+# one is available and the CPU otherwise. Tested on an NVIDIA H200: about one minute with
+# cached downloads and 6.5 GB peak GPU tensor allocation for the two sequences in one
+# batch; total device memory use also includes runtime overhead. On a CPU the prediction
+# took 15 seconds on a 48-core server, longer on a laptop, and about 6 GB of memory.
+# Smaller GPUs have not been verified for this example; to halve the peak, predict the
+# two rows of `loci` one at a time.
 # Model loading is separate from prediction and may take longer on the first run.
 # The tracks are predictions, not experimental measurements. The HBE1 window overlaps
 # Enformer's training regions and the ACTB window its validation regions, so this is an
@@ -70,6 +72,7 @@ import pooch
 import torch
 
 from regrex.data import SequenceData
+from regrex.interpretation import load_target_metadata
 from regrex.models import load_model
 from regrex.plotting import plot_tracks
 
@@ -85,8 +88,11 @@ loci = pd.read_csv(path, sep="\t", index_col="name").loc[["HBE1", "ACTB"]]
 #
 # `load_model` returns an evaluation-mode model; `SequenceData` handles encoding and
 # device placement for both sequences at once. Enformer has separate species heads, so
-# pass `species="human"` before selecting its K562 and HepG2 CAGE tracks (indices 4828
-# and 5109). `inference_mode` avoids storing gradients for this forward pass.
+# pass `species="human"`. Its 5,313 human tracks are listed by `load_target_metadata`;
+# we select the K562 and HepG2 CAGE tracks by their FANTOM5 library identifiers, because
+# descriptions alone need not be unique. `search_targets(r"^CAGE:.*K562")` finds the
+# candidates for another cell type. `inference_mode` avoids storing gradients for this
+# forward pass.
 #
 # The horizontal axis is the output-bin index, **not a genomic coordinate**. Each bin
 # spans 128 bp; the 896 output bins cover the central 114,688 bp of the input, so the
@@ -101,11 +107,14 @@ loci = pd.read_csv(path, sep="\t", index_col="name").loc[["HBE1", "ACTB"]]
 
 # %%
 # --8<-- [start:prediction]
-model = load_model("enformer-pretrained", device="cuda")
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model = load_model("enformer-pretrained", device=device)
+targets = load_target_metadata("human").set_index("identifier")
+tracks = targets.loc[["CNhs11250", "CNhs12328"], "index"].tolist()  # K562 and HepG2 CAGE
 sequences = SequenceData.from_model(loci["sequence"].tolist(), model=model)
 with torch.inference_mode():
     prediction = model.forward_onehot(sequences.prepare_onehot(), species="human")
-profiles = prediction[:, :, [4828, 5109]].cpu().numpy()  # (2 promoters, output_bins, 2 cell types)
+profiles = prediction[:, :, tracks].cpu().numpy()  # (2 promoters, output_bins, 2 cell types)
 for name, locus_profiles in zip(loci.index, profiles):
     fig, axes = plot_tracks(
         locus_profiles, ["K562 CAGE", "HepG2 CAGE"], xlabel="Output bin (128 bp)", title=f"{name}: predicted CAGE"
@@ -116,9 +125,9 @@ for name, locus_profiles in zip(loci.index, profiles):
 # %% [markdown]
 # ## Check the result
 #
-# Verify the output dimensions, finite predictions and the precise FANTOM5 libraries
-# behind the selected track indices. Descriptions alone need not be unique. The last
-# checks are the two patterns the figures show for this checkpoint and these inputs. The
+# Verify the output dimensions, finite predictions and the track indices behind the
+# selected FANTOM5 libraries. The last checks are the two patterns the figures show for
+# this checkpoint and these inputs. The
 # TSS sits in the central output bin because each window is centred on it; "at the TSS"
 # below means the largest value within two bins of it. At HBE1 the K562 value at the TSS
 # must exceed the largest HepG2 value anywhere in the window at least tenfold, so a low
@@ -126,10 +135,7 @@ for name, locus_profiles in zip(loci.index, profiles):
 # TSS and lie within fivefold of each other, so a promoter firing in one cell type only fails.
 
 # %%
-from regrex.interpretation import load_target_metadata
-
-metadata = load_target_metadata("human").set_index("index")
-assert metadata.loc[[4828, 5109], "identifier"].tolist() == ["CNhs11250", "CNhs12328"]
+assert tracks == [4828, 5109]
 assert loci["sequence"].str.len().eq(model.input_length).all()
 assert prediction.shape == (2, model.output_bins, len(model.target_names["human"]))
 assert profiles.shape == (2, model.output_bins, 2)
@@ -156,7 +162,7 @@ pd.DataFrame(
 ).round(1)
 
 # %%
-{"peak_gpu_allocated_gb": torch.cuda.max_memory_allocated() / 1e9}
+{"peak_gpu_allocated_gb": torch.cuda.max_memory_allocated() / 1e9 if device == "cuda" else None}
 
 # %% [markdown]
 # The plots compare model predictions across each genomic window, not measured

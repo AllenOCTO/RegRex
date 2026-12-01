@@ -641,12 +641,14 @@ class GenerationCollection:
             return pd.DataFrame()
         frames = []
         for run in self.runs:
-            rows = run.candidates.copy()
-            for column, value in _run_settings(run).items():
-                # Assigned per row: a setting can be a list, which pandas would
-                # otherwise try to spread across the rows.
-                rows[column] = [value] * len(rows)
-            frames.append(rows)
+            settings = _run_settings(run)
+            rows = run.candidates.drop(columns=[column for column in settings if column in run.candidates])
+            # Repeated per row: a setting can be a list, which pandas would otherwise try to spread
+            # across the rows. Joined in one step so the frame is not built column by column.
+            columns = pd.DataFrame(
+                {column: [value] * len(rows) for column, value in settings.items()}, index=rows.index
+            )
+            frames.append(pd.concat([rows, columns], axis=1))
         return pd.concat(frames, ignore_index=True)
 
     def to_sequence_data(self, *, model: Model | BaseModel, include_originals: bool = False) -> SequenceData:

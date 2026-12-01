@@ -27,8 +27,13 @@
 # - The two-path forward contract (`forward` for training, `forward_onehot` for
 #   gradient-based design)
 # - Why `forward_onehot` must be fully differentiable and how to keep it that way
-# - The four required properties every model must expose
-# - How to wire your model into a Hydra config so it trains with `regrex/train.py`
+# - The four required properties every model must expose, and the output geometry
+#   it declares
+# - How to train it with `Training.run`, check held-out predictions and see which
+#   bases it learned to use
+# - How to declare it in YAML so the same recipe runs from the command line
+#
+# **Requirements:** a CPU and about two minutes; no downloads.
 
 # %% [markdown]
 # ## 1. The `BaseModel` contract
@@ -60,6 +65,8 @@
 # input_length       — expected input length in base pairs
 # bin_size           — base pairs per output bin (1 for scalar/GAP models)
 # output_bins        — number of output bins (1 for scalar/GAP models)
+# constraints        — ModelConstraints("scalar") or ModelConstraints("profile"):
+#                      what the output bins mean (see section 3)
 # ```
 
 # %% [markdown]
@@ -115,11 +122,17 @@ print(f"Output: {onehot}")
 #
 # 3. **Output shape** — the linear output `(B, num_tracks)` is unsqueezed to
 #    `(B, 1, num_tracks)` to satisfy the `(B, output_bins, num_tracks)` contract.
+#
+# 4. **Declared output geometry** — a single output bin could be one pooled value
+#    per sequence or a one-bin profile. `constraints = ModelConstraints("scalar")`
+#    says it is pooled, so RegRex selects scalar tasks and losses for it. Training
+#    refuses a one-bin model that does not declare this.
 
 # %%
 import torch.nn as nn
 
 from regrex.models import BaseModel
+from regrex.models.base import ModelConstraints
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
 
@@ -140,6 +153,8 @@ class SimpleCNN(BaseModel):
         num_tracks: Number of output tracks.
         target_names: Names of the output tracks (length must equal num_tracks).
     """
+
+    constraints = ModelConstraints("scalar")  # one pooled prediction per sequence and track
 
     def __init__(
         self,
@@ -360,35 +375,204 @@ torch.testing.assert_close(out_a, out_b)
 print("Both paths agree: OK")
 
 # %% [markdown]
-# ## 7. Wiring into a Hydra config
+# ## 7. Train it with RegRex
 #
-# To train your model with `regrex/train.py` you need three files.  The paths
-# below show where each one lives; create them with the contents shown.
+# The checks above test the contract. Now train `SimpleCNN` through the same
+# `Training` API the built-in models use, on a problem with a known answer: random
+# 512 bp sequences with zero to three copies of the E-box `CACGTG` planted in each.
+# The target is the number of E-boxes in the sequence plus noise, so a model that
+# learns the motif should predict it well on sequences it never saw.
 #
-# **`regrex/models/my_model.py`** — move your class and factory here so Hydra
-# can import them.
+# `Data.from_arrays` takes the integer sequences `(N, L)` and targets
+# `(N, output_bins, C)`, here `(N, 1, 1)`. The `fold` column assigns each sequence
+# to `train`, `val` or `test`, and the track is unstranded (`"."`). `to_zarr`
+# writes the dataset store to disk, which `Training.run` reads from.
+
+# %%
+import tempfile
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+
+import regrex as rr
+from regrex.experiments import Training
+from regrex.plotting import plot_contribution_tracks, plot_measured_predicted
+from regrex.utils.sequence_encoding import seq_to_indices
+
+rng = np.random.default_rng(0)
+NUM_SEQUENCES = 1200
+MOTIF = seq_to_indices("CACGTG")  # E-box, (6,)
+
+seq = rng.integers(0, NUM_BASES, size=(NUM_SEQUENCES, SEQ_LEN))  # (N, L)
+for row in seq:
+    for start in rng.choice(SEQ_LEN - len(MOTIF), size=rng.integers(0, 4), replace=False):
+        row[start : start + len(MOTIF)] = MOTIF
+windows = np.lib.stride_tricks.sliding_window_view(seq, len(MOTIF), axis=1)  # (N, L - 5, 6)
+motif_counts = (windows == MOTIF).all(axis=-1).sum(axis=1)  # (N,), includes chance occurrences
+activity = np.clip(motif_counts + rng.normal(0, 0.3, NUM_SEQUENCES), 0, None).astype(np.float32)
+
+fold = np.repeat(["train", "val", "test"], [900, 150, 150])
+workdir = Path(tempfile.mkdtemp(prefix="regrex-custom-model-"))
+data = rr.Data.from_arrays(
+    seq,
+    activity[:, None, None],  # (N, output_bins=1, C=1)
+    tracks=pd.DataFrame({"track_id": ["ebox_activity"], "strand": ["."]}),
+    sequences=pd.DataFrame({"id": [f"seq_{i}" for i in range(NUM_SEQUENCES)], "fold": fold}),
+    species="human",  # a label for the store; the sequences are synthetic
+    target_metadata={"target": {"kind": "continuous"}},
+    sequence_roles={"fold": "split"},
+    track_roles={"strand": "strand"},
+).to_zarr(workdir / "ebox.zarr")
+pd.Series(fold).value_counts()
+
+# %% [markdown]
+# `Model.from_module` wraps the live module without copying it, so training updates
+# `module` itself, starting from the weights it was built with; seed PyTorch first so
+# they are the same on every run. A borrowed module has no recipe of its own, so
+# `config="default"` names the training setup: AdamW with a linear learning-rate warmup.
+# That warmup
+# lasts 5,000 steps, which suits long runs; this run has about 600, so
+# `scheduler.total_iters=20` shortens it. `mpra_regression` fits one scalar per
+# sequence with a mean-squared-error loss and no reverse-complement augmentation.
+# Training takes about a minute on a CPU.
+
+# %%
+torch.manual_seed(0)  # the initial weights; Training(seed=...) does not re-initialise a borrowed module
+module = SimpleCNN(input_length=SEQ_LEN, num_filters=32, kernel_size=9, num_tracks=1, target_names=["ebox_activity"])
+model = rr.Model.from_module(module)
+training = Training(
+    model=model,
+    data=data.split("fold"),
+    task="mpra_regression",
+    config="default",
+    augment=[],
+    max_epochs=20,
+    batch_size=32,
+    learning_rate=3e-3,
+    num_workers=0,
+    seed=0,
+    output_dir=workdir / "run",
+    overrides=[
+        "trainer.accelerator=cpu",
+        "trainer.precision=32",
+        "trainer.enable_progress_bar=false",
+        "data.pin_memory=false",
+        "scheduler.total_iters=20",
+        "~logger",  # no W&B
+    ],
+)
+result = training.run()
+pd.Series(result.metrics)[["val__loss", "val__corr", "val__ccc"]].round(3)
+
+# %% [markdown]
+# These are the last epoch's validation metrics. Training updated `module` in place,
+# so it now holds the last epoch's weights; the checkpoint with the lowest validation
+# loss is saved separately at `result.best_checkpoint`. The 150 test sequences took
+# no part in training or checkpoint selection. Predict them with `module` and compare
+# with the target.
+
+# %%
+test = fold == "test"
+module.eval()
+with torch.no_grad():
+    predicted = module(torch.from_numpy(seq[test])).squeeze((1, 2)).numpy()  # (150,)
+plot_measured_predicted(
+    activity[test],
+    predicted,
+    xlabel="Target: E-box count plus noise",
+    ylabel="SimpleCNN prediction",
+    title="150 held-out sequences",
+)
+plt.show()
+
+# %% [markdown]
+# The points should rise with the E-box count and lie close to the diagonal, with
+# Pearson r well above 0.5. To see what the model uses, explain one held-out
+# sequence with integrated gradients. `rr.contributions` runs through
+# `forward_onehot`, which is why that path must keep its gradients. The boxes mark
+# the E-boxes in the sequence.
+
+# %%
+row = np.flatnonzero(test)[np.argmax(motif_counts[test])]  # the test sequence with the most E-boxes
+explained = rr.contributions(model, seq[row : row + 1], num_steps=32, seed=0)
+starts = np.flatnonzero((windows[row] == MOTIF).all(axis=-1))
+on_motif = sum(explained.scores[0, 0, s : s + len(MOTIF)].sum() for s in starts) / explained.scores[0, 0].sum()
+logger.info(
+    f"{len(starts)} E-boxes cover {len(starts) * len(MOTIF)} of {SEQ_LEN} bp and get {on_motif:.0%} of the scores"
+)
+
+plot_contribution_tracks(
+    explained.scores[0],  # (C=1, L, 4)
+    seq[row],
+    [f"seq_{row}, ebox_activity"],
+    regions=[(int(s), int(s) + len(MOTIF)) for s in starts],
+    region_labels=["E-box"] * len(starts),
+    figsize=(12, 2.4),
+    title="Integrated gradients for a held-out sequence",
+    xlabel="Position (bp)",
+)
+plt.show()
+
+# %% [markdown]
+# Peaks should fall inside the boxes: the model has found the motif rather than a
+# shortcut. The logged line compares the share of the scores on the E-boxes with
+# the share of the sequence they cover; spread evenly, the two would match.
 #
-# **`conf/model/my_model.yaml`**
+# ## 8. Run the same recipe from YAML and the command line
+#
+# A borrowed module trains only in Python: `training.to_yaml()` refuses it, because
+# nothing could rebuild the module in another process. To export a recipe, declare
+# the model in a config instead. Keep the code in your own project; nothing goes
+# into the RegRex package.
+#
+# **`my_models.py`** — the `SimpleCNN` class above, plus a factory. RegRex builds
+# models from config by calling the `_target_` with the config values and two
+# arguments it injects from the data: `target_names` and `species_list`.
+#
+# ```python
+# def create_simple_cnn(
+#     target_names: list[str], species_list: list[str] | None = None, **params
+# ) -> SimpleCNN:
+#     """Build a SimpleCNN from config; RegRex injects target_names and species_list."""
+#     if species_list is not None and len(species_list) != 1:
+#         msg = f"SimpleCNN has one output head, got species_list={species_list}."
+#         logger.error(msg)
+#         raise ValueError(msg)
+#     return SimpleCNN(num_tracks=len(target_names), target_names=target_names, **params)
+# ```
+#
+# **`configs/model/my_model.yaml`**
 #
 # ```yaml
-# _target_: regrex.models.my_model.create_simple_cnn
-#
-# target_names: null  # injected at runtime from the data module
-#
+# _target_: my_models.create_simple_cnn
+# target_names: null  # injected at runtime from the data
 # input_length: 512
-# num_filters: 64
+# num_filters: 32
 # kernel_size: 9
 # ```
 #
-# **`conf/metrics/my_model.yaml`** — pick the metric set that matches your
-# output type.  For a scalar/GAP model copy `conf/metrics/scalar_regression.yaml`;
-# for a binned model copy `conf/metrics/profile_regression.yaml`.
+# Then declare the model by name and pass the same `config_dirs` to `Training`. Keep
+# the other arguments as above, but give the recipe a new `output_dir`: section 7's
+# directory already holds a finished run's checkpoints.
 #
-# ### Training
-#
-# ```bash
-# uv run python regrex/train.py model=my_model data=<your_data_config> name=my_run
+# ```python
+# model = rr.Model("my_model", config_dirs=["configs"])
+# training = Training(model=model, data=data.split("fold"), task="mpra_regression",
+#                     config_dirs=["configs"], output_dir=workdir / "cli-run", ...)
+# training.to_yaml("recipe.yaml")
 # ```
 #
-# `target_names` is injected automatically from the data module, so you don't
-# need to set it in the YAML.
+# The exported file records the data path, the output directory, the model config and
+# the search path for `configs/`. Replay it from a shell with `my_models.py` importable:
+#
+# ```bash
+# PYTHONPATH=. regrex-train --config-dir . --config-name recipe
+# ```
+#
+# ## Next steps
+#
+# - [Training for peak regression](../train_dilated_cnn_peak_regression/) trains a
+#   built-in model on real accessibility data with the same `Training` API.
+# - [Finetuning](../../../guides/finetuning/) adds a new head to a pretrained model.

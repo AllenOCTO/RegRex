@@ -195,7 +195,7 @@ logger.info(f"Prediction change {change:.1f}, residual {residual:.2f} ({100 * ab
 assert abs(residual / change) < 0.10, "Integration is inadequate: raise num_steps"
 
 # %% [markdown]
-# The scores sum to within 7% of the prediction change; `regrex` warns above 10%. The
+# The scores sum to within 6% of the prediction change; `regrex` warns above 10%. The
 # check covers only the total: errors at single bases can cancel.
 #
 # ## Explaining your own sequence, track or window
@@ -312,9 +312,8 @@ plot_logos("HBE1", {"K562": k562, "HepG2": hepg2})
 # Under K562 CAGE, the largest positive scores sit on the CCAAT box (NFYA motif hit, −83
 # to −76) and the CACCC box (KLF1 motif hit, −115 to −108), the two classic upstream
 # elements of the ε-globin promoter, and on a few bases just downstream of the TSS. The
-# HepG2 row explains a prediction of almost nothing: its scores sum to −0.5, against
-# +245 for K562, so its y scale is about a hundred times smaller and its scores show no
-# structure.
+# HepG2 row explains a prediction of almost nothing: its scores sum to +0.6, against
+# +243 for K562, so on the shared y scale its row is nearly flat.
 #
 # High-scoring bases overlap motifs associated with erythroid transcription factors. That
 # does not identify the factor the model responds to: related factors share binding
@@ -353,7 +352,7 @@ assert abs(alb_residual / alb_change) < 0.10, "Integration is inadequate: raise 
 plot_logos("ALB", alb_results)
 
 # %% [markdown]
-# The HepG2 scores sum to within 4% of the prediction change. Positive scores
+# The HepG2 scores sum to within 7% of the prediction change. Positive scores
 # concentrate upstream of the TSS: on the proximal HNF1A motif hit (−61 to −49), on the
 # overlapping HNF4A and CEBPB motif hits near −105, and on a G/C-rich stretch near −120
 # that neither set covers. K562 CAGE predicts almost no initiation at *ALB*, and its
@@ -398,10 +397,10 @@ enrichment = pd.DataFrame(rows)
 enrichment.pivot(index=["locus", "track"], columns="motif set", values="enrichment").round(2)
 
 # %% [markdown]
-# At *HBE1*, positive K562 IG falls on erythroid motifs 4.8 times as often as their
-# coverage predicts, against 0.37 under HepG2 CAGE. At *ALB*, positive HepG2 IG falls on
-# liver motifs 2.2 times as often, against 0.68 under K562 CAGE. The sets are not
-# exclusive: at *ALB* the erythroid set also scores 1.9 under HepG2, because its NFYA hit
+# At *HBE1*, positive K562 IG falls on erythroid motifs 5.0 times as often as their
+# coverage predicts, against 0.73 under HepG2 CAGE. At *ALB*, positive HepG2 IG falls on
+# liver motifs 2.2 times as often, against 1.1 under K562 CAGE. The sets are not
+# exclusive: at *ALB* the erythroid set also scores 2.1 under HepG2, because its NFYA hit
 # marks a CCAAT box, which NF-Y binds in liver too, and one GATA1 hit lies inside the
 # HNF1A site.
 #
