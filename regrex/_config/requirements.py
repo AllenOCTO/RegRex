@@ -307,9 +307,10 @@ def _augment_rules(
             rule,
             "UNKNOWN",
             "strandedness is undeclared",
-            "supply track_strands when building, or register a tracks variable via "
-            "regrex.data.storage.annotation_access.add_annotation_variable(store, species, 'tracks', 'strand', "
-            "values, description=..., role='strand'); use '+', '-', or '.' for each track",
+            "declare each track's strand as '+', '-' or '.': pass a strand column with "
+            "track_roles={'strand': 'strand'} to Data.from_arrays, supply track_strands when building, or "
+            "register a tracks variable via regrex.data.storage.annotation_access.add_annotation_variable("
+            "store, species, 'tracks', 'strand', values, description=..., role='strand')",
             species,
             "undeclared",
         )
