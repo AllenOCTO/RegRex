@@ -72,8 +72,6 @@ or pass `--overwrite` to explicitly discard them. Unrelated files are never dele
 Export does **not** execute code, download models or data, start training, or upload
 anything. Notebooks retain their CPU/GPU requirements and warnings about unavailable
 data or manual external actions. Read each tutorial's prerequisites before running.
-The AlphaGenome lentiMPRA tutorial also requires a writable RegRex checkout for its
-data-preparation script; export and run that notebook inside the checkout.
 Generated notebooks are ignored by Git in the RegRex checkout; add `*.ipynb` to
 your own project's `.gitignore` if you want the same behavior there.
 
