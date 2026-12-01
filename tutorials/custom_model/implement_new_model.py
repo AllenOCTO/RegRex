@@ -429,14 +429,17 @@ pd.Series(fold).value_counts()
 
 # %% [markdown]
 # `Model.from_module` wraps the live module without copying it, so training updates
-# `module` itself. A borrowed module has no recipe of its own, so `config="default"`
-# names the training setup: AdamW with a linear learning-rate warmup. That warmup
+# `module` itself, starting from the weights it was built with; seed PyTorch first so
+# they are the same on every run. A borrowed module has no recipe of its own, so
+# `config="default"` names the training setup: AdamW with a linear learning-rate warmup.
+# That warmup
 # lasts 5,000 steps, which suits long runs; this run has about 600, so
 # `scheduler.total_iters=20` shortens it. `mpra_regression` fits one scalar per
 # sequence with a mean-squared-error loss and no reverse-complement augmentation.
 # Training takes about a minute on a CPU.
 
 # %%
+torch.manual_seed(0)  # the initial weights; Training(seed=...) does not re-initialise a borrowed module
 module = SimpleCNN(input_length=SEQ_LEN, num_filters=32, kernel_size=9, num_tracks=1, target_names=["ebox_activity"])
 model = rr.Model.from_module(module)
 training = Training(
