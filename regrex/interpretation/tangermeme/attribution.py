@@ -169,8 +169,8 @@ def deep_lift_shap(
 
     Raises:
         ValueError: If ``X`` has the wrong shape or a row that is neither a canonical base,
-            N nor padding, ``target`` is out of range for the species, a rescale-rule module
-            runs more than once per forward pass, or ``completeness`` is ``"strict"`` and a
+            N nor padding, ``target`` is out of range for the species, a module is a subclass
+            of a rescale-rule module, a rescale-rule module runs more than once per forward pass, or ``completeness`` is ``"strict"`` and a
             residual exceeds the tolerance.
 
     Examples:
@@ -213,6 +213,7 @@ def deep_lift_shap(
             "Its fill positions are still held fixed in the references and scored zero.",
             type(model).__name__,
         )
+    _reject_rescale_rule_subclasses(base_model)
     _warn_about_unsupported_modules(base_model)
 
     concrete = concrete_base_mask(integer)  # (B, L), A/C/G/T
@@ -376,8 +377,9 @@ def _chunk_args(
 def unsupported_nonlinear_modules(model: nn.Module) -> Counter[str]:
     """Count leaf modules of ``model`` that are neither linear nor covered by the rescale rule.
 
-    Returns class names with their counts. Classes are matched exactly: a subclass of a
-    covered activation is not covered, because tangermeme looks modules up by type. This
+    Returns class names with their counts. Classes are matched exactly, because tangermeme
+    looks its rules up by type; a subclass of a covered activation is counted here, and
+    `deep_lift_shap()` rejects it (see `rescale_rule_subclasses()`). This
     cannot see nonlinearities applied as functions (``F.gelu``, ``torch.sigmoid``) rather
     than modules; the completeness residual is the check for those.
     """
@@ -390,6 +392,37 @@ def unsupported_nonlinear_modules(model: nn.Module) -> Counter[str]:
             continue
         counts[kind.__name__] += 1
     return counts
+
+
+def rescale_rule_subclasses(model: nn.Module) -> dict[str, tuple[str, str]]:
+    """Modules whose class is a strict subclass of a rescale-rule module, by name.
+
+    Each entry is `(class name, covered parent's name)`. tangermeme registers its hooks with
+    `isinstance`, so it hooks these modules, but it looks the rule up by exact type and
+    raises `KeyError` in the backward pass.
+    """
+    hooked = tuple(RESCALE_RULE_MODULES)
+    found: dict[str, tuple[str, str]] = {}
+    for name, module in model.named_modules():
+        kind = type(module)
+        if isinstance(module, hooked) and kind not in RESCALE_RULE_MODULES:
+            parent = next(base for base in kind.__mro__ if base in RESCALE_RULE_MODULES)
+            found[name] = (kind.__name__, parent.__name__)
+    return found
+
+
+def _reject_rescale_rule_subclasses(model: nn.Module) -> None:
+    found = rescale_rule_subclasses(model)
+    if not found:
+        return
+    listed = ", ".join(f"{name} ({kind}, a subclass of {parent})" for name, (kind, parent) in found.items())
+    msg = (
+        f"tangermeme will fail on this model: {listed}. It hooks subclasses of its DeepLIFT rescale-rule "
+        "modules but only has a rule for the exact class, so the backward pass raises KeyError. "
+        "Use the parent class itself for these modules."
+    )
+    logger.error(msg)
+    raise ValueError(msg)
 
 
 def _warn_about_unsupported_modules(model: nn.Module) -> None:

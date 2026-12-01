@@ -728,7 +728,8 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
   each extra slot for the run, through `shared_modules_separated`, and the originals are put back.
   One registration called more than once per forward pass, such as a single `self.relu` used after
   two layers, cannot be separated and is rejected with an error that names it; give each call its
-  own module. tangermeme's hook handles and saved activations are removed after every run, and
+  own module. A subclass of a rescale-rule module, such as `class MyReLU(nn.ReLU)`, is also rejected:
+  tangermeme hooks it but has no rule for it; use the parent class. tangermeme's hook handles and saved activations are removed after every run, and
   attributes of the same names that you keep on the model (`handles`, `input`, `output`) are left
   as they were.
 - **Model mode**: the wrapper reports its model's `training` flag rather than a fresh module's

@@ -479,6 +479,23 @@ class TestCompleteness:
                 completeness_tolerance=1e-6,
             )
 
+    def test_subclass_of_a_covered_activation_is_rejected_before_tangermeme_fails(self, acgt_onehot):
+        """tangermeme hooks a subclass of a rescale-rule module but has no rule for it, and fails in the backward pass."""
+
+        class _MyReLU(torch.nn.ReLU):
+            pass
+
+        torch.manual_seed(0)
+        model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+        model.activation = _MyReLU()
+        before = _module_state(model)
+
+        with pytest.raises(
+            ValueError, match=r"tangermeme will fail on this model: activation \(_MyReLU, a subclass of ReLU\)"
+        ):
+            deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+        assert _module_state(model) == before
+
     def test_residuals_separate_covered_from_uncovered_activations(self, acgt_onehot):
         """Direct residuals: a ReLU model closes to float precision; the custom GELU does not."""
         from regrex.interpretation.tangermeme.wrappers import TangermemeWrapper
