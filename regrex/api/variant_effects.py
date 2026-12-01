@@ -24,6 +24,13 @@ if TYPE_CHECKING:
 logger = setup_logger(__name__)
 
 _VCF_SUFFIXES = (".vcf", ".vcf.gz", ".vcf.bgz", ".bcf")
+#: Prefixes of the per-track columns `VariantEffects.to_dataframe` adds: REF, ALT and ALT minus REF.
+_PREDICTION_COLUMN_PREFIXES = ("ref", "alt", "delta")
+
+
+def _prediction_columns(track: str) -> tuple[str, ...]:
+    """Names of the REF, ALT and delta columns of ``track``, in that order."""
+    return tuple(f"{prefix}_{track}" for prefix in _PREDICTION_COLUMN_PREFIXES)
 
 
 @dataclass(frozen=True, eq=False)
@@ -45,9 +52,10 @@ class VariantEffects:
         """Return variant metadata and one REF, ALT and delta column per track."""
         frame = self.variants.reset_index(drop=True).copy()
         for index, track in enumerate(self.tracks):
-            frame[f"ref_{track}"] = self.reference[:, index]
-            frame[f"alt_{track}"] = self.alternate[:, index]
-            frame[f"delta_{track}"] = self.delta[:, index]
+            ref_column, alt_column, delta_column = _prediction_columns(track)
+            frame[ref_column] = self.reference[:, index]
+            frame[alt_column] = self.alternate[:, index]
+            frame[delta_column] = self.delta[:, index]
         return frame
 
 
@@ -74,8 +82,9 @@ def score_variants(
     genome with ``VariantData.from_sequences``; pass the resulting
     ``VariantData``. Unsupported variant types are handled by the loaders.
 
-    Selected tracks must have distinct names: each prediction gets its own
-    column in ``VariantEffects.to_dataframe``.
+    Selected tracks must have distinct names, and the variant metadata must not
+    already hold a ``ref_``, ``alt_`` or ``delta_`` column of a selected track:
+    each prediction gets its own column in ``VariantEffects.to_dataframe``.
     """
     from .model import Model
 
@@ -139,6 +148,16 @@ def score_variants(
         msg = (
             f"Selected tracks share the names {shared_names}, so their predictions cannot be told apart. "
             "Score tracks with the same name in separate calls, one index each."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    taken = sorted(
+        {column for name in track_names for column in _prediction_columns(name)} & set(variants.metadata_df.columns)
+    )
+    if taken:
+        msg = (
+            f"Variant metadata already has the columns {taken}, which hold the predictions in "
+            "VariantEffects.to_dataframe(). Rename them in metadata_df before scoring."
         )
         logger.error(msg)
         raise ValueError(msg)

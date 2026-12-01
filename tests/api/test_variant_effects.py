@@ -124,3 +124,18 @@ def test_selected_tracks_sharing_a_name_are_rejected():
 
     result = regrex.score_variants(model, _variants(), tracks=[1, 2])  # one of each name is unambiguous
     assert result.tracks == ("CAGE", "DNase")
+
+
+def test_metadata_column_named_like_a_prediction_is_rejected():
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    variants = VariantData.from_sequences(
+        ["ACGT" * 8], ["ACGA" + "ACGT" * 7], pd.DataFrame({"delta_track_0": ["mine"], "ref": ["T"]})
+    )
+    model = regrex.Model.from_module(module)
+
+    with pytest.raises(ValueError, match=r"already has the columns \['delta_track_0'\]"):
+        regrex.score_variants(model, variants, tracks=0)
+
+    frame = regrex.score_variants(model, variants, tracks=1).to_dataframe()  # another track does not collide
+    assert frame["delta_track_0"].tolist() == ["mine"]
+    assert frame["ref"].tolist() == ["T"]
