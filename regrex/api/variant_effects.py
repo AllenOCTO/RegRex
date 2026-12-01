@@ -73,6 +73,9 @@ def score_variants(
     which takes explicit column options, and paired REF/ALT windows without a
     genome with ``VariantData.from_sequences``; pass the resulting
     ``VariantData``. Unsupported variant types are handled by the loaders.
+
+    Selected tracks must have distinct names: each prediction gets its own
+    column in ``VariantEffects.to_dataframe``.
     """
     from .model import Model
 
@@ -129,6 +132,14 @@ def score_variants(
     track_indices, track_names = module.resolve_tracks(tracks, species)
     if not track_indices or len(set(track_indices)) != len(track_indices):
         msg = "tracks must be nonempty and unique."
+        logger.error(msg)
+        raise ValueError(msg)
+    shared_names = sorted({name for name in track_names if track_names.count(name) > 1})
+    if shared_names:
+        msg = (
+            f"Selected tracks share the names {shared_names}, so their predictions cannot be told apart. "
+            "Score tracks with the same name in separate calls, one index each."
+        )
         logger.error(msg)
         raise ValueError(msg)
 

@@ -112,3 +112,15 @@ def test_training_mode_model_is_scored_in_eval_mode_and_keeps_its_modes():
     module.eval()
     expected = regrex.score_variants(regrex.Model.from_module(module), _variants(), tracks=0)
     np.testing.assert_allclose(scored.delta, expected.delta)
+
+
+def test_selected_tracks_sharing_a_name_are_rejected():
+    module = ConvScalarModel(seq_len=32, num_tracks=3).eval()
+    module._target_names = ["CAGE", "CAGE", "DNase"]
+    model = regrex.Model.from_module(module)
+
+    with pytest.raises(ValueError, match=r"share the names \['CAGE'\]"):
+        regrex.score_variants(model, _variants(), tracks=[0, 1])
+
+    result = regrex.score_variants(model, _variants(), tracks=[1, 2])  # one of each name is unambiguous
+    assert result.tracks == ("CAGE", "DNase")
