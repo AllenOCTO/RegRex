@@ -57,6 +57,7 @@ notebooks = [
     "jupytext>=1.19.1",
     "nbformat>=5.10.4",
     "pooch>=1.8.0",  # checksum-verified tutorial downloads
+    "s3fs>=2025.10.0",  # tutorials read public data from s3://regrex-data
 ]
 
 [project.scripts]

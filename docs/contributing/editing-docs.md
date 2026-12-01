@@ -333,7 +333,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Marginalization analysis | GPU | Demonstrates motif and position effects using synthetic sequences | Record runtime and peak GPU memory; state which qualitative result is expected from each plot. |
 | Enhancer cell types across Enformer layers | GPU | Pools 18 pretrained Enformer layers over 228 on-target cortical enhancers from Table S2 of the enhancer AAV paper, probes each layer for the target cell type with fold-held-out logistic regression against GC/length and 6-mer baselines, and shows t-SNE views. Reads the checksum-pinned table from `s3://regrex-data/tutorial/cortical-enhancers/v1/` | About 2 minutes on an L40S. The probe scores are descriptive: 16 to 40 enhancers per cell type, so neighbouring layers differ by a few calls. Each enhancer is embedded alone, outside its genomic context. |
 | Dilated CNN inference | CPU | Predicts 1,000 held-out basal ganglia regions with the public `BG-human-dilatedCNN` and compares with measured accessibility in 59 cell types. Reads a checksum-pinned table from `s3://regrex-data/tutorial/basal-ganglia/v1/` | About a minute on a CPU; rebuild the table with `scripts/prepare_dilated_cnn_inference_data.py` and publish changed contents as a new version. |
-| Dilated CNN classification finetuning | Blocked | Real multiclass finetuning workflow | Publish and version the benchmark table, document its license and schema, pin a checksum, and use a public starting checkpoint. |
+| Dilated CNN classification finetuning | CPU | Linear probe of the public `BG-human-dilatedCNN` classifying 309 validated cortical enhancers (Table S2 of the enhancer AAV suite) into three target cell classes, with ROC and confusion-matrix figures. Reads a checksum-pinned table from `s3://regrex-data/tutorial/cortical-enhancers/v1/` | About 7 minutes on a CPU, 1 on a GPU; rebuild the table with `scripts/prepare_enhancer_classification_tutorial_data.py` and publish changed contents as a new version. 63 test enhancers make the scores move by a few hundredths between seeds; the grouped `fold` column supports cross-validation. |
 | Push model to Hugging Face Hub | Manual | Model-card preview plus Hub upload | Split the credential-free card/build validation from the opt-in upload, document token scope and destination ownership, and ensure CI never pushes. |
 
 Apply these requirements to every new or repaired tutorial:
@@ -392,6 +392,10 @@ page and executable notebook aligned. Run it with the tutorial runner's
 notebook's PNG figure outputs, exported without redrawing or recoloring them; regenerate
 them when the example changes. Their captions must retain the prediction/measurement
 distinction and the Enformer split overlap caveat.
+
+`docs/assets/alphagenome-mpra-hepg2-full.png` is likewise the full-mode test-fold figure of
+`tutorials/alphagenome/alphagenome_mpra_finetuning.py`, which the page shows beside its preview
+figure; regenerate it with `REGREX_TUTORIAL_MODE=full` when the tutorial's training changes.
 
 ### Reviewing a PR preview
 
