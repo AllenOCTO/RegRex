@@ -77,7 +77,7 @@ def prepare_regions(
 
 README = """# Basal ganglia accessibility: held-out regions
 
-Input of the RegRex tutorial *Dilated CNN inference* (`tutorials/dilated_cnn/dilated_cnn_inference.py`).
+Input of the RegRex tutorial *Dilated CNN inference*.
 This is version 1, at `https://regrex-data.s3.amazonaws.com/tutorial/basal-ganglia/v1/`; no credentials
 are needed. The tutorial downloads the table, checks it against the SHA-256 pinned in its source and
 caches it. A published version never changes; a rebuild with different contents is published as the
