@@ -10,9 +10,9 @@ title: Infrastructure
 
 <p class="regrex-tagline">Same command.<br>Laptop, cluster or capsule.</p>
 
-The codebase is infrastructure-independent: platform-specific detail — images,
-job specs, storage mounts — stays out of it. These pages set up the platforms
-we run on most.
+The `regrex` package runs anywhere with Python; a CUDA GPU is optional. The
+repository also ships Dockerfiles and Beaker tooling for the platforms we run
+on most, and these pages set them up.
 
 [Portable Docker image](docker.md){ .md-button .md-button--primary }
 [Beaker setup](beaker.md){ .md-button }

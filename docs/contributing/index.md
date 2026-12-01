@@ -51,7 +51,7 @@ shared model interface end to end — the path most new contributions take.
 [writing guidelines](editing-docs.md#writing-guidelines) and the
 [documentation structure](editing-docs.md#documentation-structure).
 
-Also the [visual identity](editing-docs.md#regrex-visual-identity-and-comics),
+Also the [visual identity](editing-docs.md#regrex-visual-identity),
 how [API reference pages](editing-docs.md#api-reference-pages) are generated,
 and the [interface badges](editing-docs.md#interface-badges) beside navigation
 entries.
