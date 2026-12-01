@@ -142,9 +142,9 @@ def deep_lift_shap(
     tangermeme keeps one activation pair per module, so each rescale-rule module may run once
     per forward pass. A module registered in several places is given a copy per registration
     for the run (:func:`shared_modules_separated`). One registration called several times,
-    such as a single ``self.relu`` applied after two layers, cannot be separated and is
-    rejected before any score is computed (:func:`repeatedly_called_modules`); give each call
-    its own module.
+    such as a single ``self.relu`` applied after two layers, cannot be separated. Every
+    forward pass of the run is checked, and the second call is rejected before any score is
+    returned (:func:`repeated_calls_rejected`); give each call its own module.
 
     Args:
         model: A :class:`~regrex.models.base.BaseModel`, reached through its differentiable
@@ -296,8 +296,8 @@ def deep_lift_shap(
         tangermeme_state_isolated(wrapped_model),
         gradient_checkpointing_disabled(base_model),
         shared_modules_separated(base_model),
+        repeated_calls_rejected(wrapped_model),  # after the separation, so the copies are counted
     ):
-        _reject_repeated_calls(wrapped_model, probe, probe_args)
         for first in tqdm(range(0, n_sequences, chunk), desc="DeepLIFT/SHAP chunks", disable=n_chunks == 1):
             rows = slice(first, min(first + chunk, n_sequences))
             references = (
@@ -548,46 +548,48 @@ def shared_modules_separated(model: nn.Module) -> Iterator[None]:
             setattr(parent, attr, module)
 
 
-def repeatedly_called_modules(
-    wrapped_model: TangermemeWrapper, probe_input: torch.Tensor, probe_args: list[torch.Tensor]
-) -> dict[str, int]:
-    """Rescale-rule modules that run more than once in one forward pass, with their call counts.
+@contextmanager
+def repeated_calls_rejected(wrapped_model: TangermemeWrapper) -> Iterator[None]:
+    """Raise as soon as a rescale-rule module runs a second time in one forward pass of the block.
 
     tangermeme saves one input and one output per hooked module, so a later call overwrites
     the activations the backward pass needs for an earlier one: the scores are silently wrong
-    when the shapes agree and the backward pass fails when they do not. One forward of
-    ``probe_input`` ``(1, 4, L)`` through the wrapper counts the calls. Names are relative to
-    the wrapper, so the wrapped model's modules start with ``model.``.
+    when the shapes agree and the backward pass fails when they do not. Whether a module is
+    reused can depend on the input, for example on the batch size, so the calls are counted
+    in every forward pass of ``wrapped_model`` made inside the block, the ones tangermeme
+    scores included, not in a probe. The second call raises ``ValueError`` before the module
+    runs, so no backward pass and no score follows it. The counting hooks are removed
+    afterwards, also on error.
     """
     hooked = tuple(RESCALE_RULE_MODULES)
-    calls: Counter[str] = Counter()
-    handles = [
-        module.register_forward_pre_hook(lambda _module, _inputs, name=name: calls.update([name]))
+    called: set[str] = set()
+
+    def start_forward(_module: nn.Module, _inputs: object) -> None:
+        called.clear()
+
+    def count_call(name: str) -> None:
+        if name not in called:
+            called.add(name)
+            return
+        msg = (
+            f"DeepLIFT/SHAP cannot score this model: {name.removeprefix('model.')} ran a second time in one "
+            "forward pass, and tangermeme keeps one activation pair per module, so the scores would be wrong. "
+            "Give each call its own module instance, for example one nn.ReLU() per use."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    handles = [wrapped_model.register_forward_pre_hook(start_forward)]
+    handles.extend(
+        module.register_forward_pre_hook(lambda _module, _inputs, name=name: count_call(name))
         for name, module in wrapped_model.named_modules()
         if isinstance(module, hooked)
-    ]
+    )
     try:
-        _probe_forward(wrapped_model, probe_input, probe_args)
+        yield
     finally:
         for handle in handles:
             handle.remove()
-    return {name: count for name, count in calls.items() if count > 1}
-
-
-def _reject_repeated_calls(
-    wrapped_model: TangermemeWrapper, probe_input: torch.Tensor, probe_args: list[torch.Tensor]
-) -> None:
-    repeated = repeatedly_called_modules(wrapped_model, probe_input, probe_args)
-    if not repeated:
-        return
-    listed = ", ".join(f"{name.removeprefix('model.')} (called {count} times)" for name, count in repeated.items())
-    msg = (
-        f"DeepLIFT/SHAP cannot score this model: {listed} run more than once per forward pass, and "
-        "tangermeme keeps one activation pair per module, so the scores would be wrong. "
-        "Give each call its own module instance, for example one nn.ReLU() per use."
-    )
-    logger.error(msg)
-    raise ValueError(msg)
 
 
 def _probe_forward(

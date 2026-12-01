@@ -732,8 +732,9 @@ for example through `load_model_for_tangermeme` with `requires_wrapper: true`.
   stateless module registered in several places (Borzoi's trunk `MaxPool1d`) gets its own copy in
   each extra slot for the run, through `shared_modules_separated`, and the originals are put back.
   One registration called more than once per forward pass, such as a single `self.relu` used after
-  two layers, cannot be separated and is rejected with an error that names it; give each call its
-  own module. A subclass of a rescale-rule module, such as `class MyReLU(nn.ReLU)`, is also rejected:
+  two layers, cannot be separated. Every forward pass of the run is checked, so reuse that depends
+  on the input (a branch on batch size, say) is caught too, and the second call is rejected with an
+  error that names the module; give each call its own module. A subclass of a rescale-rule module, such as `class MyReLU(nn.ReLU)`, is also rejected:
   tangermeme hooks it but has no rule for it; use the parent class. tangermeme's hook handles and saved activations are removed after every run, and
   attributes of the same names that you keep on the model (`handles`, `input`, `output`) are left
   as they were.

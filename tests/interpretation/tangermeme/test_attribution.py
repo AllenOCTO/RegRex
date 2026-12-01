@@ -746,16 +746,22 @@ class _TwoPoolModel(ConvScalarModel):
 
 
 class _TwoActivationModel(ConvScalarModel):
-    """conv → ReLU → conv → ReLU → mean → head, with the two ReLU calls one module or two."""
+    """conv → ReLU → conv → ReLU → mean → head, with the two ReLU calls one module or two.
 
-    def __init__(self, seq_len: int, *, reused: bool) -> None:
+    ``reuse_for_batches`` makes the choice depend on the input: two modules for one row, one for a batch.
+    """
+
+    def __init__(self, seq_len: int, *, reused: bool, reuse_for_batches: bool = False) -> None:
         super().__init__(seq_len=seq_len, num_tracks=3)
         self.second_conv = torch.nn.Conv1d(8, 8, kernel_size=3, padding=1)
+        self.reuse_for_batches = reuse_for_batches  # one row keeps two ReLUs, a batch reuses the first
         if not reused:
             self.second_activation = torch.nn.ReLU()
 
     def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
         second_activation = getattr(self, "second_activation", self.activation)
+        if self.reuse_for_batches and x.shape[0] > 1:
+            second_activation = self.activation
         h = self.activation(self.conv(x.transpose(1, 2)))
         h = second_activation(self.second_conv(h))
         return self.head(h.mean(dim=-1)).unsqueeze(1)
@@ -801,7 +807,8 @@ class TestDevice:
         """Runs without a GPU: torch's data-free ``meta`` device stands in for a device that is not the CPU.
 
         tangermeme cannot score on ``meta``, so the run is stopped where tangermeme takes over;
-        every forward before that point is one of the adapter's own validation forwards.
+        every forward before that point is one of the adapter's own validation forwards. The
+        model names no tracks, so the target is validated with a forward pass.
         """
 
         class _ReachedTangermeme(Exception):
@@ -812,6 +819,7 @@ class TestDevice:
 
         torch.manual_seed(0)
         model = _DeviceRecordingModel(seq_len=SEQ_LEN, num_tracks=3).eval()
+        model._target_names = []
 
         with patch.object(attribution_module, "_tangermeme_deep_lift_shap", stop), pytest.raises(_ReachedTangermeme):
             deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="meta")
@@ -879,8 +887,41 @@ class TestSharedModules:
         expected = deep_lift_shap(distinct, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
         assert expected.abs().sum() > 0
 
-        with pytest.raises(ValueError, match=r"activation \(called 2 times\)"):
+        with pytest.raises(ValueError, match="activation ran a second time"):
             deep_lift_shap(reused, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+    def test_activation_reused_only_for_a_batch_is_rejected_in_the_scored_forward(self, acgt_onehot):
+        """Reuse that depends on the batch size is caught in the forward passes that are scored.
+
+        The model keeps two ReLUs for a single row and reuses one for a batch, so a one-row
+        forward does not show the reuse; tangermeme always scores the row with its references,
+        a batch. Predictions do not depend on which ReLU runs, the scores would.
+        """
+        torch.manual_seed(0)
+        conditional = _TwoActivationModel(SEQ_LEN, reused=False, reuse_for_batches=True).eval()
+        distinct = _TwoActivationModel(SEQ_LEN, reused=False).eval()
+        distinct.load_state_dict(conditional.state_dict())
+        batch = acgt_onehot.repeat(2, 1, 1)
+        with torch.no_grad():
+            torch.testing.assert_close(conditional(acgt_onehot), distinct(acgt_onehot))
+            torch.testing.assert_close(conditional(batch), distinct(batch))
+        hooks_before = _module_state(conditional)
+
+        with pytest.raises(ValueError, match="activation ran a second time"):
+            deep_lift_shap(conditional, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        assert _module_state(conditional) == hooks_before, "the counting hooks outlived the run"
+
+    def test_separate_activations_are_accepted_across_several_forward_passes(self, acgt_onehot):
+        """Calls are counted per forward pass: one call in each of many passes is not reuse."""
+        torch.manual_seed(0)
+        model = _TwoActivationModel(SEQ_LEN, reused=False).eval()
+        X = acgt_onehot.repeat(3, 1, 1)
+
+        attributions = deep_lift_shap(model, X, target=0, n_shuffles=2, batch_size=2, random_state=0, device="cpu")
+
+        assert attributions.shape == X.shape
+        assert attributions.abs().sum() > 0
 
 
 class _FailsUnderGrad(torch.nn.Module):
