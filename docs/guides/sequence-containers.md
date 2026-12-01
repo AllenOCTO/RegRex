@@ -285,8 +285,8 @@ scores over the input region instead of the full padded window.
 Complete worked examples live in the
 [tutorials](https://github.com/AllenOCTO/RegRex/tree/main/tutorials):
 
-- `tutorials/dilated_cnn/dilated_cnn_inference.py` — `GenomicData.from_model` driving
-  batched inference of a brain-cell-type DilatedCNN over ~1k regions, with
+- `tutorials/dilated_cnn/dilated_cnn_inference.py` — `SequenceData.from_model` driving
+  batched inference of a brain-cell-type DilatedCNN over 1,000 held-out regions, with
   per-cell-type correlation analysis.
 - `tutorials/interpretation/model_interpretation.py` — `SequenceData.from_model` over
   synthetic motif sequences, then layer-embedding extraction on Enformer.
