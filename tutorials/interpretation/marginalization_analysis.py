@@ -40,6 +40,11 @@
 # method works, not biological findings: a motif inserted into random sequence lacks
 # the cooperating sites it would have in a real enhancer.
 #
+# Sequences may hold bases, N or padding. The analysis runs on tangermeme, which
+# cannot represent padding itself, so the adapter restores padding and N before
+# the model runs; both are held fixed. The synthetic sequences below are full
+# length, so padding does not arise here.
+#
 # ## Library functions used in this tutorial
 #
 # | Function | Source | Type |
@@ -167,7 +172,7 @@ MOTIFS = [
 # (`regrex.interpretation.marginalization_analysis`)
 #
 # For each motif the function:
-# 1. Substitutes the motif at `position = input_length // 2` in every sequence.
+# 1. Substitutes the motif centred on the sequence midpoint in every sequence.
 # 2. Runs a batched forward pass on both the original and substituted sequences.
 # 3. Computes `mean_effect = mean(after − before)` and
 #    `max_effect = max(|after − before|)` over all sequences, bins and tracks.

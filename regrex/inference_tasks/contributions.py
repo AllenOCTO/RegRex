@@ -88,7 +88,15 @@ def run_contributions(
 
             if backend == "tangermeme":
                 attributions, scores_tensor = _compute_tangermeme(
-                    model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot
+                    model,
+                    seq_tensor,
+                    seq_data.content_mask[i : i + 1],
+                    target_idx,
+                    cont_cfg,
+                    device,
+                    species,
+                    indices_to_onehot,
+                    row=i,
                 )
                 if aggregate:
                     if target_idx not in all_attributions:
@@ -199,12 +207,20 @@ def _single_species(model: BaseModel, row_species: list, target_spec: object) ->
     return row_species[0]
 
 
-def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species, indices_to_onehot):
-    """Compute attributions via tangermeme deep_lift_shap."""
+def _compute_tangermeme(
+    model, seq_tensor, content_mask, target_idx, cont_cfg, device, species, indices_to_onehot, *, row: int
+):
+    """Compute attributions via tangermeme deep_lift_shap.
+
+    ``content_mask`` ``(1, L)`` travels with the sequence so mask-aware models treat fill as
+    fill and fill positions are held fixed and score zero. Sequence ``row`` shuffles its
+    references with ``random_state + row``, as it would in one Python call over all sequences.
+    """
     from regrex.interpretation import deep_lift_shap
 
     onehot = indices_to_onehot(seq_tensor).to(device)  # (1, length, 4)
     onehot = onehot.permute(0, 2, 1)  # (1, 4, length)
+    random_state = cont_cfg.get("random_state", 42)
 
     attributions = deep_lift_shap(
         model=model,
@@ -212,9 +228,11 @@ def _compute_tangermeme(model, seq_tensor, target_idx, cont_cfg, device, species
         target=target_idx,
         n_shuffles=cont_cfg.get("n_shuffles", 10),
         batch_size=cont_cfg.get("batch_size", 1),
-        random_state=cont_cfg.get("random_state", 42),
+        random_state=None if random_state is None else random_state + row,
         device=device,
         species=species,
+        completeness=cont_cfg.get("completeness", "report"),
+        content_mask=content_mask,
     )
     scores_tensor = attributions.permute(0, 2, 1).unsqueeze(1)  # (1, 1, length, 4)
     return attributions, scores_tensor

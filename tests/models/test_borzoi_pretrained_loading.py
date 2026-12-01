@@ -294,11 +294,11 @@ class TestAbsentSpecies:
         assert set(out) == {"human"} and calls == [1]
 
     def test_dict_consumers_and_adapter_reject_mouse(self, counted):
-        from regrex.interpretation.tangermeme.model_attribution_utils import SingleSpeciesWrapper
+        from regrex.interpretation.tangermeme.wrappers import TangermemeWrapper
 
         wrapper, _ = counted
-        with pytest.raises(ValueError, match="Species 'mouse' not in output. Available: \\['human'\\]"):
-            SingleSpeciesWrapper(wrapper, species="mouse")(_onehot())
+        with pytest.raises(ValueError, match="Species 'mouse' not in model outputs. Available: \\['human'\\]"):
+            TangermemeWrapper(wrapper, species="mouse")(_onehot().transpose(1, 2))  # tangermeme's (B, 4, L)
         with pytest.raises(ValueError, match="Species 'mouse' not found in Borzoi model heads"):
             BorzoiAdapter(wrapper, num_tracks=2, species="mouse")
 

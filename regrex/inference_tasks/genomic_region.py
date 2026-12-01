@@ -10,8 +10,10 @@ from omegaconf import DictConfig
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.inference_tasks._common import resolve_target_track
 from regrex.models.base import BaseModel
-from regrex.utils.crop_geometry import centered_window_start
+from regrex.models.forward import forward_with_content_mask
+from regrex.utils.crop_geometry import centered_window_start, clip_window_to_chromosome
 from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_encoding import CONTENT_MASK_CONTENT, CONTENT_MASK_FILL, PADDING_INDEX
 
 logger = setup_logger(__name__)
 
@@ -65,12 +67,12 @@ def run_genomic_region(
         chrom, start, end = _resolve_coordinates(i, meta, region_cfg, model.input_length)
         logger.info(f"\nProcessing region {i + 1}: {chrom}:{start}-{end}")
 
-        seq_tensor, start, end = _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device)
+        seq_tensor, content_mask, start, end = _load_sequence(region_cfg, chrom, start, end, model, seq_data, i, device)
 
         # Model prediction
         species = region_cfg.get("species", "human")
         with torch.no_grad():
-            predictions = model(seq_tensor)
+            predictions = forward_with_content_mask(model, seq_tensor, content_mask=content_mask)
             if isinstance(predictions, dict):
                 predictions = predictions[species]
             predictions = predictions.cpu().numpy()[0]  # (n_bins, n_targets)
@@ -81,15 +83,25 @@ def run_genomic_region(
 
         model_bin_size = model.bin_size
         n_input_bins = (end - start) // model_bin_size
+        chrom_length = _reference_chrom_length(region_cfg, chrom)
 
         # Target data from BigWig
         targets_full, cell_type, viz_cfg = _load_target_data(
-            region_cfg, chrom, start, end, n_input_bins, model_bin_size, region_cfg.visualization
+            region_cfg, chrom, start, end, n_input_bins, model_bin_size, region_cfg.visualization, chrom_length
         )
 
         # Attributions
         attributions = _compute_attributions(
-            region_cfg, seq_tensor, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
+            region_cfg,
+            seq_tensor,
+            content_mask,
+            model,
+            target_idx,
+            device,
+            species,
+            indices_to_onehot,
+            deep_lift_shap,
+            row=i,
         )
 
         # Annotations
@@ -100,6 +112,7 @@ def run_genomic_region(
             end,
             n_input_bins,
             model_bin_size,
+            chrom_length,
             cell_type,
             load_genes_from_gtf,
             load_enhancers_from_tsv,
@@ -155,12 +168,23 @@ def _resolve_coordinates(i, meta, region_cfg, input_length) -> tuple[str, int, i
     return chrom, start, end
 
 
-def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -> tuple[torch.Tensor, int, int]:
-    """Load sequence from FASTA or pre-encoded tensor.
+def _load_sequence(
+    region_cfg, chrom, start, end, model, seq_data, i, device
+) -> tuple[torch.Tensor, torch.Tensor, int, int]:
+    """Load sequence from FASTA or pre-encoded tensor, with its content mask.
 
     Returns:
-        Tuple of (sequence_tensor, start, end) where start/end may be updated
-        if the region was recentered to fit the model input length.
+        Tuple of (sequence_tensor, content_mask, start, end) where start/end may be updated
+        if the region was recentered to fit the model input length. Both tensors are
+        ``(1, input_length)``. A FASTA window inside the chromosome is real genome
+        throughout, so its mask is all content. A window that overhangs a chromosome end is
+        not shifted: the missing flank is padding, marked as fill in the mask, and the target and
+        PhyloP tracks read over the same window count it as zero signal. A track that records
+        another length for the chromosome is on a different assembly and is rejected. A pre-encoded
+        sequence keeps the mask its container recorded.
+
+    Raises:
+        ValueError: The FASTA window lies entirely outside the chromosome.
     """
     if region_cfg.get("fasta_file"):
         from pyfaidx import Fasta
@@ -181,19 +205,61 @@ def _load_sequence(region_cfg, chrom, start, end, model, sequences, i, device) -
             )
 
         fasta = Fasta(region_cfg.fasta_file)
-        sequence_str = str(fasta[chrom][start:end]).upper()
-        return torch.from_numpy(seq_to_indices(sequence_str)).long().unsqueeze(0).to(device), start, end
-    return sequences[i : i + 1].to(device), start, end
+        chrom_length = len(fasta[chrom])
+        try:
+            clipped_start, clipped_end, left_pad, right_pad = clip_window_to_chromosome(start, end, chrom_length)
+        except ValueError as exc:
+            msg = (
+                f"Region window {chrom}:{start}-{end} lies outside the chromosome: {chrom} is {chrom_length} bp. "
+                f"Choose coordinates between 0 and {chrom_length}."
+            )
+            logger.error(msg)
+            raise ValueError(msg) from exc
+        if left_pad or right_pad:
+            logger.warning(
+                "Window %s:%d-%d overhangs %s (%d bp); padding %d bp on the left and %d bp on the right as fill.",
+                chrom,
+                start,
+                end,
+                chrom,
+                chrom_length,
+                left_pad,
+                right_pad,
+            )
+        content = slice(left_pad, left_pad + clipped_end - clipped_start)
+        indices = np.full(end - start, PADDING_INDEX, dtype=np.int64)
+        indices[content] = seq_to_indices(str(fasta[chrom][clipped_start:clipped_end]).upper())
+        mask = np.full(end - start, CONTENT_MASK_FILL, dtype=bool)
+        mask[content] = CONTENT_MASK_CONTENT
+        seq_tensor = torch.from_numpy(indices).unsqueeze(0).to(device)  # (1, input_length)
+        content_mask = torch.from_numpy(mask).unsqueeze(0).to(device)  # (1, input_length)
+        return seq_tensor, content_mask, start, end
+    return seq_data.integer_encoded[i : i + 1].to(device), seq_data.content_mask[i : i + 1].to(device), start, end
 
 
-def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg):
+def _reference_chrom_length(region_cfg, chrom: str) -> int | None:
+    """Length of `chrom` in the configured reference FASTA, or None when sequences are pre-encoded.
+
+    Signal tracks are checked against it, and only a window known to overhang the reference
+    chromosome is read past the end of a track.
+    """
+    if not region_cfg.get("fasta_file"):
+        return None
+    from pyfaidx import Fasta
+
+    return len(Fasta(region_cfg.fasta_file)[chrom])
+
+
+def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_size, viz_cfg, chrom_length=None):
     """Load target BigWig data or return zeros."""
     from regrex.interpretation import extract_bigwig_values, extract_cell_type_from_bigwig
 
     bigwig_file = region_cfg.get("bigwig_file")
     if bigwig_file:
         logger.info(f"Loading target data from {bigwig_file}")
-        targets_full = extract_bigwig_values(bigwig_file, chrom, start, end, n_input_bins, model_bin_size)
+        targets_full = extract_bigwig_values(
+            bigwig_file, chrom, start, end, n_input_bins, model_bin_size, chrom_length=chrom_length
+        )
         cell_type = region_cfg.get("cell_type_name") or extract_cell_type_from_bigwig(bigwig_file)
     else:
         targets_full = np.zeros(n_input_bins)
@@ -206,13 +272,18 @@ def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_siz
 
 
 def _compute_attributions(
-    region_cfg, seq_tensor, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
+    region_cfg, seq_tensor, content_mask, model, target_idx, device, species, indices_to_onehot, deep_lift_shap, *, row
 ):
-    """Compute attribution scores if enabled."""
+    """Compute attribution scores if enabled; the content mask travels with the sequence.
+
+    Regions are explained one at a time, so region ``row`` seeds its references with
+    ``random_state + row``, as it would in one Python call over all regions.
+    """
     if not region_cfg.get("compute_attributions", True):
         return None
 
     logger.info("Computing attribution scores...")
+    random_state = region_cfg.get("random_state", 42)
     onehot = indices_to_onehot(seq_tensor).to(device)
     onehot_tangermeme = onehot.permute(0, 2, 1)
 
@@ -222,9 +293,11 @@ def _compute_attributions(
         target=target_idx,
         n_shuffles=region_cfg.get("n_shuffles", 10),
         batch_size=1,
-        random_state=region_cfg.get("random_state", 42),
+        random_state=None if random_state is None else random_state + row,
         device=device,
         species=species,
+        completeness=region_cfg.get("completeness", "report"),
+        content_mask=content_mask,
     )
     return attr_tensor[0].abs().sum(dim=0).cpu().numpy()
 
@@ -236,6 +309,7 @@ def _load_annotations(
     end,
     n_input_bins,
     model_bin_size,
+    chrom_length,
     cell_type,
     load_genes_from_gtf,
     load_enhancers_from_tsv,
@@ -270,6 +344,8 @@ def _load_annotations(
     phylop_scores = None
     if region_cfg.get("phylop_file"):
         logger.info(f"Loading PhyloP scores from {region_cfg.phylop_file}")
-        phylop_scores = extract_bigwig_values(region_cfg.phylop_file, chrom, start, end, n_input_bins, model_bin_size)
+        phylop_scores = extract_bigwig_values(
+            region_cfg.phylop_file, chrom, start, end, n_input_bins, model_bin_size, chrom_length=chrom_length
+        )
 
     return genes, enhancers, ccre_tracks, phylop_scores

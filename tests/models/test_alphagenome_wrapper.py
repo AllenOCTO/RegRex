@@ -531,6 +531,40 @@ class TestGradientCheckpointing:
         for component_name in ("encoder", "tower", "decoder"):
             assert getattr(mock_instance, component_name).gradient_checkpointing is False
 
+    def test_setting_round_trips_and_is_reported(self, mock_alphagenome_cls) -> None:
+        mock_cls, mock_instance = mock_alphagenome_cls
+        for component_name in ("encoder", "tower", "decoder"):
+            component = MagicMock()
+            component.gradient_checkpointing = True
+            setattr(mock_instance, component_name, component)
+
+        wrapper = AlphaGenomeWrapper(input_length=_TEST_INPUT, bin_size=_BIN_SIZE, output_bins=_TEST_BINS)
+        assert wrapper.gradient_checkpointing is True
+        wrapper.set_gradient_checkpointing(False)
+        assert wrapper.gradient_checkpointing is False
+        wrapper.set_gradient_checkpointing(True)
+        assert wrapper.gradient_checkpointing is True
+        assert all(getattr(mock_instance, n).gradient_checkpointing is True for n in ("encoder", "tower", "decoder"))
+
+    def test_scoped_disabling_restores_each_component(self, mock_alphagenome_cls) -> None:
+        """Encoder, tower and decoder are switched separately; a scoped change must not switch them all on."""
+        from regrex.interpretation.tangermeme.wrappers import gradient_checkpointing_disabled
+
+        mock_cls, mock_instance = mock_alphagenome_cls
+        settings = {"encoder": True, "tower": False, "decoder": True}
+        for component_name, enabled in settings.items():
+            component = MagicMock()
+            component.gradient_checkpointing = enabled
+            setattr(mock_instance, component_name, component)
+
+        wrapper = AlphaGenomeWrapper(input_length=_TEST_INPUT, bin_size=_BIN_SIZE, output_bins=_TEST_BINS)
+        assert wrapper.gradient_checkpointing_state() == settings
+        with gradient_checkpointing_disabled(wrapper):
+            assert not wrapper.gradient_checkpointing
+            assert all(getattr(mock_instance, n).gradient_checkpointing is False for n in settings)
+
+        assert {n: getattr(mock_instance, n).gradient_checkpointing for n in settings} == settings
+
 
 class TestLoadAlphagenomePretrained:
     """Tests for load_alphagenome_pretrained factory function."""

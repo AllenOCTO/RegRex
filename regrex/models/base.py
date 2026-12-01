@@ -539,15 +539,46 @@ class BaseModel(ABC, nn.Module):
         """
         return sorted(name for name, _ in self.named_modules() if name)
 
+    @property
+    def gradient_checkpointing(self) -> bool:
+        """Whether activation (gradient) checkpointing is currently enabled.
+
+        Default ``False``. Models that support checkpointing override this together with
+        :meth:`set_gradient_checkpointing`, so callers can switch it off for a scoped
+        operation and restore the previous setting afterwards.
+        """
+        return False
+
+    def set_gradient_checkpointing(self, enabled: bool) -> None:  # noqa: B027 — default no-op; see docstring
+        """Turn activation checkpointing on or off in place.
+
+        The default implementation is a no-op for models without checkpointing. Overrides
+        must keep :attr:`gradient_checkpointing` in step.
+        """
+
+    def gradient_checkpointing_state(self) -> object:
+        """Snapshot of the checkpointing configuration, for :meth:`restore_gradient_checkpointing`.
+
+        The default is the :attr:`gradient_checkpointing` flag. A model whose components are
+        switched separately overrides this pair so a scoped change, such as
+        :func:`regrex.interpretation.tangermeme.wrappers.gradient_checkpointing_disabled`, puts
+        every component back as it was rather than switching them all on.
+        """
+        return self.gradient_checkpointing
+
+    def restore_gradient_checkpointing(self, state: object) -> None:
+        """Put checkpointing back as :meth:`gradient_checkpointing_state` recorded it."""
+        self.set_gradient_checkpointing(bool(state))
+
     def disable_gradient_checkpointing(self) -> None:
         """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
 
         Gradient checkpointing is incompatible with attribution methods that require
-        multiple backward passes through the same activations.
-
-        The default implementation is a no-op. Override in subclasses that enable
-        gradient checkpointing (e.g., `EnformerWrapper`, `BorzoiWrapper`).
+        multiple backward passes through the same activations. Prefer
+        `regrex.interpretation.tangermeme.wrappers.gradient_checkpointing_disabled()`,
+        which restores the previous setting afterwards.
         """
+        self.set_gradient_checkpointing(False)
 
     def predict_on_design(
         self,

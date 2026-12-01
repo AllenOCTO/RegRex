@@ -412,15 +412,16 @@ class BorzoiWrapper(BaseModel):
         """
         return self._input_length
 
-    def disable_gradient_checkpointing(self) -> None:
-        """Disable gradient checkpointing for interpretability tools (e.g., DeepLIFT/SHAP).
+    @property
+    def gradient_checkpointing(self) -> bool:
+        """Whether the segment forwards recompute activations in the backward pass."""
+        return bool(self.model.use_checkpointing)
 
-        Gradient checkpointing is incompatible with attribution methods that require
-        multiple backward passes through the same activations.
-        """
-        if self.model.use_checkpointing:
-            _set_gradient_checkpointing(self.model, False)
-            logger.info("Gradient checkpointing disabled on Borzoi")
+    def set_gradient_checkpointing(self, enabled: bool) -> None:
+        """Switch segment checkpointing on or off in place (see :func:`_set_gradient_checkpointing`)."""
+        if bool(self.model.use_checkpointing) != enabled:
+            _set_gradient_checkpointing(self.model, enabled)
+            logger.info("Gradient checkpointing %s on Borzoi", "enabled" if enabled else "disabled")
 
     def predict_on_sequence(
         self,

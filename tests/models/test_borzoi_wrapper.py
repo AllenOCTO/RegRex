@@ -994,6 +994,14 @@ class TestGradientCheckpointing:
         assert checkpointed.model.use_checkpointing is False
         assert self._step(checkpointed, tokens)[2] == self._step(plain, tokens)[2]
 
+    def test_setting_round_trips_and_is_reported(self) -> None:
+        plain, checkpointed = self._pair()
+        assert plain.gradient_checkpointing is False and checkpointed.gradient_checkpointing is True
+        checkpointed.set_gradient_checkpointing(False)
+        assert checkpointed.gradient_checkpointing is False and checkpointed.model.use_checkpointing is False
+        checkpointed.set_gradient_checkpointing(True)
+        assert checkpointed.gradient_checkpointing is True and checkpointed.model.use_checkpointing is True
+
     def test_parameter_names_are_unchanged(self) -> None:
         plain, checkpointed = self._pair()
         assert list(checkpointed.state_dict()) == list(plain.state_dict())

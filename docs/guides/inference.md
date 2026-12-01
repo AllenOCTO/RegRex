@@ -230,6 +230,13 @@ uv run python regrex/interpret.py \
     method=marginalization
 ```
 
+Each motif is centred on the sequence midpoint, and position testing centres it at
+`input_length * fraction`. Motifs may contain N as a wildcard that keeps the sequence's own
+base. The marginalization, seqlets and genomic-region methods, and `contributions` with
+`backend=tangermeme`, run on tangermeme. Padding and N are held fixed, score zero and reach
+the model as encoded, as in the native methods; tangermeme itself never sees them. Each
+task hands the sequence container's content mask to mask-aware models.
+
 ## Python API workflow
 
 Use the API directly when integrating inference into custom analysis scripts or notebooks.

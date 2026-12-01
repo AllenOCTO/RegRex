@@ -5,6 +5,7 @@ n_sequences: 1
 n_shuffles: 10
 batch_size: 1
 random_state: 42
+completeness: report  # report | strict | off: log DeepLIFT completeness residuals, raise on large ones, or skip them
 motifs_file: null          # path to MEME file for motif annotation (optional)
 visualize: true
 plot_top_n: 10

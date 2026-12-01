@@ -6,9 +6,12 @@ These pin the loaders' public API, output shapes and values.
 import gzip
 import textwrap
 
+import numpy as np
+import pyBigWig
 import pytest
 
 from regrex.interpretation.genomic.annotations import (
+    extract_bigwig_values,
     load_enhancers_from_tsv,
     load_genes_from_gtf,
 )
@@ -231,3 +234,60 @@ class TestLoadCcresFromBed:
         ccres = load_ccres_from_bed(bed_file, "chr1", 0, 10000)
         assert isinstance(ccres, list)
         assert all({"start", "end", "id", "types", "primary_type"} <= c.keys() for c in ccres)
+
+
+# ===========================================================================
+# extract_bigwig_values
+# ===========================================================================
+
+_CHROM_LENGTH = 100
+
+
+@pytest.fixture()
+def ramp_bigwig(tmp_path):
+    """bigWig over a 100 bp chr1 whose base at position `i` holds `i + 1`."""
+    path = tmp_path / "ramp.bw"
+    bw = pyBigWig.open(str(path), "w")
+    bw.addHeader([("chr1", _CHROM_LENGTH)])
+    bw.addEntries("chr1", 0, values=[float(i + 1) for i in range(_CHROM_LENGTH)], span=1, step=1)
+    bw.close()
+    return path
+
+
+def _expected_bins(start: int, end: int, bin_size: int) -> np.ndarray:
+    """Per-bin mean of the ramp over `[start, end)`, counting bases outside the chromosome as zero."""
+    positions = np.arange(start, end)
+    per_base = np.where((positions >= 0) & (positions < _CHROM_LENGTH), positions + 1, 0).astype(np.float32)
+    return per_base.reshape(-1, bin_size).mean(axis=1)
+
+
+class TestExtractBigwigValues:
+    def test_window_inside_the_chromosome(self, ramp_bigwig):
+        values = extract_bigwig_values(str(ramp_bigwig), "chr1", 20, 84, 8, 8)
+        np.testing.assert_allclose(values, _expected_bins(20, 84, 8))
+
+    @pytest.mark.parametrize(("start", "end"), [(51, 115), (-15, 49)], ids=["chromosome_end", "chromosome_start"])
+    def test_overhanging_window_is_binned_in_its_own_frame(self, ramp_bigwig, start, end):
+        """Bins keep the window's origin; a bin straddling the end averages real bases with zeros."""
+        values = extract_bigwig_values(str(ramp_bigwig), "chr1", start, end, 8, 8, chrom_length=_CHROM_LENGTH)
+        assert values.shape == (8,)
+        np.testing.assert_allclose(values, _expected_bins(start, end, 8))
+
+    def test_overhang_resolves_the_alternate_contig_name(self, ramp_bigwig):
+        values = extract_bigwig_values(str(ramp_bigwig), "1", 51, 115, 8, 8, chrom_length=_CHROM_LENGTH)
+        np.testing.assert_allclose(values, _expected_bins(51, 115, 8))
+
+    def test_window_outside_the_chromosome_names_the_coordinates(self, ramp_bigwig):
+        with pytest.raises(ValueError, match=r"chr1:200-264 .* chr1 is 100 bp"):
+            extract_bigwig_values(str(ramp_bigwig), "chr1", 200, 264, 8, 8, chrom_length=_CHROM_LENGTH)
+
+    @pytest.mark.parametrize(("start", "end"), [(20, 84), (51, 115)], ids=["inside", "overhanging"])
+    def test_chromosome_length_differing_from_the_reference_is_an_assembly_mismatch(self, ramp_bigwig, start, end):
+        """A bigWig built on another assembly must fail, not be read as zero signal past its end."""
+        with pytest.raises(ValueError, match=r"chr1 is 100 bp in .*ramp\.bw but 120 bp in the reference"):
+            extract_bigwig_values(str(ramp_bigwig), "chr1", start, end, 8, 8, chrom_length=120)
+
+    def test_window_past_the_bigwig_end_is_rejected_without_a_reference_length(self, ramp_bigwig):
+        """Only a window known to overhang the reference chromosome is padded."""
+        with pytest.raises(ValueError, match="Invalid interval"):
+            extract_bigwig_values(str(ramp_bigwig), "chr1", 51, 115, 8, 8)

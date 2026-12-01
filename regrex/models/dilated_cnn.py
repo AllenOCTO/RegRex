@@ -22,6 +22,7 @@ from typing import Any, cast
 import hydra
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from omegaconf import DictConfig
 
 from regrex.models.base import BaseModel, KernelGroup, ModelConstraints
@@ -414,9 +415,9 @@ class DilatedCNN(BaseModel):
         Both `forward` (integer path) and `forward_onehot` (one-hot
         path) delegate here after converting to `(B, 4, L)`.
 
-        When `content_mask` is given it is downsampled by the *same* `first_pool`
-        and symmetric residual crops the features undergo, so it stays length-aligned at
-        the GAP, where `masked_mean()` keeps fill out of the
+        When `content_mask` is given it is downsampled with the geometry of `first_pool`
+        (see `_pool_mask()`) and the symmetric residual crops the features undergo, so it
+        stays length-aligned at the GAP, where `masked_mean()` keeps fill out of the
         average. This preserves *alignment*, not exact masked-pooling semantics: a pool
         window straddling the content/fill boundary can fold fill-derived activations
         into a bin the mask marks valid (as `first_conv`'s receptive field already
@@ -432,9 +433,9 @@ class DilatedCNN(BaseModel):
                 msg = f"Expected content_mask (B={x.size(0)}, L={x.size(2)}), got {tuple(content_mask.shape)}"
                 logger.error(msg)
                 raise ValueError(msg)
-            # Reusing first_pool on the mask (below) only downsamples correctly if the
-            # pool is parameter-free (MaxPool/AvgPool); a parameterized pool would apply
-            # learned weights to a 0/1 mask and silently corrupt it. Even parameter-free,
+            # Pooling the mask with first_pool's geometry (below) only downsamples correctly
+            # if the pool is parameter-free (MaxPool/AvgPool); a parameterized pool would
+            # apply learned weights to a 0/1 mask and silently corrupt it. Even parameter-free,
             # a padded AvgPool1d (count_include_pad=True) softens the mask to fractional
             # edge values rather than a clean 0/1 -- an accepted approximation, not exact.
             if self.first_pool is not None and any(p.numel() for p in self.first_pool.parameters()):
@@ -454,9 +455,7 @@ class DilatedCNN(BaseModel):
         if self.first_pool is not None:
             x = self.first_pool(x)
             if mask is not None:
-                # Reuse the same pool (guaranteed parameter-free above) so the mask
-                # downsamples to the identical spatial length as the features.
-                mask = self.first_pool(mask)
+                mask = _pool_mask(self.first_pool, mask)
         if self.first_dropout is not None:
             x = self.first_dropout(x)
 
@@ -558,6 +557,40 @@ def load_dilated_cnn_from_lightning_checkpoint(
         logger.info(f"  Tracks: {len(cast(list, model.target_names))}")
 
     return cast("DilatedCNN", model)
+
+
+def _pool_mask(pool: nn.Module, mask: torch.Tensor) -> torch.Tensor:
+    """Downsample a ``(B, 1, L)`` content mask with the geometry of ``pool``, without calling it.
+
+    The mask must shrink exactly as the features do, but it must not pass through the pool
+    *module*: attribution hooks on that module (tangermeme's DeepLIFT rescale rule for
+    ``MaxPool1d``) record each call's input and output, and a second call with the
+    single-channel mask would overwrite the feature activations and break the backward
+    pass. ``MaxPool1d`` and ``AvgPool1d`` use their functional forms; an ``nn.Sequential``
+    is walked child by child; any other parameter-free leaf pool runs its ``forward``
+    directly, which bypasses module hooks. A composite of another kind is refused, because
+    its ``forward`` would call its children and so their hooks.
+    """
+    with torch.no_grad():
+        if isinstance(pool, nn.MaxPool1d):
+            return F.max_pool1d(mask, pool.kernel_size, pool.stride, pool.padding, pool.dilation, pool.ceil_mode)
+        if isinstance(pool, nn.AvgPool1d):
+            return F.avg_pool1d(
+                mask, pool.kernel_size, pool.stride, pool.padding, pool.ceil_mode, pool.count_include_pad
+            )
+        if isinstance(pool, nn.Sequential):
+            for child in pool:
+                mask = _pool_mask(child, mask)
+            return mask
+        if next(pool.children(), None) is not None:
+            msg = (
+                f"content_mask needs a first_pool that is MaxPool1d, AvgPool1d, a parameter-free leaf pool, or an "
+                f"nn.Sequential of those; got {type(pool).__name__} with child modules, whose forward hooks would "
+                "see the mask. Use one of those pools, or run without a content_mask."
+            )
+            logger.error(msg)
+            raise TypeError(msg)
+        return cast(torch.Tensor, pool.forward(mask))
 
 
 _POOLS = {f"torch.nn.{name}" for name in ("MaxPool1d", "AvgPool1d")} | {

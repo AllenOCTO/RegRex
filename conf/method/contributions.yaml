@@ -23,5 +23,6 @@ gap_handling: segment  # segment: shuffle each run between N/padding/fill separa
 num_steps: 25         # number of integration steps along the path
 num_baselines: 25     # number of shuffled baselines (ignored for baseline_type=zeros); seeded from the root seed
 # Tangermeme-specific options (used when backend=tangermeme)
+completeness: report  # report | strict | off: log DeepLIFT completeness residuals, raise on large ones, or skip them
 n_shuffles: 10
 random_state: 42
