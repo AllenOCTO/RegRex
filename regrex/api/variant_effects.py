@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 import torch
+from tqdm import tqdm
 
 from regrex.data.inputs.variant_data import VariantData
 from regrex.interpretation.utils import eval_mode
@@ -167,7 +168,11 @@ def score_variants(
     ref_chunks: list[npt.NDArray[np.float32]] = []
     alt_chunks: list[npt.NDArray[np.float32]] = []
     offset = 0
-    with torch.no_grad(), eval_mode(module):
+    with (
+        torch.no_grad(),
+        eval_mode(module),
+        tqdm(total=len(variants), desc="Scoring variants", unit="var") as progress,
+    ):
         for ref, alt, _ in variants.iter_batches(batch_size):
             count = len(ref)
             rows = geometry[offset : offset + count]
@@ -188,6 +193,7 @@ def score_variants(
             ref_chunks.append(reduced[:count].to(torch.float32).cpu().numpy())
             alt_chunks.append(reduced[count:].to(torch.float32).cpu().numpy())
             offset += count
+            progress.update(count)
     shape = (0, len(track_names))
     reference = np.concatenate(ref_chunks) if ref_chunks else np.empty(shape, dtype=np.float32)
     alternate = np.concatenate(alt_chunks) if alt_chunks else np.empty(shape, dtype=np.float32)
