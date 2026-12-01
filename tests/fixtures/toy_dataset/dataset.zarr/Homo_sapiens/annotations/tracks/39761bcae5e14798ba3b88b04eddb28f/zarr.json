@@ -1,0 +1,19 @@
+{
+  "attributes": {
+    "description": "Tracks from 2 bigWig files.",
+    "regrex_provenance": {
+      "track_sources": [
+        {
+          "track_id": "celltype_A",
+          "bigwig": "tests/fixtures/toy_dataset/genomic_data/bigwigs/signal1.bw"
+        },
+        {
+          "track_id": "celltype_B",
+          "bigwig": "tests/fixtures/toy_dataset/genomic_data/bigwigs/signal2.bw"
+        }
+      ]
+    }
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}
