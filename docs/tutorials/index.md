@@ -126,6 +126,12 @@ mechanisms.
   chosen-first analysis separate from the optional post-hoc check. **Real data.**
 - [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb)
   — explore motif and position effects. **Synthetic.**
+- [Predicting the effect of a single-base variant](../generated/tutorials/variant_effect_prediction.ipynb)
+  — score SNPs from a VCF, a table or paired sequences with `regrex.score_variants`.
+  **Synthetic.**
+- [Variant effects against experiment: LDLR promoter substitutions](../generated/tutorials/variant_effect_ldlr.ipynb)
+  — score 945 measured substitutions with Enformer and compare with the HepG2 MPRA.
+  **Real data.**
 - [Enhancer cell types across Enformer layers](../generated/tutorials/model_interpretation.ipynb)
   — probe every Enformer layer for the cell type that cortical enhancers label in mouse.
   **Real data.**
@@ -182,6 +188,8 @@ documentation build, because they need private data, long runs, or an external a
 | [Attribution at a promoter](../generated/tutorials/gradient_attribution.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Attribution vs LDLR experiment](../generated/tutorials/attribution_validation_ldlr.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb) | GPU | Synthetic | |
+| [Predicting a variant's effect](../generated/tutorials/variant_effect_prediction.ipynb) | CPU | Synthetic | Pretrained weights |
+| [Variant effects vs LDLR experiment](../generated/tutorials/variant_effect_ldlr.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Enhancer cell types across Enformer layers](../generated/tutorials/model_interpretation.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) | CPU | Real model, arbitrary start sequence | |
 | [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb) | GPU | Synthetic | |
