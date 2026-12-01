@@ -34,15 +34,17 @@
 # constructs, enough to exercise every step on one GPU in a few minutes. Set
 # `REGREX_TUTORIAL_MODE=full` for the complete run.
 #
-# **You need:**
+# **Requirements.** Install RegRex with the [notebooks extra](../../getting-started/installation.md)
+# and open this page from the rendered docs or as a downloaded notebook. The data and model
+# weights download automatically on first use; no RegRex checkout is required once the package is
+# installed.
 #
-# * one CUDA GPU with BF16 support (Ampere or newer, such as an A100, L40S or H100);
+# * one CUDA GPU with BF16 support, such as an NVIDIA L40S, A100, H100 or H200;
 # * network access for the data (5–21 MB per cell type) and the pretrained weights (about 1 GB);
 # * about 3 GB of free disk for the saved checkpoint.
 #
-# The data and weights download on first use, so no RegRex checkout is required. On an older GPU
-# without BF16 (for example a T4 or V100), add `"trainer.precision=32"` to `overrides` in the
-# training cell; it runs slower and uses more memory.
+# On an older GPU without BF16 (for example a T4 or V100), add `"trainer.precision=32"` to
+# `overrides` in the training cell; it runs slower and uses more memory.
 
 # %%
 import os
@@ -69,7 +71,7 @@ PREVIEW = TUTORIAL_MODE == "preview"
 CELL_TYPE = "HepG2"  # the bundle also holds "K562" and "WTC11"
 RUN_DIR = Path("outputs") / f"alphagenome_mpra_{CELL_TYPE}_{TUTORIAL_MODE}"
 DEVICE = torch.device("cuda")
-SEED = 2301
+SEED = 42
 # The test-fold Pearson r must clear this floor, or the evaluation cell raises. It sits well below
 # the expected result, so it only catches a broken model or evaluation path.
 MIN_PEARSON_R = 0.1 if PREVIEW else 0.8
