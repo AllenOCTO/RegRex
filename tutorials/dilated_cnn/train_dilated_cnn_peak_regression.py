@@ -23,6 +23,17 @@
 # predict accessibility in each cell type (track). Each sequence has 2114 DNA bases
 # and one signal value per track.
 
+# %% [markdown]
+# ## Setup
+#
+# This tutorial reads the Zarr store written by the
+# [dataset-building tutorial](../build_zarr_peak_regression/). To run it on its own,
+# sync the prepared store from S3 instead of building it:
+#
+# ```bash
+# aws s3 sync s3://regrex-data/tutorial/M1-human-zemke-zarr/ ./zarr/M1/human/M1_human/
+# ```
+
 # %%
 from pathlib import Path
 from pprint import pformat
