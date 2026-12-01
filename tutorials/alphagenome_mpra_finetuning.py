@@ -25,8 +25,8 @@
 # result.load_model("best")
 # ```
 #
-# With the full training split (about 11 minutes on one L40S GPU) the fine-tuned encoder reaches a
-# test-fold Pearson *r* of about **0.89**, matching the published two-stage reference
+# With the full training split (about 10 minutes on one L40S GPU) the fine-tuned encoder reaches a
+# test-fold Pearson *r* of **0.89**, matching the published two-stage reference
 # ([genomicsxai.github.io/blogs/2026-002](https://genomicsxai.github.io/blogs/2026-002/), by Alan
 # Murphy, Alejandra Durán and Peter K. Koo).
 #
@@ -216,8 +216,9 @@ plt.show()
 # %% [markdown]
 # The preview trains on 768 constructs for a minute, so its correlation only shows that the path
 # works. In full mode (4 epochs over 98,336 training constructs, batch 256) this direct fine-tune
-# reached Pearson *r* = **0.887** on the 12,298 test constructs, the value the reference reports
-# after its 150-epoch, two-stage schedule (0.864 with the frozen encoder, 0.887 after unfreezing).
+# reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.891),
+# on par with the 0.887 the reference reports after its 150-epoch, two-stage schedule (0.864 with
+# the frozen encoder).
 #
 # ## Next steps
 #
