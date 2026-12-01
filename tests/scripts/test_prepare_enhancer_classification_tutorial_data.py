@@ -47,3 +47,30 @@ def test_groups_join_across_columns_and_respect_chromosomes():
     )
     assert groups[0] == groups[1]
     assert groups[2] != groups[0]
+
+
+def test_store_keeps_one_validated_row_per_sequence_in_class_order(tmp_path):
+    """Only labelled rows with a class enter the store, deduplicated by sequence, with one-hot targets."""
+    module = _load()
+    table = pd.DataFrame(
+        {
+            "enhancer_id": ["e0", "e1", "e2", "e3", "e4"],
+            "genome": ["mm10"] * 5,
+            "primary_tcp": ["Astro", "Sst", "Sst", "L5_ET", "Neuron"],
+            "labeling": ["On_Target_strong", "On_Target_weak", "On_Target_weak", "No_Labeling_none", "On_Target_weak"],
+            "cell_class": ["Non-neuronal", "GABAergic", "GABAergic", "Glutamatergic", None],
+            "split": ["train", "val", "val", "test", "train"],
+            "sequence": ["ACGT" * 100, "GGCC" * 100, "GGCC" * 100, "TTAA" * 100, "CCAA" * 100],
+        }
+    )
+    data = module.write_store(table, tmp_path / "store.zarr").split("split")
+    assert data.sequences["id"].tolist() == ["e0", "e1"]  # e2 duplicates e1, e3 unlabelled, e4 classless
+    assert data.tracks["track_id"].tolist() == list(module.CLASSES)
+    assert data.input_length == module.INPUT_LENGTH
+    target = data.target()
+    assert target.shape == (2, 1, len(module.CLASSES))
+    assert target[:, 0].argmax(axis=1).tolist() == [
+        module.CLASSES.index("Non-neuronal"),
+        module.CLASSES.index("GABAergic"),
+    ]
+    assert data.seq(as_str=True)[0].strip(".") == "ACGT" * 100  # centred in padding ("." in strings)

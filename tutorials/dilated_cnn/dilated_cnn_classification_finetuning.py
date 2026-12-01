@@ -18,9 +18,10 @@
 # which broad class of cortical cells it drives expression in? We take enhancers that were
 # validated in mouse cortex, each assigned the broad class of the cells it labelled:
 # **glutamatergic**, **GABAergic** or **non-neuronal**, and turn the pretrained `BG-human-dilatedCNN`
-# into a three-class classifier. It takes three calls:
+# into a three-class classifier:
 #
 # ```python
+# data = rr.Data("s3://regrex-data/tutorial/cortical-enhancers/v1/cortical_enhancers.zarr").split("split")
 # model = rr.Model("dilated_cnn", checkpoint="BG-human-dilatedCNN", head="dilated_cnn_logits", data=data)
 # result = rr.experiments.Training(model=model, data=data, task="sequence_classification", ...).run()
 # result.model  # the classifier, with its best-by-validation weights
@@ -31,81 +32,52 @@
 # accuracy of about 0.7 (chance is 0.33). Non-neuronal enhancers separate best from the
 # rest; most errors confuse the two neuronal classes.
 #
-# **Requirements:** install RegRex. Training takes about a minute on a GPU or 7 minutes on
-# a CPU. Downloads the public 25 MB
+# **Requirements:** install RegRex with the `notebooks` extra, which includes `s3fs` for
+# reading the public `regrex-data` bucket. Training takes about a minute on a GPU or 7
+# minutes on a CPU. Downloads the public 25 MB
 # [`BG-human-dilatedCNN`](https://huggingface.co/AllenInstitute/BG-human-dilatedCNN)
-# checkpoint and a checksum-verified 0.15 MB table of enhancers.
+# checkpoint; the 0.3 MB dataset is read from S3.
 
 # %%
 from pathlib import Path
 
+import fsspec
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import pooch
 import torch
 
 import regrex as rr
-from regrex.data import SequenceData
 from regrex.plotting import plot_heatmap, plot_roc
 from regrex.training.metrics import MulticlassAUROCMetric, MulticlassBalancedAccuracyMetric
 
 RUN_DIR = Path("outputs") / "enhancer_classification"  # move it away to run the page again
+fsspec.config.conf["s3"] = {"anon": True}  # the bucket is public: read it without AWS credentials
 
 # %% [markdown]
-# ## Load validated enhancers
+# ## Open the validated enhancers
 #
-# The table is Table S2 of
+# The enhancers come from Table S2 of
 # [Ben-Simon, Hooper, Narayan et al. 2025](https://doi.org/10.1016/j.cell.2025.05.002)
-# (cite them when you use the data), a suite of enhancer AAVs for cortical cell types, with
-# each enhancer's tested genomic sequence added. Each enhancer was designed for one target
-# population (`primary_tcp`, for example `L5_ET` or `Sst`), packaged into an AAV and
-# scored by whether it labelled that population in mouse cortex (`labeling`).
+# (cite them when you use the data), a suite of enhancer AAVs for cortical cell types. Each
+# enhancer was designed for one target population (`primary_tcp`, for example `L5_ET` or
+# `Sst`), packaged into an AAV and scored by whether it labelled that population in mouse
+# cortex (`labeling`).
 #
-# We keep the enhancers that labelled their target (`On_Target_strong` or `On_Target_weak`);
-# for them, the target's broad `cell_class` is a validated label. A few inserts were tested
-# under several IDs, so we keep one row per sequence. The `split` column assigns train,
-# validation and test rows so that orthologous mouse and human versions of an enhancer
-# always share a split. The
+# The dataset store on S3 keeps the 309 enhancers that labelled their target
+# (`On_Target_strong` or `On_Target_weak`); for them, the target's broad `cell_class` is a
+# validated label. Each row holds the tested genomic sequence, centred in the model's
+# 2,114 bp input with the canonical padding value on both sides, and its class as a one-hot
+# target over the three tracks. The `split` column keeps orthologous mouse and human
+# versions of an enhancer in the same split. The
 # [bundle README](https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/README.md)
-# records the sources and how the split was drawn.
+# describes how the store was built; to build one from your own table, see
+# [Saving a sequence table](../supervised_table_export/).
 
 # %%
-path = pooch.retrieve(
-    "https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/cortical_enhancers.tsv.gz",
-    known_hash="sha256:42fce06f7aba4506fa698115ff384f72320101a98293214d83afe8fa605454a8",
-)
-enhancers = pd.read_csv(path, sep="\t")
-validated = enhancers["labeling"].str.startswith("On_Target", na=False) & enhancers["cell_class"].notna()
-enhancers = enhancers[validated].drop_duplicates("sequence").reset_index(drop=True)
-pd.crosstab(enhancers["cell_class"], enhancers["split"], margins=True)
-
-# %% [markdown]
-# ## Build the dataset
-#
-# The model reads 2,114 bp; the enhancers are 200 to 2,200 bp long (median 559 bp).
-# `SequenceData` centres each sequence and fills both sides with the canonical padding
-# value (`PADDING_INDEX`), which the model sees as an uninformative base; the one longer
-# enhancer is centre-cropped. The label is stored as a one-hot target over the
-# three classes, shaped `(enhancers, 1, 3)`, in the order given by `class_order`.
-# `to_zarr` writes the dataset store that training reads.
-
-# %%
-CLASSES = ["Glutamatergic", "GABAergic", "Non-neuronal"]
-INPUT_LENGTH = 2114  # BG-human-dilatedCNN input length; rr.Model checks it
-
-seq = SequenceData(enhancers["sequence"].tolist(), INPUT_LENGTH).integer_encoded.numpy()
-labels = enhancers["cell_class"].map(CLASSES.index).to_numpy()
-data = rr.Data.from_arrays(
-    seq,
-    np.eye(len(CLASSES), dtype=np.float32)[labels][:, None, :],
-    tracks=pd.DataFrame({"track_id": CLASSES}),
-    sequences=enhancers[["enhancer_id", "split"]].rename(columns={"enhancer_id": "id"}),
-    species="mouse_and_human",  # a label for this group of rows
-    target_metadata={"target": {"kind": "categorical", "class_order": CLASSES}},
-    sequence_roles={"split": "split"},
-)
-data = data.to_zarr(RUN_DIR / "cortical_enhancers.zarr").split("split")
+data = rr.Data("s3://regrex-data/tutorial/cortical-enhancers/v1/cortical_enhancers.zarr").split("split")
+CLASSES = data.tracks["track_id"].tolist()
+pd.crosstab(data.sequences["cell_class"], data.sequences["split"], margins=True)
 
 # %% [markdown]
 # ## Declare the classifier
@@ -237,10 +209,11 @@ plt.show()
 #
 # ## Check the result
 #
-# These checks hold for this checkpoint, table and seed. They would fail if the classifier
+# These checks hold for this checkpoint, dataset and seed. They would fail if the classifier
 # lost its signal or the class order were scrambled between the data and the model.
 
 # %%
+assert CLASSES == ["Glutamatergic", "GABAergic", "Non-neuronal"]
 assert list(classifier.target_names) == CLASSES
 assert logits.shape == (len(test.sequences), 1, len(CLASSES))
 assert scores["AUROC"] > 0.8, f"test AUROC {scores['AUROC']:.3f} dropped"
@@ -250,13 +223,16 @@ assert scores["balanced accuracy"] > 0.6, f"test balanced accuracy {scores['bala
 # ## Next steps
 #
 # * **Cross-validate.** With 63 test enhancers the scores move by a few hundredths between
-#   seeds. The table's `fold` column holds five grouped folds (`split` is fold 0 as test
-#   and fold 1 as validation); rebuild `split` from another fold to rotate the test set.
+#   seeds. The bundle's table, `cortical_enhancers.tsv.gz`, holds every enhancer with five
+#   grouped folds in its `fold` column (`split` is fold 0 as test and fold 1 as
+#   validation). Build a store per fold with `rr.Data.from_arrays` and `to_zarr`, as in
+#   [Saving a sequence table](../supervised_table_export/), to rotate the test set.
 # * **Fine-tune the whole network.** Pass `freezing=None` to `Training` to update the
 #   pretrained layers too. On these 184 enhancers it overfits and scores lower (test AUROC
 #   about 0.77) than the linear probe.
-# * **Ask another question.** Classify finer target populations (`primary_tcp`), or
-#   predict whether an enhancer labelled its target at all (`labeling`) from all rows.
+# * **Ask another question.** Classify finer target populations (`primary_tcp`, also in
+#   `data.sequences`), or predict from the bundle's table whether an enhancer labelled its
+#   target at all (`labeling`).
 # * **Reuse the classifier.** `result.load_model("best")` rebuilds it from the checkpoint
 #   file, as a later session would with `rr.Model.from_checkpoint(path)`;
 #   `training.to_yaml("run.yaml")` writes the configuration for `python -m regrex.train`.

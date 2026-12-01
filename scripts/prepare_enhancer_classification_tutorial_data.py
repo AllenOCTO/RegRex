@@ -1,10 +1,12 @@
 """Prepare the input bundle of the enhancer classification tutorial.
 
-The tutorial reads one table from ``s3://regrex-data/tutorial/cortical-enhancers/<version>/``
-(public, also served at https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/<version>/)
-and pins its SHA-256. The table is ``data/enhancers/motor_cortex_enhancers.csv`` (Table S2 of the
-cortical enhancer AAV suite) with each genomic enhancer's tested sequence, its broad target cell
-class and a locus-grouped train/val/test split, so the tutorial needs no genome FASTA:
+The bundle at ``s3://regrex-data/tutorial/cortical-enhancers/<version>/`` (public, also served at
+https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/<version>/) holds two files. The
+table is ``data/enhancers/motor_cortex_enhancers.csv`` (Table S2 of the cortical enhancer AAV suite)
+with each genomic enhancer's tested sequence, its broad target cell class and a locus-grouped
+train/val/test split. The dataset store holds the validated enhancers of that table as a
+three-class classification dataset for ``BG-human-dilatedCNN``, which the tutorial trains on
+directly from S3. Neither needs a genome FASTA:
 
     uv run python scripts/prepare_enhancer_classification_tutorial_data.py \\
         --hg38 hg38.fa --mm10 mm10.fa data/cortical-enhancers
@@ -23,6 +25,8 @@ import pandas as pd
 import pyfaidx
 from sklearn.model_selection import StratifiedGroupKFold
 
+import regrex as rr
+from regrex.data import SequenceData
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_utils import parse_region
 
@@ -30,6 +34,10 @@ logger = setup_logger(__name__)
 
 SOURCE = Path(__file__).resolve().parents[1] / "data" / "enhancers" / "motor_cortex_enhancers.csv"
 TABLE_NAME = "cortical_enhancers.tsv.gz"
+STORE_NAME = "cortical_enhancers.zarr"
+CLASSES = ("Glutamatergic", "GABAergic", "Non-neuronal")  # class order of the store's target tracks
+INPUT_LENGTH = 2114  # BG-human-dilatedCNN input length
+STORE_COLUMNS = ["genome", "primary_tcp", "labeling", "cell_class", "split"]
 GENOMIC_TYPES = ("Enhancer", "Promoter")  # "Bashed enhancer" inserts are synthetic concatemers
 N_FOLDS = 5  # fold 0 is the test split, fold 1 validation, the rest training
 SEED = 0
@@ -143,14 +151,42 @@ def prepare_table(source: pd.DataFrame, genomes: dict[str, pyfaidx.Fasta]) -> pd
     return out
 
 
+def validated_enhancers(table: pd.DataFrame) -> pd.DataFrame:
+    """Rows that labelled their target and have a broad class, one per tested sequence."""
+    validated = table["labeling"].str.startswith("On_Target", na=False) & table["cell_class"].notna()
+    # A few inserts were tested under several IDs; keep the first ID of each sequence.
+    return table[validated].drop_duplicates("sequence").reset_index(drop=True)
+
+
+def write_store(table: pd.DataFrame, path: Path) -> rr.Data:
+    """Write the validated enhancers as a categorical store: one-hot `(N, 1, 3)` targets over `CLASSES`.
+
+    Sequences are centred and filled to `INPUT_LENGTH` with the canonical padding value
+    (longer ones are centre-cropped).
+    """
+    rows = validated_enhancers(table)
+    seq = SequenceData(rows["sequence"].tolist(), INPUT_LENGTH).integer_encoded.numpy()
+    labels = rows["cell_class"].map(CLASSES.index).to_numpy()
+    data = rr.Data.from_arrays(
+        seq,
+        np.eye(len(CLASSES), dtype=np.float32)[labels][:, None, :],
+        tracks=pd.DataFrame({"track_id": list(CLASSES)}),
+        sequences=rows[["enhancer_id", *STORE_COLUMNS]].rename(columns={"enhancer_id": "id"}),
+        species="mouse_and_human",  # a label for this group of rows, which mixes both genomes
+        target_metadata={"target": {"kind": "categorical", "class_order": list(CLASSES)}},
+        sequence_roles={"split": "split"},
+    )
+    return data.to_zarr(path)
+
+
 README = """# Cortical enhancer AAVs: tested sequences and target cell classes
 
 Input of the RegRex tutorials *Classifying enhancers by target cell class* and
 *Enhancer cell types across Enformer layers*.
-This is version 1, at `https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/`; no credentials
-are needed. The tutorial downloads the table, checks it against the SHA-256 pinned in its source and
-caches it. A published version never changes; a rebuild with different contents is published as the
-next version.
+This is version 1, at `s3://regrex-data/tutorial/cortical-enhancers/v1/` (also
+`https://regrex-data.s3.amazonaws.com/tutorial/cortical-enhancers/v1/`); no credentials are needed. A
+tutorial that downloads the table checks it against the SHA-256 pinned in its source. A published version
+never changes; a rebuild with different contents is published as the next version.
 
 The bundle was built by `scripts/prepare_enhancer_classification_tutorial_data.py` in the RegRex repository
 from `data/enhancers/motor_cortex_enhancers.csv` (Table S2 of the paper below).
@@ -160,7 +196,8 @@ from `data/enhancers/motor_cortex_enhancers.csv` (Table S2 of the paper below).
 | File | Contents |
 |---|---|
 | `{table}` | {num_rows} enhancers and promoters, one per row (see columns below) |
-| `SHA256SUMS` | SHA-256 of the file above |
+| `{store}` | RegRex dataset store of the {num_store} validated enhancers, for training classifiers (see below) |
+| `SHA256SUMS` | SHA-256 of `{table}` |
 
 | Column | Contents |
 |---|---|
@@ -188,6 +225,16 @@ the `test` split, fold 1 `val` and the rest `train`; for cross-validation use `f
 |---|---|---|---|
 | All rows | {all_train} | {all_val} | {all_test} |
 | `On_Target_*` with a `cell_class` | {on_train} | {on_val} | {on_test} |
+
+## Classification store
+
+`{store}` holds the rows of `{table}` whose `labeling` starts with `On_Target` and that have a
+`cell_class`, one row per tested sequence (a few inserts were tested under several IDs; the first ID
+is kept). Its target is categorical: one-hot over the tracks {classes}, in that `class_order`,
+shaped `(enhancers, 1, 3)`. Sequences are centred in {length} bp, the input length of
+`BG-human-dilatedCNN`, with the canonical padding value on both sides; longer sequences are
+centre-cropped. The sequences annotation keeps `id` (`enhancer_id`), {store_columns}, with `split`
+declared as the split. Open it with `regrex.Data("s3://regrex-data/tutorial/cortical-enhancers/v1/{store}")`.
 
 ## Sources
 
@@ -230,12 +277,18 @@ def main() -> None:
     # mtime=0 keeps the gzip header, and so the checksum, identical across rebuilds.
     table.to_csv(path, sep="\t", index=False, compression={"method": "gzip", "mtime": 0})
     (args.output_dir / "SHA256SUMS").write_text(f"{sha256(path)}  {TABLE_NAME}\n")
+    store = write_store(table, args.output_dir / STORE_NAME)
 
     validated = table[table["labeling"].str.startswith("On_Target", na=False) & table["cell_class"].notna()]
     counts = {name: frame["split"].value_counts() for name, frame in (("all", table), ("on", validated))}
     readme = README.format(
         table=TABLE_NAME,
         num_rows=len(table),
+        store=STORE_NAME,
+        num_store=len(store.sequences),
+        classes=", ".join(f"`{name}`" for name in CLASSES),
+        length=INPUT_LENGTH,
+        store_columns=", ".join(f"`{name}`" for name in STORE_COLUMNS),
         n_folds=N_FOLDS,
         last_fold=N_FOLDS - 1,
         seed=SEED,
@@ -246,7 +299,7 @@ def main() -> None:
         table_licence=TABLE_LICENCE,
     )
     (args.output_dir / "README.md").write_text(readme)
-    logger.info(f"Wrote {TABLE_NAME} ({len(table)} rows), SHA256SUMS and README.md to {args.output_dir}")
+    logger.info(f"Wrote {TABLE_NAME} ({len(table)} rows), {STORE_NAME}, SHA256SUMS and README.md to {args.output_dir}")
 
 
 if __name__ == "__main__":
