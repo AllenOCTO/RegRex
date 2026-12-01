@@ -114,7 +114,7 @@ if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_me
 
 # %% jupyter={"source_hidden": true}
 inputs = pooch.create(
-    path=pooch.os_cache("regrex") / "tutorial-attribution-v1",
+    path=pooch.os_cache("regrex") / "tutorial-attribution-v2",
     base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/",
     registry={
         "loci.tsv": "sha256:81b0af43fd65a28ee9fca2872a605fcfab705ac0509e10f3ba52f5b3462b5e4e",
