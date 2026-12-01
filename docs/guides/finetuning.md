@@ -56,6 +56,9 @@ The weights and head you choose must match the data's input length.
 | Enformer | `config_finetune` | `EleutherAI/enformer-official-rough` (HuggingFace) | 196,608 bp |
 | Borzoi | `config_finetune_borzoi` | `johahi/borzoi-replicate-0` (HuggingFace) | 524,288 bp |
 | AlphaGenome | `config_finetune_alphagenome` | `gtca/alphagenome_pytorch` (HuggingFace) | 1,048,576 bp |
+| AlphaGenome (MPRA) | `config_finetune_alphagenome_mpra` | `alphagenome_all_folds` checkpoint (`gtca/alphagenome_pytorch`) | 281 bp reporter construct |
+| DilatedCNN (scalar regression) | `config_finetune_dilated_cnn` | Your HuggingFace repo (`finetuning.pretrained_model.model_name`) | Matches the checkpoint, 2,114 bp by default |
+| DilatedCNN (classification) | `config_finetune_classification_dilated_cnn` | `BG-human-dilatedCNN` (zoo alias) | Matches the checkpoint, 2,114 bp by default |
 
 ## Enformer finetuning
 
@@ -196,4 +199,4 @@ normalization statistics.
 
 ## Outputs
 
-Checkpoints, resolved config, and W&B logs in `hydraruns/<name>/<timestamp>/`.
+Checkpoints, resolved config, and W&B logs in `hydraruns/<name>/`.

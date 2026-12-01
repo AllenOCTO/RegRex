@@ -288,11 +288,19 @@ uv run python regrex/train.py \
 
 ### DilatedCNN
 
+DilatedCNN and CREsted predict one output bin per track, so the scalar
+`task=peak_regression_poisson` needs a scalar dataset with one output bin. The
+profile store `data=demo/single_species` does not fit; these examples use the scalar
+toy store, which you build once with
+`uv run python -m regrex.data.preparation.zarr_build preprocess=demo/single_species_scalar_output`.
+For a worked run on real data, see
+[Train a DilatedCNN on human motor-cortex data](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
+
 ```bash
 uv run python regrex/train.py \
     model=dilated_cnn \
     task=peak_regression_poisson \
-    data=demo/single_species datamodule=demo/default \
+    data=demo/single_species_scalar_output datamodule=demo/default \
     trainer.max_epochs=5 \
     scheduler=linear_warmup_linear_decay \
     name=dilated_cnn_test
@@ -310,7 +318,7 @@ uv run python regrex/train.py \
         model=crested \
         task=peak_regression_poisson \
         training=crested \
-        data=demo/single_species datamodule=demo/default \
+        data=demo/single_species_scalar_output datamodule=demo/default \
         trainer.max_epochs=5 \
         name=crested_test
 ```
@@ -519,11 +527,14 @@ same space.
     unaffected.
 
     `prediction_space` is not stored in Lightning checkpoints — it comes from
-    the Hydra config at load time. If you trained with
-    `model.prediction_space=model`, set it explicitly when reloading the
-    checkpoint (e.g. `model=alphagenome_from_checkpoint
-    model.prediction_space=model`); otherwise the default `experimental` will
-    be used silently.
+    the Hydra config at load time. `model=alphagenome_from_checkpoint` has no
+    `prediction_space` option, so a checkpoint reloaded through it always
+    predicts in the default `experimental` space. To continue a run trained with
+    `model.prediction_space=model`, keep `model=alphagenome
+    model.prediction_space=model` and resume with
+    `+resume_from_checkpoint=/path/to/last.ckpt`. When finetuning the pretrained
+    weights with `--config-name config_finetune_alphagenome`, set
+    `finetuning.pretrained_model.prediction_space=model`.
 
 ## Key configuration options
 
@@ -701,7 +712,7 @@ uv run python regrex/train.py \
 ```bash
 uv run python regrex/train.py \
     data=single_species datamodule=profile \
-    resume_from_checkpoint=/path/to/checkpoint.ckpt \
+    +resume_from_checkpoint=/path/to/checkpoint.ckpt \
     name=resumed_run
 ```
 
@@ -727,14 +738,12 @@ and step state, remove `warm_start_from`.
 Checkpoints are saved to a **stable directory** derived from config:
 
 ```text
-hydraruns/<name>/<species>/checkpoints/
+hydraruns/<name>/checkpoints/
 ```
 
+The `ModelCheckpoint` callback resolves it as `${hydra:runtime.output_dir}/checkpoints`.
 The experiment name determines the run directory — same name always maps to the
 same directory, enabling seamless resume across restarts.
-
-Checkpoints are stored at `hydraruns/<name>/checkpoints/` (resolved via
-`${hydra:runtime.output_dir}/checkpoints` in the `ModelCheckpoint` callback).
 
 `last.ckpt` is always kept (via `save_last: true` on the `ModelCheckpoint`
 callback).  On the next launch, if `resume_from_checkpoint` is not explicitly
@@ -778,8 +787,8 @@ Default callbacks (the [training setup](#training-setup) and the
 
 | Callback | Purpose |
 |----------|---------|
-| `lr_monitor` | Logs learning rate to W&B |
-| `checkpoint` | Saves best and last checkpoints |
+| `learning_rate_monitor` | Logs learning rate to W&B |
+| `model_checkpoint` | Saves best and last checkpoints |
 | `early_stopping` | Stops training when validation loss plateaus |
 | `correlation_heatmap` | Logs per-track correlation heatmaps |
 | `visualize_tracks` | Plots predicted vs actual tracks |
@@ -825,8 +834,9 @@ differ slightly from the mean of its per-track values.
     species trained in that step. See
     [One species per optimizer step](data-preparation/multi-species.md#one-species-per-optimizer-step).
 
-To disable W&B:
+To disable W&B, remove the logger group, or keep it and set `WANDB_MODE=disabled`:
 
 ```bash
-uv run python regrex/train.py logger=null
+uv run python regrex/train.py ~logger
+WANDB_MODE=disabled uv run python regrex/train.py
 ```
