@@ -138,7 +138,8 @@ model.config["head"]
 # | `overrides` | see below | Shorten the warm-up to one epoch, train locally without W&B, keep one best checkpoint (each holds the whole model, about 2.5 GB) and, in the preview, stop after a few batches. |
 #
 # `training.preview()` checks the composition against the data and task without building
-# anything; its `stages` entry shows which groups will train.
+# anything; its `stages` entry shows which groups will train. During `run`, a progress bar
+# tracks each epoch (in Jupyter it needs `ipywidgets`, part of the `notebooks` extra).
 
 # %%
 BATCH_SIZE = 32 if PREVIEW else 256
@@ -147,7 +148,6 @@ overrides = [
     f"scheduler.total_iters={train_batches}",  # warm up over the first epoch
     "~logger",
     "trainer.devices=1",
-    "trainer.enable_progress_bar=false",
     "trainer.enable_model_summary=false",
     "callbacks.model_checkpoint.save_top_k=1",
 ]
