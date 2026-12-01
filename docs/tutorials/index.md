@@ -108,8 +108,10 @@ full-training metrics.
 ## Custom model
 
 [Implement a new model](../generated/tutorials/implement_new_model.ipynb) implements the
-shared model interface, registers it, and checks that differentiable one-hot inputs
-preserve gradients. **Synthetic**, CPU-sized. Start here before adding an architecture.
+shared model interface and checks that differentiable one-hot inputs preserve gradients.
+It then trains the model with `Training.run` to find a planted motif, checks held-out
+predictions and attributions, and declares it in YAML for the command line.
+**Synthetic**, about two minutes on a CPU. Start here before adding an architecture.
 
 ## Interpretation
 
