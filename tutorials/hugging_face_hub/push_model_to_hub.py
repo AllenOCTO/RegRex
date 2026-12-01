@@ -22,9 +22,10 @@
 # [Hugging Face Hub](https://huggingface.co/) holding the checkpoint and that card, and the same
 # model loaded back from the Hub.
 #
-# **Requirements.** The checkpoint, model card preview and provenance check run without an
-# account. From "Choose the destination" on, you need a Hugging Face account and a token with
-# write access in the `HF_TOKEN` environment variable or a `.env` file; see the
+# **Requirements.** With the default `PUSH_TO_HUB = False`, every cell runs without an account:
+# the checkpoint, model card preview and provenance check. To push, you need a Hugging Face
+# account and a token with write access in the `HF_TOKEN` environment variable or a `.env` file;
+# see the
 # [Hugging Face Hub guide](../../../guides/huggingface-hub/). No GPU or downloads are needed: the
 # model to share is trained for one epoch on random data, which takes under a minute on a CPU.
 #
@@ -125,13 +126,18 @@ provenance = rr.Model.from_checkpoint(checkpoint_path).provenance
 # %% [markdown]
 # ## Choose the destination
 #
-# From here on you need the write token. Every Hugging Face account can create repositories
-# under its own username, so the destination is derived from your token.
+# The upload is off by default so that running every cell never creates a repository by
+# accident. Set `PUSH_TO_HUB = True` once you have checked the card and the provenance above;
+# this cell then reads your write token. Every Hugging Face account can create
+# repositories under its own username, so the destination is derived from that token.
 
 # %%
-token = get_hf_token(required=True)
-REPO_ID = f"{whoami(token=token)['name']}/{REPO_NAME}"
-logger.info("Destination repository: %s", REPO_ID)
+PUSH_TO_HUB = False  # set to True to sign in and create or update the repository below
+
+if PUSH_TO_HUB:
+    token = get_hf_token(required=True)
+    REPO_ID = f"{whoami(token=token)['name']}/{REPO_NAME}"
+    logger.info("Destination repository: %s", REPO_ID)
 
 # %% [markdown]
 # ## Push to the Hub
@@ -141,21 +147,16 @@ logger.info("Destination repository: %s", REPO_ID)
 # private, and if the repository already exists as a public one, `push_to_hub` stops instead of
 # uploading.
 #
-# The upload is off by default so that running every cell never creates a repository by
-# accident. Set `PUSH_TO_HUB = True` once you have checked the card and the provenance above.
-#
 # For a real model, add what readers need to reuse it: evaluation metrics with
 # `metrics={"eval__pearson_mean": ..., "train__loss": ...}` (read from a W&B summary next to the
 # checkpoint when omitted), and a license with `license=` or `license_file=`.
 
 # %%
-PUSH_TO_HUB = False  # set to True to create or update REPO_ID on the Hub with this checkpoint
-
 if PUSH_TO_HUB:
     url = push_to_hub(checkpoint_path, repo_id=REPO_ID, private=True, description=DESCRIPTION, tags=TAGS)
     logger.info("Model available at: %s", url)
 else:
-    logger.info("PUSH_TO_HUB is False: nothing was uploaded to %s.", REPO_ID)
+    logger.info("PUSH_TO_HUB is False: nothing was uploaded.")
 
 # %% [markdown]
 # ## Load the model back

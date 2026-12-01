@@ -141,9 +141,11 @@ logger.info(f"Created {len(seq_data)} background sequences ({INPUT_LENGTH:,} bp 
 # %% [markdown]
 # ## Define motifs to test
 #
-# Motifs may contain `A`, `C`, `G`, `T` and `N`; an `N` is inserted as an all-zero
-# one-hot wildcard position. Other IUPAC ambiguity codes (S, W, R, …) raise a
-# `ValueError`, so resolve them to concrete bases first, as the AP-1 motif below does.
+# Motifs may contain `A`, `C`, `G`, `T` and `N`. An `N` is a wildcard: that position
+# is left out of the substitution and keeps the background base, so a motif with `N`
+# tests a partially specified site, not an unknown base. Other IUPAC ambiguity codes
+# (S, W, R, …) raise a `ValueError`, so resolve them to concrete bases first, as the
+# AP-1 motif below does.
 #
 # Choose consensus sequences for the motifs you want to test.  The examples
 # below cover five TF families commonly studied in enhancer biology:
