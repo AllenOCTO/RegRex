@@ -420,13 +420,14 @@ For multi-model generation the preset is applied to every model; override indivi
 
 ## Tutorial: DilatedCNN inference on brain cell types
 
-`tutorials/dilated_cnn/dilated_cnn_inference.py` demonstrates inference on brain cell type accessibility data. It needs your own CREsted-style AnnData of regions and an hg38 FASTA: set `ADATA_PATH` and `GENOME_FASTA` to your files. It covers:
+`tutorials/dilated_cnn/dilated_cnn_inference.py` runs the pretrained `BG-human-dilatedCNN` on 1,000 held-out
+regions downloaded from a public, checksum-pinned table, and compares its predictions with measured accessibility
+in 59 basal ganglia cell types. It runs on a CPU in about a minute and covers:
 
-1. Loading AnnData with 59 brain cell types
-2. Loading a DilatedCNN from a Lightning checkpoint
-3. Fetching genomic sequences from hg38
-4. Batched inference with per-cell-type correlation analysis
-5. Visualization (bar charts, scatter plots, heatmaps)
+1. Loading the model with `load_model` and the regions' sequences with `SequenceData.from_model`
+2. Batched prediction with `forward_onehot`
+3. Measured-versus-predicted scatter and per-cell-type correlation
+4. Whether the model finds the cell type a region is specific to
 
 To run it as a notebook:
 

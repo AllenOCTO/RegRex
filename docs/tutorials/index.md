@@ -78,9 +78,10 @@ Prepare the stores the training tutorials read.
   **Not runnable from a fresh checkout:** its benchmark table and starting checkpoint
   are not public yet.
 - [Inference](../generated/tutorials/dilated_cnn_inference.ipynb)
-  — score regions from AnnData.
-  **Not runnable from a fresh checkout:** its AnnData, genome FASTA, and checkpoint
-  are not public yet.
+  — run the pretrained basal ganglia model on 1,000 held-out regions, compare its
+  predictions with measured accessibility in 59 cell types, and check whether it finds
+  the cell type a region is specific to. **Real data.** CPU, about a minute, public
+  downloads under 30 MB.
 
 ## Enformer
 
@@ -170,7 +171,7 @@ documentation build, because they need private data, long runs, or an external a
 | [DilatedCNN training](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb) | Manual | Real | Prepared store, BF16 GPU, W&B |
 | [DilatedCNN finetuning](../generated/tutorials/dilated_cnn_finetuning.ipynb) | CPU | Synthetic | |
 | [DilatedCNN classification finetuning](../generated/tutorials/dilated_cnn_classification_finetuning.ipynb) | Blocked | — | Benchmark table not public |
-| [DilatedCNN inference](../generated/tutorials/dilated_cnn_inference.ipynb) | Blocked | — | AnnData and FASTA not public |
+| [DilatedCNN inference](../generated/tutorials/dilated_cnn_inference.ipynb) | CPU | Real | Public downloads only |
 | [Enformer training](../generated/tutorials/train_enformer.ipynb) | Manual | Real | Prepared store, BF16 GPU |
 | [AlphaGenome lentiMPRA finetuning](../generated/tutorials/alphagenome_mpra_finetuning.ipynb) | GPU | Real | Bounded preview by default |
 | [Implement a new model](../generated/tutorials/implement_new_model.ipynb) | CPU | Synthetic | |

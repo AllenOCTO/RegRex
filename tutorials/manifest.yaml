@@ -46,8 +46,9 @@ tutorials:
   - name: dilated_cnn_inference
     group: Dilated CNN
     title: Dilated CNN inference
-    execution: blocked
-    reason: Requires a public replacement for workstation-local AnnData and FASTA paths.
+    execution: cpu
+    timeout_minutes: 10
+    minimum_figures: 3
 
   - name: train_enformer
     group: Enformer
