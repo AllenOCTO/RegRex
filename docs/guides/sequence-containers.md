@@ -190,7 +190,7 @@ Type-hint against the base class so functions accept either container.
 | `iter_onehot_batches(batch_size, desc=None, requires_grad=False)` | yields `(start, end, batch)` | Memory-bounded; never materialises the full tensor on GPU. |
 
 `L` always equals `input_length` after construction — sequences shorter than
-`input_length` are centre-padded with `N`; sequences longer than
+`input_length` are centre-padded with `PADDING_INDEX` (`-1`); sequences longer than
 `input_length` are centre-cropped.
 
 ### Geometry & device

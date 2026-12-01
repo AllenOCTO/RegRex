@@ -46,7 +46,8 @@ to adapt an example to your model, data, or compute environment.
 
 **New to the Python API?** [List available models and go from real DNA to a plot](getting-started/quick-start.md#python-api-from-dna-to-a-plot)
 with pretrained Enformer, HBE1 and ACTB sequences, and named K562/HepG2 tracks. The prediction example
-requires a CUDA GPU and public downloads; listing models does not download weights.
+runs on a CUDA GPU or a CPU (about 6 GB RAM and 2 minutes on 4 cores, after a one-time weight
+download) with no W&B login; listing models does not download weights.
 
 Start from a biological question. The links below take you to worked tutorials
 or a focused guide, with data and compute requirements stated up front.
@@ -105,7 +106,10 @@ Use pretrained Enformer to design candidate sequences toward specified predicted
 DNase activity in **HepG2** and **K562**. The example downloads model weights;
 its candidates still need experimental validation.
 
-[Follow the sequence-design guide](guides/generation.md#basic-usage)
+- [Design a sequence for one cell type](generated/tutorials/sequence_design.ipynb)
+  — worked tutorial; the public basal ganglia DilatedCNN, about three minutes on a CPU.
+- [Follow the Enformer sequence-design guide](guides/generation.md#basic-usage)
+  — CLI guide for HepG2 and K562 targets; downloads pretrained Enformer weights.
 
 </div>
 

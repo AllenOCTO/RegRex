@@ -2,6 +2,12 @@
 
 This guide walks you through preparing a multi-species zarr dataset with orthology-aware train/validation/test splits.
 
+!!! warning "Adapt the paths to your own files"
+    This workflow currently follows an internal multi-species layout: alignments from the
+    `enhancer-designer-data` pipeline and custom paths. Adapt each path to your own
+    files. The config generator `scripts/generate_zarr_config.py` expects per-species
+    folders named `human`, `macaque`, and `marmoset`.
+
 ## Overview
 
 Multi-species datasets enable training models that learn conserved genomic features across related species. This requires:

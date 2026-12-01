@@ -93,9 +93,13 @@ method:
 Changing only `method.name` retains the previous preset's parameters rather than
 loading the selected runner's preset.
 
-For interpretation, use `method=contributions method.n_shuffles=20`.
-Contributions and seqlets select their inner algorithm with `method.algorithm`,
-such as `method.algorithm=saliency` (`saliency`, `integrated_gradients` or `ism`).
+For interpretation, use `method=contributions method.num_baselines=20`.
+Contributions and seqlets both select an inner algorithm with `method.algorithm`, but
+the choices differ: `contributions` takes `saliency`, `integrated_gradients` or `ism`,
+and `seqlets` takes `recursive` or `tfmodisco`.
+For contributions, the default `method.backend=gradient` sets the number of shuffled
+baselines with `method.num_baselines`; `method.n_shuffles` applies only with
+`method.backend=tangermeme`.
 Genomic visualization settings live under `method.visualization`.
 Run the five interpretation methods with `interpret.py`, and embeddings with
 `inference.py`. Dataset splitting has its own `data.split_config.method` setting.
@@ -251,13 +255,15 @@ model = model.to("cuda" if torch.cuda.is_available() else "cpu")
 sequence = "ATCG" * 49152  # 196,608 bp
 seqs = SequenceData.from_model(sequence, model=model)
 
-# Predict
+# Predict. Pretrained Enformer has human and mouse heads, so name the species.
 with torch.no_grad():
-    predictions = model.forward_onehot(seqs.prepare_onehot())  # (1, 896, 5313)
+    predictions = model.forward_onehot(seqs.prepare_onehot(), species="human")  # (1, 896, 5313)
 
+# target_names is keyed by species: {"human": [...], "mouse": [...]}
+human_tracks = model.target_names["human"]
 print(f"Output shape: {predictions.shape}")
-print(f"Tracks: {len(model.target_names)}")
-print(f"First 5 tracks: {model.target_names[:5]}")
+print(f"Tracks: {len(human_tracks)}")
+print(f"First 5 tracks: {human_tracks[:5]}")
 ```
 
 Sequences shorter than `model.input_length` are centre-padded automatically;
@@ -268,8 +274,7 @@ longer sequences are centre-cropped. See the
 
 ```python
 # Find tracks by name
-target_names = model.target_names
-dnase_tracks = [i for i, name in enumerate(target_names) if "DNASE" in name]
+dnase_tracks = [i for i, name in enumerate(human_tracks) if "DNASE" in name]
 print(f"Found {len(dnase_tracks)} DNASE tracks")
 
 # Extract predictions for specific tracks

@@ -40,7 +40,7 @@ Lightning `.ckpt` only.
 Models not in the registry can be loaded by passing the full repo ID:
 
 ```python
-model = load_model("AllenInstitute/BG-human")
+model = load_model("<your-org>/<model-name>")
 ```
 
 This will:
@@ -56,7 +56,7 @@ For private repos, ensure `HF_TOKEN` is set or pass `hf_token=` explicitly.
 `load_model` also accepts a local `.ckpt` path or an `s3://` uri:
 
 ```python
-model = load_model("/data/zoo/V1_human_DCNN_2048.ckpt")
+model = load_model("/path/to/model.ckpt")
 model = load_model("./checkpoints/best.ckpt")
 model = load_model("s3://my-bucket/checkpoints/best.ckpt")
 ```
@@ -105,7 +105,7 @@ from regrex.hub import push_to_hub
 
 url = push_to_hub(
     "outputs/checkpoints/best.ckpt",
-    repo_id="AllenInstitute/my-new-model",
+    repo_id="<your-org>/<model-name>",
     private=True,
     description="Dilated CNN trained on human brain enhancers",
     tags=["brain", "enhancer"],  # use alphanumeric strings; avoid [, {, &, *, !, leading #
@@ -118,8 +118,8 @@ repository is refused with an error instead of receiving the upload.
 ### CLI
 
 ```bash
-python scripts/push_model_to_hub.py path/to/checkpoint.ckpt \
-    --repo AllenInstitute/my-model \
+uv run python scripts/push_model_to_hub.py path/to/checkpoint.ckpt \
+    --repo <your-org>/<model-name> \
     --private \
     --description "Model description"
 ```
@@ -134,7 +134,7 @@ best checkpoint at the end of training:
 callbacks:
   huggingface:
     _target_: regrex.training.callbacks.HuggingFaceHubCallback
-    repo_id: "AllenInstitute/my-model"
+    repo_id: "<your-org>/<model-name>"
     private: true
 ```
 
@@ -142,8 +142,8 @@ Or via command line:
 
 ```bash
 uv run python regrex/train.py \
-    +callbacks=huggingface \
-    callbacks.huggingface.repo_id="AllenInstitute/my-model"
+    +callbacks@callbacks.huggingface=huggingface \
+    callbacks.huggingface.repo_id="<your-org>/<model-name>"
 ```
 
 ## Model cards

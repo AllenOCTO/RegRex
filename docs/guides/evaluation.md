@@ -26,10 +26,16 @@ model predictions when interpreting the results.
 ## Quick Start
 
 ```bash
-uv run python regrex/evaluate.py
+EVAL_CHECKPOINT=/path/to/best.ckpt uv run python regrex/evaluate.py
 ```
 
-This runs the default `conf/eval/example.yaml` manifest on the toy dataset.
+This runs the default `conf/eval/example.yaml` manifest on the toy dataset
+(`data=demo/single_species`). The manifest evaluates the model named by the
+`EVAL_CHECKPOINT` environment variable, which defaults to
+`./checkpoints/toy_model.ckpt`; that file is not shipped, so set the variable first.
+It accepts a local `.ckpt` path, such as `hydraruns/<name>/checkpoints/last.ckpt` from a
+[training run](training.md) on the toy dataset, or a zoo name or HuggingFace repo ID
+whose input length and tracks match the dataset.
 
 ## Configuration
 
@@ -380,6 +386,7 @@ Computed on bin-collapsed `(N, C)` arrays:
 
 | Key | Description | Per-target |
 |-----|-------------|-----------|
+| `spearman_per_target` | Spearman rank correlation across sequences per target | Yes |
 | `r2` | Coefficient of determination per target | Yes |
 | `log_mse` | MSE in log1p space per target | Yes |
 | `pearson_per_locus` | Per-sample Pearson across targets | No |

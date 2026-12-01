@@ -15,29 +15,37 @@
 
 ## Ready-to-go capsule
 
-A baseline capsule for RegRex can be found on [CodeOcean](https://codeocean.allenneuraldynamics.org/capsule/1055434/tree).
+Allen Institute users can start from a baseline RegRex capsule on the
+[internal CodeOcean instance](https://codeocean.allenneuraldynamics.org/capsule/1055434/tree)
+(Allen Institute internal only). Everyone else can build a capsule from the setup below.
 
 ## Environment setup
 
-The RegRex cannot be setup interactively due to the complexity and size of dependencies. Add the following to your capsules Dockerfile:
+RegRex cannot be set up interactively because of the complexity and size of its dependencies. Add the following to your capsule's Dockerfile:
 
-```bash
+```dockerfile
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
         cmake \
         gcc \
         curl \
+        git \
     && rm -rf /var/lib/apt/lists/*
 
 RUN pip install uv
 
+# Pin the interpreter to match .python-version.
+ENV UV_PYTHON=3.12
+RUN uv python install 3.12
+
 RUN mkdir /repos && cd /repos \
-    && uv venv /repos/venv \
     && git clone https://github.com/AllenOCTO/RegRex.git \
     && cd RegRex \
-    && uv sync
+    && uv sync --frozen
 ```
+
+Run the commands below from `/repos/RegRex`.
 
 ## Quick reference
 

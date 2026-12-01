@@ -49,8 +49,8 @@ out — followed by
 ### First results
 
 List the registered models, then take a real HBE1 sequence from DNA to a plot
-with pretrained Enformer. Needs one CUDA GPU and public downloads; no training
-run and no W&B login.
+with pretrained Enformer. Runs on a CUDA GPU or a CPU (about 6 GB RAM and 2 minutes
+on 4 cores, after a one-time weight download); no training run and no W&B login.
 
 Then the [configuration system](quick-start.md#configuration-system), the
 [available models](quick-start.md#available-models), and
