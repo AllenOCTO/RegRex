@@ -408,7 +408,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 
 | Tutorial | CI status | Current value | Work required for public release |
 |----------|-----------|---------------|----------------------------------|
-| Python quick start: from DNA to a plot | GPU | Public pretrained Enformer predicts K562/HepG2 CAGE for a checksum-verified HBE1 sequence; checks track identities and output dimensions | Keep the static Quick Start figure in sync with the executed notebook; this training-overlap locus demonstrates the API, not held-out performance. |
+| Python quick start: from DNA to a plot | GPU | Public pretrained Enformer predicts K562/HepG2 CAGE for checksum-verified HBE1 and ACTB sequences; checks track identities, output dimensions, and promoter activity patterns | Keep both static Quick Start figures in sync with the executed notebook; HBE1 overlaps Enformer's training split and ACTB overlaps its validation split, so the loci demonstrate the API rather than independent performance. |
 | Building a peak-regression dataset store | Manual | Human M1 10X Multiome FASTA, peaks and per-cell-type bigWigs; data preparation for the DilatedCNN workflow | Requires the tutorial's S3 files; document download size, access requirements, and runtime before presenting it as a quick public example. |
 | Training a Dilated CNN for peak regression | Manual | Trains on the real human M1 dataset with explicit splits and W&B logging | Requires the preceding store, a BF16-capable CUDA GPU, and a writable W&B project; full 100-epoch run, not a quick CPU demo. |
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
@@ -417,7 +417,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
 | Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
 | Genomic region visualization | GPU | Exercises the complete plotting API with synthetic tracks | Keep the synthetic-data warning prominent; add a small public real-locus example when versioned public annotations are available. |
-| Enformer attribution at a promoter, by cell type | GPU | Explains K562 CAGE at the HBE1 promoter with one integrated-gradients call, checks the completeness residual and annotates JASPAR 2024 motif hits; an optional ALB example and descriptive motif comparison follow. Reads checksum-pinned inputs from `s3://regrex-data/tutorial/attribution/v1/` | Needs a ~14 GB GPU and about 4 minutes; rebuild the inputs with `scripts/prepare_attribution_tutorial_data.py` and publish changed contents as a new version; the loci are chosen as clear examples, so keep motif overlap described as overlap, not factor identification, and keep the link to the LDLR page. |
+| Enformer attribution at a promoter, by cell type | GPU | Explains K562 CAGE at the HBE1 promoter with one integrated-gradients call, checks the completeness residual and annotates JASPAR 2024 motif hits; an optional ALB example and descriptive motif comparison follow. Reads checksum-pinned inputs from `s3://regrex-data/tutorial/attribution/v2/` | Needs a ~14 GB GPU and about 4 minutes; rebuild the inputs with `scripts/prepare_attribution_tutorial_data.py` and publish changed contents as a new version; the loci are chosen as clear examples, so keep motif overlap described as overlap, not factor identification, and keep the link to the LDLR page. |
 | Enformer attribution against experiment: LDLR saturation mutagenesis | GPU | Compares Enformer ISM at the LDLR promoter with saturation-mutagenesis MPRA data from the same pinned inputs, followed by an optional, labelled post-hoc DNase check (track pinned by ENCODE accession) | Needs a ~24 GB GPU and about 4 minutes; keep the chosen-first result separate from the post-hoc check and report disagreements alongside agreement. |
 | Marginalization analysis | GPU | Demonstrates motif and position effects using synthetic sequences | Record runtime and peak GPU memory; state which qualitative result is expected from each plot. |
 | Model interpretation | GPU | Exercises embeddings and dimensionality-reduction APIs | Six synthetic sequences are not scientifically interpretable; replace them with a versioned public example dataset or label the page as an API mechanics demo. |
@@ -477,9 +477,10 @@ The Quick Start page includes named code sections directly from
 `tutorials/api_quick_start.py` through MkDocs snippets. Edit that source to keep the
 page and executable notebook aligned. Run it with the tutorial runner's
 `--execution gpu --name api_quick_start` selection. The static
-`docs/assets/quick-start-hbe1.png` is the notebook's PNG figure output, exported
-without redrawing or recoloring it; regenerate it when the example changes.
-Its caption must retain the prediction/measurement distinction and training-overlap caveat.
+`docs/assets/quick-start-hbe1.png` and `docs/assets/quick-start-actb.png` are the
+notebook's PNG figure outputs, exported without redrawing or recoloring them; regenerate
+them when the example changes. Their captions must retain the prediction/measurement
+distinction and the Enformer split overlap caveat.
 
 ### Reviewing a PR preview
 

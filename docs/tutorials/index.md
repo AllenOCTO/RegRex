@@ -46,11 +46,11 @@ previews show code without computed results.
 ## Start here
 
 [Python quick start: from DNA to a plot](../generated/tutorials/api_quick_start.ipynb)
-lists registered models, loads a real HBE1 sequence, and plots pretrained Enformer
-CAGE predictions for K562 and HepG2. **Real data.** Needs one CUDA GPU and public
+lists registered models, loads real HBE1 and ACTB sequences, and plots pretrained
+Enformer CAGE predictions for K562 and HepG2. **Real data.** Needs one CUDA GPU and public
 downloads; no training and no W&B login. The
 [compact quick start](../getting-started/quick-start.md#python-api-from-dna-to-a-plot)
-shows the same code with an example figure.
+shows the same code with both example figures.
 
 ## Datasets
 

@@ -72,9 +72,9 @@
 # %% [markdown]
 # ## Setup
 #
-# The inputs are published as version 1 of the public bundle
-# `s3://regrex-data/tutorial/attribution/v1/`; its
-# [README](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/README.md) lists
+# The inputs are published as version 2 of the public bundle
+# `s3://regrex-data/tutorial/attribution/v2/`; its
+# [README](https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/README.md) lists
 # the sources, licences and the checks made while preparing them. `pooch` downloads each
 # file once, checks its SHA-256 and caches it.
 
@@ -114,10 +114,10 @@ if not torch.cuda.is_available() or torch.cuda.get_device_properties(0).total_me
 
 # %% jupyter={"source_hidden": true}
 inputs = pooch.create(
-    path=pooch.os_cache("regrex") / "tutorial-attribution-v1",
-    base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v1/",
+    path=pooch.os_cache("regrex") / "tutorial-attribution-v2",
+    base_url="https://regrex-data.s3.amazonaws.com/tutorial/attribution/v2/",
     registry={
-        "loci.tsv": "sha256:0532102c841b11e5321874fbb17a0adfd122b8b34e8c58b9b39c0660ed7873ba",
+        "loci.tsv": "sha256:81b0af43fd65a28ee9fca2872a605fcfab705ac0509e10f3ba52f5b3462b5e4e",
         "ldlr_mpra.tsv": "sha256:67f42d67f95e41009340477f26f50374030aa399733b55f5a7fe3c89fa2ee7e8",
     },
 )
