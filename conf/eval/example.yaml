@@ -5,7 +5,7 @@
 # optional `name` label (defaults to `model`).
 #
 # To run:
-#   uv run python regrex/evaluate.py eval=example
+#   uv run regrex-evaluate eval=example
 #
 # For real evaluations, create a new YAML under conf/eval/ with actual
 # checkpoint paths and datasets.

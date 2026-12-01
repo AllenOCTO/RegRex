@@ -11,7 +11,7 @@
 # checkpoints gives a head-to-head model-vs-oracle comparison.
 #
 # Run:
-#   uv run python regrex/evaluate.py eval=example_bigwig_oracle
+#   uv run regrex-evaluate eval=example_bigwig_oracle
 
 manifest:
   entry_type: validated_enhancer_eval

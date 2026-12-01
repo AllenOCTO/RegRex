@@ -11,7 +11,7 @@
 #
 # Usage (set up WANDB_API_KEY in .env as described in the installation guide;
 # WANDB_MODE=disabled is an optional opt-out):
-#   uv run python regrex/generate.py \
+#   uv run regrex-generate \
 #       generator=demo/ledidi \
 #       generation_objective@generator.generation_objective=composite_specificity \
 #       data=generate/random data.length=128 \

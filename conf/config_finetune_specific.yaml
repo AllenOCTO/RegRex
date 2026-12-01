@@ -15,7 +15,7 @@
 #         mouse.compute_specificity(persist=True)
 #      With persist=False the scores are returned but the filter is not saved.
 #   4. Fine-tune on specific peaks:
-#         uv run python regrex/train.py --config-name config_finetune_specific \
+#         uv run regrex-train --config-name config_finetune_specific \
 #             name=my_specific_finetune \
 #             data.zarr_root=/path/to/dataset.zarr \
 #             finetuning.pretrained_model.name=/path/to/model.ckpt

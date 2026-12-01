@@ -499,7 +499,7 @@ def download_from_s3(
     try:
         import boto3
     except ImportError as exc:
-        msg = "Loading from S3 requires boto3, which is in the optional 's3' group. Install it with `uv sync --group s3` (or `pip install boto3`)."
+        msg = "Loading from S3 requires boto3, which is in the optional 's3' extra. Install it with `uv sync --extra s3` (or `pip install 'regrex-bio[s3]'`)."
         logger.error(msg)
         raise ImportError(msg) from exc
 

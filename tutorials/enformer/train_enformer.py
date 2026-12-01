@@ -412,7 +412,7 @@ plot_pretrained_profiles(
 # ```
 #
 # ```bash
-# uv run python -m regrex.train \
+# uv run regrex-train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase1 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase1"
 # ```
@@ -444,7 +444,7 @@ plot_pretrained_profiles(
 # ```
 #
 # ```bash
-# uv run python -m regrex.train \
+# uv run regrex-train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase2 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase2" \
 #   "warm_start_from='$RUN_ROOT/phase1/checkpoints/last.ckpt'"
@@ -478,14 +478,14 @@ plot_pretrained_profiles(
 # BATCH_SIZE_PER_GPU=1
 # ACCUMULATE_GRAD_BATCHES=1
 #
-# uv run python -m regrex.train \
+# uv run regrex-train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase1 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase1" \
 #   trainer.devices="$NUM_GPUS" trainer.strategy=ddp \
 #   data.batch_size="$BATCH_SIZE_PER_GPU" \
 #   trainer.accumulate_grad_batches="$ACCUMULATE_GRAD_BATCHES"
 #
-# uv run python -m regrex.train \
+# uv run regrex-train \
 #   --config-dir "$CONFIG_DIR" --config-name enformer_phase2 \
 #   "data.zarr_root=$ZARR_ROOT" "hydra.run.dir=$RUN_ROOT/phase2" \
 #   trainer.devices="$NUM_GPUS" trainer.strategy=ddp_find_unused_parameters_true \

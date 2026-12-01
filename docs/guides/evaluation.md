@@ -26,7 +26,7 @@ model predictions when interpreting the results.
 ## Quick Start
 
 ```bash
-EVAL_CHECKPOINT=/path/to/best.ckpt uv run python regrex/evaluate.py
+EVAL_CHECKPOINT=/path/to/best.ckpt uv run regrex-evaluate
 ```
 
 This runs the default `conf/eval/example.yaml` manifest on the toy dataset
@@ -162,7 +162,7 @@ store with your checkpoint, or point the same entry at another store through
 `data_overrides` (keep that store's tracks in the checkpoint's order):
 
 ```bash
-uv run python regrex/evaluate.py eval=example_accessibility \
+uv run regrex-evaluate eval=example_accessibility \
     eval.manifest.entries.0.model=/path/to/checkpoint.ckpt \
     '+eval.manifest.entries.0.data_overrides={zarr_root: /path/to/dataset.zarr, num_workers: 0}'
 ```
@@ -547,12 +547,12 @@ manifest:
 ```
 
 ```bash
-uv run python regrex/evaluate.py eval=comparison device=cuda:0
+uv run regrex-evaluate eval=comparison device=cuda:0
 ```
 
 ### Override from command line
 
 ```bash
 # Use different device and disable caching
-uv run python regrex/evaluate.py eval=comparison device=cuda:1 use_cache=false
+uv run regrex-evaluate eval=comparison device=cuda:1 use_cache=false
 ```

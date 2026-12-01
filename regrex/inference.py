@@ -9,7 +9,7 @@ For variant effect prediction, use `variant_effects.py`.
 Usage examples:
 
     # Embeddings with UMAP coloured by two metadata columns
-    uv run python regrex/inference.py \\
+    uv run regrex-inference \\
         model=enformer_pretrained \\
         data.file_path=my_enhancers.tsv \\
         data.sequence_column=enhancer_sequence \\
@@ -19,7 +19,7 @@ Usage examples:
         method.umap.color_by=[class,primary_tcp]
 
     # Embeddings from a FASTA file
-    uv run python regrex/inference.py \\
+    uv run regrex-inference \\
         model=enformer_pretrained \\
         data=inference/fasta \\
         data.file_path=my_sequences.fa \\

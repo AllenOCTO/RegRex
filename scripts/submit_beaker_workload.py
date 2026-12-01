@@ -169,7 +169,7 @@ def _gpu_tests_command(gpu_count: int, tests: tuple[str, ...]) -> str:
     on_exit = "code=$?; if (( code == 5 )); then empty=$(( empty + 1 )); else status=$code; fi;"
     return f"""\
 git init --quiet . && git add --all
-uv sync --group dev --group s3 --group tf --group crested
+uv sync --group dev --group crested --extra s3 --extra tf
 uv run python scripts/check_gpu_preflight.py --gpu-count {gpu_count} --gpu-info-file /output/{GPU_INFO_FILE}
 export OMP_NUM_THREADS=1
 workers=$(nproc)

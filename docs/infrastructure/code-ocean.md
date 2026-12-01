@@ -11,7 +11,7 @@
 - Create a capsule with a Python 3.12+ environment and GPU support
 - Install dependencies with `uv sync` in the capsule's setup script
 - Mount datasets as CodeOcean data assets
-- Use the standard `uv run python regrex/train.py ...` entry points
+- Use the standard `uv run regrex-train ...` entry points
 
 ## Ready-to-go capsule
 
@@ -51,7 +51,7 @@ Run the commands below from `/repos/RegRex`.
 
 ```bash
 # Run training
-uv run python regrex/train.py \
+uv run regrex-train \
     data=your_config \
     name=codeocean_run
 ```
