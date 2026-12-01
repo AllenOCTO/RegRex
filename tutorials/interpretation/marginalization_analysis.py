@@ -34,6 +34,12 @@
 # Because it only requires forward passes (no gradients), it works with any
 # `BaseModel` — including non-differentiable wrappers.
 #
+# **Requirements:** one CUDA GPU with 16–24 GB of memory, and network access for the
+# first run, which downloads about 1 GB of Enformer weights from Hugging Face. The
+# background sequences are random synthetic DNA, so the effects below show how the
+# method works, not biological findings: a motif inserted into random sequence lacks
+# the cooperating sites it would have in a real enhancer.
+#
 # ## Library functions used in this tutorial
 #
 # | Function | Source | Type |
@@ -65,12 +71,13 @@ logger = setup_logger("marginalization_tutorial")
 # - `DEVICE` — automatically selects GPU if available; Enformer inference is
 #   ~10× faster on GPU than CPU.
 # - `BATCH_SIZE` — number of (sequence, motif-substituted) pairs per forward
-#   pass.  32 fits comfortably in GPU memory for Enformer.
+#   pass.  8 fits on a 24 GB GPU; Enformer at 32 runs out of memory there.
+#   Keep it at 8 if you raise `N_SEQUENCES`.
 # - `RANDOM_SEED` — ensures the synthetic sequences are reproducible.
 
 # %%
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
-BATCH_SIZE = 32
+BATCH_SIZE = 8
 RANDOM_SEED = 42
 
 # %% [markdown]
@@ -133,9 +140,9 @@ logger.info(f"Created {len(seq_data)} background sequences ({INPUT_LENGTH:,} bp 
 # %% [markdown]
 # ## Define motifs to test
 #
-# Motifs must contain only unambiguous ACGT bases — **no IUPAC ambiguity
-# codes** (S, W, N, etc.).  `generate_synthetic_sequence` and the underlying
-# `tangermeme.substitute()` both require concrete bases.
+# Motifs may contain `A`, `C`, `G`, `T` and `N`; an `N` is inserted as an all-zero
+# one-hot wildcard position. Other IUPAC ambiguity codes (S, W, R, …) raise a
+# `ValueError`, so resolve them to concrete bases first, as the AP-1 motif below does.
 #
 # Choose consensus sequences for the motifs you want to test.  The examples
 # below cover five TF families commonly studied in enhancer biology:
@@ -175,7 +182,8 @@ MOTIFS = [
 #
 # `species="human"` selects Enformer's human output head; omit for
 # single-species models.
-# Set `output_dir` to a `Path` to also save per-motif plots and a text summary.
+# Set `output_dir` to a `Path` to also write a text summary of the effects there;
+# when `position_testing` is enabled, the position-effect plot is saved there too.
 
 # %%
 results = run_marginalization_analysis(
@@ -191,6 +199,14 @@ results = run_marginalization_analysis(
 #   mean_effect, max_effect, predictions_before, predictions_after
 for motif, data in results.items():
     logger.info(f"{motif:12s}  mean_effect={data['mean_effect']:+.6f}  max_effect={data['max_effect']:.6f}")
+
+# Sanity checks: one entry per motif, finite effects, predictions shaped (B, output_bins, C).
+expected_shape = (N_SEQUENCES, model.output_bins, len(model.target_names["human"]))
+assert set(results) == set(MOTIFS)
+for data in results.values():
+    assert torch.isfinite(torch.tensor([data["mean_effect"], data["max_effect"]])).all()
+    assert tuple(data["predictions_before"].shape) == expected_shape
+    assert tuple(data["predictions_after"].shape) == expected_shape
 
 # %% [markdown]
 # ## Position-specific testing
@@ -247,8 +263,12 @@ for pos_name, pos_data in pos_effects.items():
 # ### Position effect bar chart
 #
 # `plot_signed_bars` draws the `position_effects` returned by
-# `run_marginalization_analysis`. Bars above zero mean the motif increases the
-# mean prediction at that position; bars below zero mean it decreases it.
+# `run_marginalization_analysis`. Bars above zero (red) mean the motif increases the
+# mean prediction at that position; bars below zero (blue) mean it decreases it.
+#
+# Compare the two flank bars with the three central ones. The flanks lie outside
+# Enformer's predicted window, so a flank bar as large as a central one means the
+# motif acts through long-range context rather than through local signal.
 
 # %%
 if pos_effects:
@@ -267,10 +287,14 @@ if pos_effects:
 #
 # Creates a horizontal bar chart ranking all tested motifs by absolute mean
 # effect — the canonical library visualisation for a marginalization run.
-# Bars are coloured green (positive mean effect) or red (negative).
+# Bars are coloured red (positive mean effect) or blue (negative).
 #
-# Pass `output_dir=Path("...")` to save the figure to disk in addition to
-# displaying it inline.
+# Read the length of each bar as the motif's net pull on the model's output. On
+# random background sequences, all mean effects are small because responses in
+# thousands of tracks cancel; the per-track view below separates them.
+#
+# Pass `output_dir=Path("...")` to save the figure there as
+# `motif_effects_comparison.png` instead: the figure is then closed, not shown inline.
 
 # %%
 compare_motif_effects(results, top_k=len(MOTIFS))
