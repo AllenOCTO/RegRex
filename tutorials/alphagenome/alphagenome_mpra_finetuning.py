@@ -12,9 +12,9 @@
 # ---
 
 # %% [markdown]
-# # Fine-tuning the AlphaGenome encoder on lentiMPRA activity
+# # Finetuning the AlphaGenome encoder on lentiMPRA activity
 #
-# Can a pretrained genome model learn what a short reporter construct does? Here we fine-tune the
+# Can a pretrained genome model learn what a short reporter construct does? Here we finetune the
 # **AlphaGenome** sequence encoder to predict lentiMPRA reporter activity in **HepG2** cells from the
 # 281 bp construct alone, then score it on held-out elements. It takes four calls:
 #
@@ -25,7 +25,7 @@
 # result.load_model("best")
 # ```
 #
-# With the full training split (about 10 minutes on one L40S GPU) the fine-tuned encoder reaches a
+# With the full training split (about 10 minutes on one L40S GPU) the finetuned encoder reaches a
 # test-fold Pearson *r* of **0.89**, on par with the published two-stage reference by Alan Murphy,
 # Alejandra Durán and Peter K. Koo ([blog post](https://genomicsxai.github.io/blogs/2026-002/),
 # [results](https://huggingface.co/Al-Murphy/alphagenome-encoder-ft)).
@@ -39,9 +39,11 @@
 # weights download automatically on first use; no RegRex checkout is required once the package is
 # installed.
 #
-# * one CUDA GPU with BF16 support, such as an NVIDIA L40S, A100, H100 or H200;
+# * one CUDA GPU with BF16 support and about 17 GB of memory for the full run, such as an NVIDIA
+#   L40S, A100, H100 or H200;
 # * network access for the data (5–21 MB per cell type) and the pretrained weights (about 1 GB);
-# * about 3 GB of free disk for the saved checkpoint.
+# * about 5 GB of free disk: the saved checkpoint holds the whole model (about 2.5 GB), and the
+#   pretrained weights are cached twice (see the test-fold evaluation).
 #
 # On an older GPU without BF16 (for example a T4 or V100), add `"trainer.precision=32"` to
 # `overrides` in the training cell; it runs slower and uses more memory.
@@ -86,7 +88,8 @@ MIN_PEARSON_R = 0.1 if PREVIEW else 0.8
 # [autosome-ru/human_legnet](https://github.com/autosome-ru/human_legnet). Each row is one
 # candidate regulatory element in the orientation it was measured, extended with the reporter's
 # minimal promoter and barcode to the **281 bp** the assay reads. Fold 10 is the test fold and
-# fold 1 the validation fold. The bundle README records every preparation step and the
+# fold 1 the validation fold. IDs ending in `_Reversed:` are separate library members designed in
+# the opposite orientation, with their own measurements. The bundle README records every preparation step and the
 # upstream checksums.
 #
 # `pooch` downloads the store once, checks it against the SHA-256 pinned below and caches it.
@@ -153,7 +156,7 @@ model.config["head"]
 # | --- | --- | --- |
 # | `freezing` | `unfreeze_groups: [encoder, head]` | Train the encoder and the new head. The rest of the checkpoint stays frozen and is never run. |
 # | `augment` | `[]` | The reporter has a fixed orientation, so the task refuses reverse-complement augmentation. |
-# | `overrides` | see below | Shorten the warm-up to one epoch, train locally without W&B, keep one best checkpoint (each holds the whole model, about 2.5 GB) and, in the preview, stop after a few batches. |
+# | `overrides` | see below | Shorten the warm-up to one epoch, train locally without W&B, keep only the best checkpoint (it holds the whole model, about 2.5 GB) and, in the preview, stop after a few batches. |
 #
 # `training.preview()` checks the composition against the data and task without building
 # anything; its `stages` entry shows which groups will train. During `run`, a progress bar
@@ -168,6 +171,7 @@ overrides = [
     "trainer.devices=1",
     "trainer.enable_model_summary=false",
     "callbacks.model_checkpoint.save_top_k=1",
+    "callbacks.model_checkpoint.save_last=false",
 ]
 if PREVIEW:
     overrides += [f"+trainer.limit_train_batches={train_batches}", "+trainer.limit_val_batches=4"]
@@ -190,20 +194,28 @@ training.preview()["stages"]
 
 # %%
 result = training.run()
-pd.Series({name: float(value) for name, value in result.metrics.items() if name.startswith("val__")}, name="value")
+pd.Series({name: float(result.metrics[name]) for name in ("val__loss", "val__corr")}, name="value")
 
 # %% [markdown]
 # `run` writes the checkpoints under `RUN_DIR` and refuses a directory that already holds some, so
-# move it before running again. The table shows the last epoch's validation metrics (`val__corr`
-# is Pearson's *r* over the validation constructs); `result.metrics` also holds the training
-# ones. `result.model` now holds the weights of the selected best checkpoint (lowest validation
+# move it before running again. The table shows the last epoch's validation loss (mean squared
+# error) and `val__corr`, Pearson's *r* over the validation constructs; `result.metrics` holds
+# every logged metric. `result.model` now holds the weights of the selected best checkpoint (lowest validation
 # loss).
+#
+# The log shows two expected warnings. "Target placement metadata is incomplete" means the store
+# does not yet declare that its target is one value per construct; with one output per construct
+# the assumed placement is correct. "Found … module(s) in eval mode" counts the frozen parts of
+# the checkpoint, which stay in evaluation mode on purpose.
 
 # %% [markdown]
 # ## Evaluate on the held-out test fold
 #
 # `result.load_model("best")` rebuilds an independent model from the checkpoint file, as a later
-# session would with `rr.Model.from_checkpoint(path)`. We predict the test constructs with it in
+# session would with `rr.Model.from_checkpoint(path)`. The checkpoint does not yet record the
+# architecture, so the rebuild first loads the pretrained AlphaGenome weights again (into the
+# Hugging Face cache, so it needs network access on first use) before the finetuned weights
+# replace them. We predict the test constructs with it in
 # evaluation mode; the model takes the integer-encoded sequences and returns one value per
 # construct, shaped `(constructs, 1, 1)`. The preview scores a seeded random sample of 512 test
 # constructs, so it covers every element class rather than the first rows in ID order.
@@ -242,12 +254,15 @@ plt.show()
 
 # %% [markdown]
 # The preview trains on 768 constructs for a minute, so its correlation only shows that the path
-# works. In full mode (4 epochs over 98,336 training constructs, batch 256) this direct fine-tune
+# works. In full mode (4 epochs over 98,336 training constructs, batch 256) this direct finetune
 # reached Pearson *r* = **0.890** on the 12,298 test constructs (validation `val__corr` 0.894) in
 # a single run with seed 42. The reference's two-stage schedule reports 0.889 on HepG2 after
-# fine-tuning the encoder and 0.864 with the frozen encoder (JAX checkpoints; its PyTorch ports
+# finetuning the encoder and 0.864 with the frozen encoder (JAX checkpoints; its PyTorch ports
 # give 0.888 and 0.868), per its
-# [published checkpoints](https://huggingface.co/Al-Murphy/alphagenome-encoder-ft).
+# [published checkpoints](https://huggingface.co/Al-Murphy/alphagenome-encoder-ft). The full-mode
+# test fold looks like this:
+#
+# ![Measured against predicted lentiMPRA activity for the 12,298 HepG2 test-fold constructs after the full run: points follow the y = x line, Pearson r 0.89, Spearman rho 0.88](../../../assets/alphagenome-mpra-hepg2-full.png)
 #
 # ## Next steps
 #

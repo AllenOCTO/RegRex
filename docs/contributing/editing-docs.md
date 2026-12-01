@@ -393,6 +393,10 @@ notebook's PNG figure outputs, exported without redrawing or recoloring them; re
 them when the example changes. Their captions must retain the prediction/measurement
 distinction and the Enformer split overlap caveat.
 
+`docs/assets/alphagenome-mpra-hepg2-full.png` is likewise the full-mode test-fold figure of
+`tutorials/alphagenome/alphagenome_mpra_finetuning.py`, which the page shows beside its preview
+figure; regenerate it with `REGREX_TUTORIAL_MODE=full` when the tutorial's training changes.
+
 ### Reviewing a PR preview
 
 Every pull request from a branch in this repository gets its own documentation site:
