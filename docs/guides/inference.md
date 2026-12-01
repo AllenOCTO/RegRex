@@ -205,6 +205,16 @@ To see where along the output a variant acts, `regrex.variant_profiles(model, va
 tracks=["track_name"])` returns REF and ALT in every output bin for the variants you select;
 the command line draws its top-hit plots from the same profiles.
 
+Both routes report the same two extras:
+
+- **Log2 fold change.** `effects.log2_fold_change(pseudocount=...)` in Python, or
+  `variant_effects.log2_fold_change=true` (with `variant_effects.pseudocount`) on the command
+  line, which adds a `log2fc_<track>` column. It needs positive predictions; for a model whose
+  outputs can be zero or negative, compare with the difference instead.
+- **Skipped records.** Indels, records on a chromosome the FASTA lacks, and records whose REF
+  allele disagrees with the FASTA are not scored. `effects.skipped` (and `VariantData.skipped`)
+  counts them by reason, and the run logs the counts.
+
 ```bash
 # From a GWAS Catalog TSV
 uv run regrex-variant-effects \

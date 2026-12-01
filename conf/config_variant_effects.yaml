@@ -25,6 +25,8 @@ variant_effects:
   batch_size: 8
   max_variants: null                     # cap number of variants (null = all)
   output_file: variant_effects.tsv
+  log2_fold_change: false                # also write log2fc_<track> = log2((ALT + pseudocount) / (REF + pseudocount))
+  pseudocount: 0.0                       # added to REF and ALT for log2_fold_change; predictions must then be positive
   plot_top_n: 10
   mapped_gene_col: MAPPED_GENE
   separator: "\t"

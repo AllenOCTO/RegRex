@@ -136,3 +136,93 @@ def test_profiles_of_no_variants_are_empty_and_tracks_are_validated():
         predict_variant_profiles(model, _variants())
     with pytest.raises(ValueError, match="tracks must be nonempty and unique"):
         predict_variant_profiles(model, _variants(), tracks=[0, 0])
+
+
+def _effects(reference: list[list[float]], alternate: list[list[float]]) -> VariantEffects:
+    ref = np.asarray(reference, dtype=np.float32)
+    alt = np.asarray(alternate, dtype=np.float32)
+    return VariantEffects(pd.DataFrame({"variant_id": list("ab")}), ("x", "y"), ref, alt, alt - ref)
+
+
+def test_log2_fold_change_is_the_ratio_of_alt_to_ref():
+    effects = _effects([[1.0, 2.0], [4.0, 1.0]], [[2.0, 2.0], [1.0, 3.0]])
+
+    np.testing.assert_allclose(effects.log2_fold_change(), [[1.0, 0.0], [-2.0, np.log2(3.0)]], rtol=1e-6)
+    np.testing.assert_allclose(effects.log2_fold_change(pseudocount=1.0)[0], [np.log2(3.0 / 2.0), 0.0], rtol=1e-6)
+
+    frame = effects.to_dataframe(log2_fold_change=True)
+    assert list(frame.columns) == [
+        "variant_id",
+        *("ref_x", "alt_x", "delta_x", "log2fc_x"),
+        *("ref_y", "alt_y", "delta_y", "log2fc_y"),
+    ]
+    np.testing.assert_allclose(frame["log2fc_x"], [1.0, -2.0], rtol=1e-6)
+    assert "log2fc_x" not in effects.to_dataframe().columns
+
+
+@pytest.mark.parametrize(
+    ("reference", "pseudocount", "match"),
+    [
+        ([[0.0, 2.0], [4.0, 1.0]], 0.0, "1 of 4 REF/ALT pairs are not"),
+        ([[-1.0, 2.0], [4.0, 1.0]], 0.5, "Pass a larger pseudocount"),
+        ([[1.0, 2.0], [4.0, 1.0]], -1.0, "pseudocount must not be negative"),
+    ],
+)
+def test_log2_fold_change_requires_positive_predictions(reference, pseudocount, match):
+    effects = _effects(reference, [[2.0, 2.0], [1.0, 3.0]])
+    with pytest.raises(ValueError, match=match):
+        effects.log2_fold_change(pseudocount)
+
+
+def test_a_large_enough_pseudocount_makes_the_fold_change_defined():
+    effects = _effects([[-1.0, 0.0], [4.0, 1.0]], [[2.0, 2.0], [1.0, 3.0]])
+    np.testing.assert_allclose(effects.log2_fold_change(2.0)[0], [2.0, 1.0], rtol=1e-6)
+
+
+def test_metadata_column_named_like_a_log2_fold_change_is_rejected():
+    model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    variants = VariantData(
+        _variants().wt_sequences, _variants().alt_sequences, pd.DataFrame({"log2fc_track_0": [1.0, 2.0]})
+    )
+    with pytest.raises(ValueError, match=r"already has the columns \['log2fc_track_0'\]"):
+        predict_variant_effects(model, variants)
+
+
+def test_skipped_records_are_counted_by_reason_and_reported_with_the_effects(tmp_path, caplog):
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(">chrToy\n" + "ACGT" * 16 + "\n")
+    vcf = tmp_path / "toy.vcf"
+    vcf.write_text(
+        "##fileformat=VCFv4.2\n"
+        "##contig=<ID=chrToy,length=64>\n"
+        "##contig=<ID=chrOther,length=64>\n"
+        "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+        "chrToy\t31\tmismatch\tA\tC\t.\tPASS\t.\n"  # the FASTA base at 31 is G
+        "chrToy\t32\tkept\tT\tA\t.\tPASS\t.\n"
+        "chrToy\t33\tindel\tA\tAT\t.\tPASS\t.\n"
+        "chrToy\t34\tdeletion\tCG\tC\t.\tPASS\t.\n"
+        "chrOther\t10\tabsent\tA\tC\t.\tPASS\t.\n"
+    )
+    variants = VariantData.from_vcf(vcf, fasta, input_length=SEQ_LEN)
+    expected = {"reference_mismatch": 1, "not_a_snp": 2, "unknown_chromosome": 1}
+    assert variants.skipped == expected
+    assert variants[[0]].skipped == expected, "a selection keeps the counts of the file it came from"
+
+    model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    with caplog.at_level("WARNING"):
+        effects = predict_variant_effects(model, variants)
+
+    assert effects.variants["variant_id"].tolist() == ["kept"]
+    assert effects.skipped == expected
+    assert "4 input record(s) were left out" in caplog.text
+
+    public = regrex.score_variants(regrex.Model.from_module(model), vcf, fasta=fasta)
+    assert public.skipped == expected
+
+
+def test_nothing_skipped_is_an_empty_mapping_and_is_not_reported(caplog):
+    model = ConvScalarModel(seq_len=SEQ_LEN, num_tracks=1).eval()
+    with caplog.at_level("WARNING"):
+        effects = predict_variant_effects(model, _variants())
+    assert effects.skipped == {}
+    assert "left out" not in caplog.text
