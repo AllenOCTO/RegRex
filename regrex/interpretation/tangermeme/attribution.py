@@ -36,6 +36,20 @@ COMPLETENESS_MODES: tuple[str, ...] = get_args(Completeness)
 #: absolute threshold tangermeme warns at.
 COMPLETENESS_TOLERANCE = 1e-3
 
+#: Prediction difference below which the completeness residual stops being relative. The gap
+#: is divided by ``max(|prediction difference|, COMPLETENESS_DIFFERENCE_FLOOR)``, so a
+#: difference that is zero up to rounding does not turn rounding error into a large residual.
+#:
+#: The floor has a blind spot. Below it the residual is the absolute gap, and an absolute gap
+#: shrinks with the model's output: the same incomplete attributions give a residual 100
+#: times smaller when the output is 100 times smaller. A model whose summed output for the
+#: target is well below 1 (normalised tracks, a single-bin head, an untrained model) therefore
+#: passes the tolerance however incomplete its attributions are.
+#: :func:`relative_completeness_residuals` measures the same gap on a scale that does not
+#: depend on the output, and ``deep_lift_shap`` warns when it exceeds the tolerance although
+#: the floored residual passed.
+COMPLETENESS_DIFFERENCE_FLOOR = 1.0
+
 #: Nonlinear modules tangermeme 1.0.4 replaces with the DeepLIFT rescale rule (its
 #: ``_NON_LINEAR_OPS``). Other nonlinear leaves fall back to the plain gradient, so
 #: attributions through them are gradient x (input - reference) and completeness suffers.
@@ -161,7 +175,12 @@ def deep_lift_shap(
             when any residual exceeds ``completeness_tolerance``; ``"off"`` skips the extra
             forward passes (one per sequence and reference) the residuals need.
         completeness_tolerance: Largest residual ``"strict"`` accepts, relative to the
-            prediction difference it should equal (floored at 1 in absolute terms).
+            prediction difference it should equal (floored at 1 in absolute terms). Below a
+            prediction difference of 1 the residual is an absolute gap, which a model with
+            small outputs keeps under any tolerance; ``"report"`` and ``"strict"`` therefore
+            also log a warning, and do not raise, when the gap exceeds this fraction of the
+            attributions themselves although the residual passed (see
+            :data:`COMPLETENESS_DIFFERENCE_FLOOR`).
 
     Returns:
         Attribution scores, shape ``(B, 4, L)``, float32, on the CPU.
@@ -269,6 +288,7 @@ def deep_lift_shap(
 
     attribution_chunks: list[torch.Tensor] = []
     residual_chunks: list[torch.Tensor] = []
+    relative_residual_chunks: list[torch.Tensor] = []
     # Every module's mode is put back afterwards, whatever tangermeme sets on the model, and
     # tangermeme's per-module bookkeeping never reaches or outlives the caller's attributes.
     with (
@@ -318,22 +338,26 @@ def deep_lift_shap(
             attribution_chunks.append(attributions)
 
             if completeness != "off":
-                residual_chunks.append(
-                    completeness_residuals(
-                        wrapped_model,
-                        X_chunk,
-                        references,
-                        attributions,
-                        target=0 if target is None else target,
-                        args=args,
-                        batch_size=batch_size,
-                        device=device,
-                    )
+                gap, predicted_difference = completeness_gaps(
+                    wrapped_model,
+                    X_chunk,
+                    references,
+                    attributions,
+                    target=0 if target is None else target,
+                    args=args,
+                    batch_size=batch_size,
+                    device=device,
+                )
+                residual_chunks.append(floored_completeness_residuals(gap, predicted_difference))
+                relative_residual_chunks.append(
+                    relative_completeness_residuals(gap, predicted_difference, attributions)
                 )
 
     attributions = torch.cat(attribution_chunks)  # (B, 4, L)
     if residual_chunks:
-        _report_completeness(torch.cat(residual_chunks), completeness, completeness_tolerance)
+        _report_completeness(
+            torch.cat(residual_chunks), torch.cat(relative_residual_chunks), completeness, completeness_tolerance
+        )
 
     logger.info(f"Computed attributions with shape: {tuple(attributions.shape)}")
     return attributions
@@ -582,7 +606,7 @@ def _probe_forward(
         )
 
 
-def completeness_residuals(
+def completeness_gaps(
     wrapped_model: TangermemeWrapper,
     X: torch.Tensor,
     references: torch.Tensor,
@@ -592,14 +616,15 @@ def completeness_residuals(
     args: tuple[torch.Tensor, ...] | None,
     batch_size: int,
     device: str,
-) -> torch.Tensor:
-    """Per-sequence completeness residual of DeepLIFT attributions, ``(B,)`` on the CPU.
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-sequence completeness gap and the prediction difference it is measured against.
 
     DeepLIFT promises that the attributions of a sequence sum to the difference between its
-    prediction and the mean prediction over its references. The residual is the absolute
-    gap, divided by that difference floored at 1, so it reads as a relative error for large
-    outputs and an absolute one near zero. ``X`` and ``references`` are what tangermeme was
-    given, ``(B, 4, L)`` and ``(B, R, 4, L)``; ``args`` are the same per-row auxiliary inputs.
+    prediction and the mean prediction over its references. Returns ``(gap, difference)``,
+    both ``(B,)`` float32 on the CPU: ``difference`` is that prediction difference and
+    ``gap`` is how far, in absolute terms, the attributions sum from it. ``X`` and
+    ``references`` are what tangermeme was given, ``(B, 4, L)`` and ``(B, R, 4, L)``;
+    ``args`` are the same per-row auxiliary inputs.
     """
     n_sequences, n_references = references.shape[:2]
     all_rows = torch.cat([X, references.flatten(0, 1)])  # (B + B*R, 4, L)
@@ -611,28 +636,100 @@ def completeness_residuals(
     outputs = outputs[:, target].to(torch.float32)  # (B + B*R,)
     predicted_difference = outputs[:n_sequences] - outputs[n_sequences:].view(n_sequences, n_references).mean(dim=1)
     explained = attributions.to(torch.float32).sum(dim=(1, 2))
-    return (explained - predicted_difference).abs() / predicted_difference.abs().clamp(min=1.0)
+    return (explained - predicted_difference).abs(), predicted_difference
 
 
-def _report_completeness(residuals: torch.Tensor, completeness: Completeness, tolerance: float) -> None:
+def floored_completeness_residuals(gap: torch.Tensor, predicted_difference: torch.Tensor) -> torch.Tensor:
+    """Completeness gap ``(B,)`` divided by the prediction difference, floored at :data:`COMPLETENESS_DIFFERENCE_FLOOR`.
+
+    A relative error for prediction differences above the floor and the absolute gap below
+    it. This is the residual ``completeness="strict"`` tests; see the floor's documentation
+    for what it cannot detect.
+    """
+    return gap / predicted_difference.abs().clamp(min=COMPLETENESS_DIFFERENCE_FLOOR)
+
+
+def relative_completeness_residuals(
+    gap: torch.Tensor, predicted_difference: torch.Tensor, attributions: torch.Tensor
+) -> torch.Tensor:
+    """Completeness gap ``(B,)`` as a fraction of the size of the attributions ``(B, 4, L)``.
+
+    The gap is divided by the summed absolute attribution of the sequence, or by the absolute
+    prediction difference where that is larger. Multiplying the model's output by a constant
+    multiplies the gap and both of these by it, so the result does not depend on the output
+    scale: 0 is complete, and values near or above 1 mean the attributions miss about as
+    much as they explain.
+
+    The summed absolute attribution is used rather than the prediction difference alone
+    because the difference is often a small remainder of large positive and negative
+    attributions; dividing by it would report rounding error as incompleteness. A sequence
+    with no gap is 0 also when it has no attribution at all.
+    """
+    size = torch.maximum(attributions.to(torch.float32).abs().sum(dim=(1, 2)), predicted_difference.abs())
+    return torch.where(gap > 0, gap / size.clamp(min=torch.finfo(torch.float32).tiny), torch.zeros_like(gap))
+
+
+def completeness_residuals(
+    wrapped_model: TangermemeWrapper,
+    X: torch.Tensor,
+    references: torch.Tensor,
+    attributions: torch.Tensor,
+    *,
+    target: int,
+    args: tuple[torch.Tensor, ...] | None,
+    batch_size: int,
+    device: str,
+) -> torch.Tensor:
+    """Per-sequence floored completeness residual of DeepLIFT attributions, ``(B,)`` on the CPU.
+
+    :func:`completeness_gaps` followed by :func:`floored_completeness_residuals`: the absolute
+    gap, divided by the prediction difference floored at 1, so it reads as a relative error
+    for large outputs and an absolute one near zero.
+    """
+    gap, predicted_difference = completeness_gaps(
+        wrapped_model, X, references, attributions, target=target, args=args, batch_size=batch_size, device=device
+    )
+    return floored_completeness_residuals(gap, predicted_difference)
+
+
+def _report_completeness(
+    residuals: torch.Tensor, relative: torch.Tensor, completeness: Completeness, tolerance: float
+) -> None:
+    """Log the floored residuals ``(B,)``; raise on them when strict; warn when only the floor let them pass.
+
+    ``relative`` ``(B,)`` are the same gaps from :func:`relative_completeness_residuals`.
+    """
     worst = float(residuals.max())
     message = (
         f"Completeness residuals over {residuals.numel()} sequence(s): max {worst:.2e}, "
-        f"mean {float(residuals.mean()):.2e} (tolerance {tolerance:.0e})"
+        f"mean {float(residuals.mean()):.2e} (tolerance {tolerance:.0e}); "
+        f"relative to the size of the attributions: max {float(relative.max()):.2e}"
     )
-    if worst <= tolerance:
+    if worst > tolerance:
+        over = int((residuals > tolerance).sum())
+        message = (
+            f"{message}; {over} sequence(s) exceed the tolerance. Some operation in the model has no DeepLIFT "
+            "rescale rule (see the module warning above, or a functional nonlinearity), so these "
+            "attributions are not exact DeepLIFT scores."
+        )
+        if completeness == "strict":
+            logger.error(message)
+            raise ValueError(message)
+        logger.warning(message)
+        return
+    hidden = int((relative > tolerance).sum())
+    if hidden == 0:
         logger.info(message)
         return
-    over = int((residuals > tolerance).sum())
-    message = (
-        f"{message}; {over} sequence(s) exceed it. Some operation in the model has no DeepLIFT "
-        "rescale rule (see the module warning above, or a functional nonlinearity), so these "
-        "attributions are not exact DeepLIFT scores."
+    # The floored residual passed only because the prediction differences are below the floor,
+    # where it is an absolute gap that shrinks with the output scale (see COMPLETENESS_DIFFERENCE_FLOOR).
+    logger.warning(
+        f"{message}. The residuals are within the tolerance, but for {hidden} sequence(s) the gap exceeds "
+        f"{tolerance:.0e} of the attributions themselves. Prediction differences below "
+        f"{COMPLETENESS_DIFFERENCE_FLOOR:g} are compared as absolute gaps, which a small output scale keeps "
+        "small, so the check cannot tell whether these attributions are complete. Some operation in the model "
+        "may have no DeepLIFT rescale rule (see the module warning above, or a functional nonlinearity)."
     )
-    if completeness == "strict":
-        logger.error(message)
-        raise ValueError(message)
-    logger.warning(message)
 
 
 def _validate_target(

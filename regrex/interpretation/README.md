@@ -251,7 +251,12 @@ canonical encoding from `regrex.utils.sequence_encoding`:
   `completeness="off"` skips the extra forward passes. In inference, set
   `method.completeness` for `contributions` (tangermeme backend), `seqlets` and
   `genomic_region`. A small residual is a diagnostic, not proof that every operation has a
-  valid rule.
+  valid rule. In particular, the residual is relative only when the prediction difference is
+  at least 1; below that it is the absolute gap, which is small whenever the model's output is
+  small, so such a model passes however incomplete its attributions are. The log therefore also
+  gives the gap relative to the size of the attributions, which does not depend on the output
+  scale, and a warning is logged, without raising, when that exceeds the tolerance although
+  the residual passed. Treat that warning as "completeness could not be confirmed".
 - **`content_mask`** `(B, L)` is optional. Mask-aware models receive it with every evaluated
   row, and positions it marks as fill are held fixed in the references and score zero. A plain
   `nn.Module` cannot be handed the mask, but its fill positions are held fixed and score zero

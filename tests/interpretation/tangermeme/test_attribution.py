@@ -441,6 +441,17 @@ class _EnformerStyleGELU(torch.nn.Module):
         return torch.sigmoid(1.702 * x) * x
 
 
+class _ScaledOutputModel(ConvScalarModel):
+    """ConvScalarModel whose output is multiplied by ``scale``: the same function at another output scale."""
+
+    def __init__(self, *args, scale: float, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.scale = scale
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        return super()._forward_impl(x) * self.scale
+
+
 class TestCompleteness:
     """Residuals are reported by default, strict raises, and uncovered modules are named up front."""
 
@@ -495,6 +506,71 @@ class TestCompleteness:
         ):
             deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
         assert _module_state(model) == before
+
+    @pytest.mark.parametrize("completeness", ["report", "strict"])
+    def test_incompleteness_hidden_by_a_small_output_scale_is_warned_about(self, acgt_onehot, caplog, completeness):
+        """The residual is an absolute gap below a prediction difference of 1, so small outputs always pass it.
+
+        The same uncovered activation that fails the tolerance at output scale 1 passes it at
+        scale 0.01. The gap relative to the size of the attributions does not change with the
+        scale, and is what the warning reports.
+        """
+        torch.manual_seed(0)
+        model = _ScaledOutputModel(seq_len=SEQ_LEN, num_tracks=3, scale=0.01).eval()
+        model.activation = _EnformerStyleGELU()
+
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(
+                model,
+                acgt_onehot,
+                target=0,
+                n_shuffles=N_SHUFFLES,
+                random_state=0,
+                device="cpu",
+                completeness=completeness,
+            )
+
+        reports = [r for r in caplog.records if r.getMessage().startswith("Completeness residuals")]
+        assert len(reports) == 1 and reports[0].levelname == "WARNING", [r.getMessage() for r in caplog.records]
+        assert "relative to the size of the attributions" in reports[0].getMessage()
+
+    @pytest.mark.parametrize("scale", [0.01, 1.0, 100.0])
+    def test_covered_model_is_not_warned_about_at_any_output_scale(self, acgt_onehot, caplog, scale):
+        torch.manual_seed(0)
+        model = _ScaledOutputModel(seq_len=SEQ_LEN, num_tracks=3, scale=scale).eval()
+
+        with caplog.at_level("INFO", logger="regrex.interpretation.tangermeme.attribution"):
+            deep_lift_shap(
+                model, acgt_onehot, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu", completeness="strict"
+            )
+
+        reports = [r for r in caplog.records if r.getMessage().startswith("Completeness residuals")]
+        assert len(reports) == 1 and reports[0].levelname == "INFO", [r.getMessage() for r in caplog.records]
+
+    def test_relative_residual_does_not_depend_on_the_output_scale(self, acgt_onehot):
+        from regrex.interpretation.tangermeme.attribution import relative_completeness_residuals
+
+        relative = {}
+        for scale in (0.01, 1.0, 100.0):
+            torch.manual_seed(0)
+            model = _ScaledOutputModel(seq_len=SEQ_LEN, num_tracks=3, scale=scale).eval()
+            model.activation = _EnformerStyleGELU()
+            attributions = deep_lift_shap(
+                model, acgt_onehot, target=0, n_shuffles=N_SHUFFLES, random_state=0, device="cpu", completeness="off"
+            )
+            gap = torch.full((attributions.shape[0],), 0.5 * scale)
+            relative[scale] = relative_completeness_residuals(gap, torch.zeros_like(gap), attributions)
+
+        torch.testing.assert_close(relative[0.01], relative[1.0], rtol=1e-4, atol=0)
+        torch.testing.assert_close(relative[100.0], relative[1.0], rtol=1e-4, atol=0)
+
+    def test_relative_residual_of_all_zero_attributions(self):
+        """No attribution and no gap is complete; no attribution with a gap is entirely unexplained."""
+        from regrex.interpretation.tangermeme.attribution import relative_completeness_residuals
+
+        zeros = torch.zeros(2, NUM_BASES, SEQ_LEN)
+        relative = relative_completeness_residuals(torch.tensor([0.0, 0.3]), torch.tensor([0.0, 0.3]), zeros)
+        torch.testing.assert_close(relative, torch.tensor([0.0, 1.0]))
 
     def test_residuals_separate_covered_from_uncovered_activations(self, acgt_onehot):
         """Direct residuals: a ReLU model closes to float precision; the custom GELU does not."""
