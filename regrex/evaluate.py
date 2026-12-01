@@ -68,8 +68,8 @@ def main(cfg: DictConfig) -> None:
 def _report_results(result: EvaluationResults | None, cfg: DictConfig) -> None:
     """Write artifacts for whichever evaluation modes produced results.
 
-    Validated-enhancer entries yield combined tables (plus per-model and
-    overall-ROC plots); Stage 1 entries yield a tidy DataFrame written as a
+    Validated-enhancer entries yield combined tables (plus per-entry and
+    per-cohort comparison plots); Stage 1 entries yield a tidy DataFrame written as a
     summary table and optionally logged to W&B. Either or both may be present.
     """
     if result is None:

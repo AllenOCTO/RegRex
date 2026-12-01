@@ -246,7 +246,7 @@ class TestEdgeCases:
         assert gd.integer_encoded.shape == (2, 50)
 
     def test_region_overlapping_chrom_end_is_shifted_not_rejected(self, single_genome):
-        """A region that runs past the chromosome end keeps T32's shift-inside behaviour."""
+        """A region that runs past the chromosome end is shifted inside the chromosome, not rejected."""
         gd = GenomicData("chr1:190-260", single_genome, input_length=50)
         assert len(gd) == 1
         meta = gd.metadata()[0]

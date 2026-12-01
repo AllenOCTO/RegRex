@@ -36,7 +36,8 @@ result.loss_history
 ```
 
 See the [executed sequence-design tutorial](../generated/tutorials/sequence_design.ipynb)
-for a complete example with both methods and a small synthetic oracle.
+for a complete example: a supplied 200 bp sequence designed with both methods against
+the public `AllenInstitute/BG-human-dilatedCNN` checkpoint on a CPU.
 
 | Behavior | Ledidi | GrAdaBeam |
 | --- | --- | --- |
@@ -58,7 +59,12 @@ its initialization row. W&B records zero Ledidi steps without a final-loss summa
 Hydra owns the method defaults under `conf/generator/method/`. Omitting `max_iter`
 or `device` preserves the selected preset's value. The shipped defaults are 1,000
 Ledidi iterations and 10 GrAdaBeam rounds, with automatic device selection. The
-executed record reports the actual device; the declaration retains its requested value.
+executed record keeps the requested value as `device` and the actual device as
+`executed_device`; a replay uses the requested value, so a run with automatic selection
+on a GPU host replays on a host without one. Result tensors are detached and on the CPU,
+including tensors inside dicts, lists and tuples of provider metadata. Custom objects,
+such as a provider's own dataclass or the live loss in `method_params`, keep their
+tensors where they are.
 Examples may choose shorter explicit budgets.
 
 Use `overrides` for method settings, following the training API's Hydra syntax.
@@ -104,6 +110,14 @@ For staged restarts, protected bases retain their initialization values while
 edits still count against the original sequence. If those protected edits consume
 the entire budget, GrAdaBeam returns the initialization with
 `no_feasible_mutations`; an insufficient budget is rejected before optimization.
+
+Both optimizers search inside the cap rather than filtering a finished search.
+GrAdaBeam prunes over-budget children; Ledidi projects every sampled batch onto
+the allowance, reverting the edits its current distribution prefers least, so the
+candidates it scores during optimization and the draws it returns afterwards are
+the constrained ones. Either way the returned candidates are measured against the
+cap once more, and an initialization that already exceeds it is refused before
+optimization starts rather than silently repaired.
 
 Ledidi does not automatically freeze fill in a padded starting sequence. Restrict
 its editable region with `design_window=(start, end)` in Python, or list the fill
@@ -169,11 +183,63 @@ on-target-only objective. Names must be unique and the two groups must not overl
 CLI target configs express a subset with `target_names`, `off_target_names`,
 `sparsity_mode: zero` and `fuzzy_match: false`.
 
+## What reaches W&B
+
+A run always writes its sequences to its output directory. Uploading them to W&B
+needs explicit consent for that run, and consent is off by default. An active W&B
+run, or a project's visibility, is never treated as consent.
+
+| Entry point | Consent for one run |
+| --- | --- |
+| Command line | `logger.upload_sequences=true` |
+| Python | `Generation(..., upload_sequences=True)` |
+
+Without consent, an active W&B run receives:
+
+- per-iteration losses, objective components, edit counts and patience;
+- GC content and base fractions of the designs during optimization;
+- prediction heatmaps and per-track tables, whose rows hold predictions;
+- summary tables and run-summary values;
+- from the command line, the composed run config. Its inline sequences (`sequences`,
+  `integer_encoded`) read `<withheld: upload_sequences is false>`, and file paths
+  and genomic coordinates are kept.
+
+A command-line run without consent also limits W&B's own capture: W&B records
+neither the command line nor console output, either of which could carry a
+sequence passed as an override or quoted in an error. Its hardware description is
+skipped with the command line; the host name, git commit, Python version and
+system-metric charts such as GPU use are still recorded.
+
+With consent, the run also uploads:
+
+- the `designed_sequences` artifact: `sequences.fasta` (the original and every
+  candidate, with predictions and edits) and `candidates.csv` (the run record's
+  candidate table). The per-candidate `designed_sequence*.txt` files,
+  `sequence_evolution.txt` and `optimization_trajectory*.npz` stay on disk;
+- from the command line, the run config with its inline sequences, plus W&B's
+  usual system metadata and console output.
+
+A run with W&B active logs which case applies when it starts. Consent is recorded
+in the run's configuration but changes neither `run_id` nor candidate ids. It is
+not carried into a replay: `to_yaml` writes `logger: null` and `from_yaml` composes without
+consent, so a replay uploads only when asked again.
+
+Everyone with access to the W&B project can read an uploaded artifact, and it stays
+there until it is deleted in W&B. Making the project more visible later also exposes
+artifacts that are already uploaded. Before consenting for proprietary or genomic
+sequences, check the project's visibility and the applicable data policy.
+
+The setting does not cover a W&B run a Python caller starts: what it sends itself,
+such as `wandb.init(config=...)`, `wandb.log` or `wandb.save`, and what its own
+settings capture. Such a run records the command line and console output unless
+it is started with `settings=wandb.Settings(x_disable_meta=True, console="off")`.
+
 ## Compare methods in W&B
 
 Use one project and the same checkpoint, starting sequence, objective, fill, seed
 and edit budget for both methods. An active W&B run receives optimizer losses,
-objective components, edit counts and sequence artifacts from `Generation.run()`.
+objective components, edit counts, heatmaps and tables from `Generation.run()`; the
+sequences upload only with `upload_sequences=True` ([What reaches W&B](#what-reaches-wb)).
 Authentication comes from your environment; keep tokens out of configurations.
 
 ```python
@@ -258,9 +324,10 @@ changes; experimental enhancer specificity requires separate validation.
 
 ## Python runs and CLI replay
 
-The [sequence design tutorial](../generated/tutorials/sequence_design.ipynb) runs a tiny
-real model through `regrex.experiments.Generation`, inspects candidates, and reopens
-saved results. Both entry points call the same generation engine.
+The [sequence design tutorial](../generated/tutorials/sequence_design.ipynb) runs a
+pretrained public checkpoint through `regrex.experiments.Generation`, compares the two
+methods, inspects candidates and reopens saved results. Both entry points call the same
+generation engine.
 
 For a checkpoint-backed `regrex.Model`, export a configured `Generation` before running:
 
@@ -491,7 +558,7 @@ Defaults below come from the Ledidi method preset; generator examples can overri
 | `generator.method_params.early_stopping_iter` | Stop if no improvement for N steps | `100` |
 | `generator.method_params.min_improvement` | Minimum loss improvement threshold | `1e-4` |
 | `generator.method_params.trajectory_interval` | Capture sampled pre-update states every N steps; iteration 1 is always included | `null` (off) |
-| `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence | `null` (unbound) |
+| `generator.hard_edit_budget_fraction` | Strict cumulative edit cap relative to the natural input sequence, enforced while the designer samples | `null` (unbound) |
 
 ### Target configuration
 
@@ -700,11 +767,31 @@ configured `input_loss` remains reserved for canonical mode. Omitting
 `loss_balance` preserves Ledidi's configured `input_loss`, `output_loss`, and
 `l` equation exactly.
 
+### Edit penalties and the hard cap are different instruments
+
+Ledidi's own equation is `output_loss + l * input_loss`. Upstream divides the
+summed L1 input loss by twice the batch size, so `input_loss` is approximately
+the mean number of edited positions per sampled sequence and `l` is a price per
+edit, denominated in output-loss units. RegRex ships `l: 0` and balances edits
+through `loss_balance` instead, where the edit term is a fraction of the soft
+`edit_budget_fraction` rather than a count.
+
+Either way a penalty only biases the search: it makes edits more expensive, and
+no value of `l`, `loss_balance.output_weight` or any schedule bounds the discrete
+number of edits a sampled sequence makes. Only `max_edits` and
+`max_edit_fraction` do that, and they are measured on the final discrete
+candidate, not on the soft proxy a penalty minimizes.
+
 Set `generator.hard_edit_budget_fraction=0.1` to guarantee that returned
 candidates change at most 10% of positions. The integer allowance is
-`floor(fraction * sequence_length)`. This hard filter is independent of the
-soft `loss_balance.edit_budget_fraction`; generation raises a clear error when
-none of the sampled candidates satisfy the cap.
+`floor(fraction * sequence_length)`, so a fraction below one position rounds to
+a zero allowance and the run reports the reference instead of a design. The hard
+cap is independent of the soft `loss_balance.edit_budget_fraction`: Ledidi
+enforces it while sampling, so a capped run returns candidates within the budget,
+including with `l=0`, rather than designing freely and failing afterwards. It does
+not guarantee that each returned candidate is the best one found during the search.
+The final measurement still refuses a candidate above the cap, which
+now only happens when protected positions themselves carry the over-budget edits.
 
 ## Manual multi-stage design
 
@@ -787,4 +874,8 @@ The generation pipeline uses these components:
 - **`LedidiWithCallback`** — extends Ledidi with callback support and configurable early stopping
 - **`LoggingWrapper`** — optional wrapper for real-time W&B logging during optimization
 
-All are defined in `regrex.generating.generator`.
+`SequenceGenerator` and `DesignOracle` live in `regrex.generating.generator`. Each optimization
+method owns a module beside them (`_ledidi`, `_gradabeam`) and is selected through one lookup.
+The files a run writes live in `_artifacts`, and the optional W&B reporting in `_reporting`,
+which does nothing when no W&B run is active. `_upload_consent` decides what
+`upload_sequences` lets leave the machine.

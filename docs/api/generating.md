@@ -11,9 +11,3 @@ regrex.generating.generator.SequenceGenerator
 <!-- autosummary:
 regrex.generating.generator.DesignOracle
 -->
-
-## Utility functions
-
-<!-- autosummary:
-regrex.generating.generator.compute_sequence_stats
--->

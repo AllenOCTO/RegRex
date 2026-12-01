@@ -413,7 +413,7 @@ expected results, bounded resource requirements, and no implicit side effects.
 | Training a Dilated CNN for peak regression | Manual | Trains on the real human M1 dataset with explicit splits and W&B logging | Requires the preceding store, a BF16-capable CUDA GPU, and a writable W&B project; full 100-epoch run, not a quick CPU demo. |
 | Dilated CNN finetuning | CPU | Self-contained finetuning API scaffold | Either replace synthetic targets with a small public biological dataset and public checkpoint, or retain the explicit scaffold label; add an evaluation figure and expected result. |
 | Training Enformer from scratch | Manual | Optional TFRecord preparation, Data/Model/Training workflow, checkpoint reload and measured/pretrained profile comparison | Requires a prepared barnyard store and a CUDA GPU with BF16 support; downloads public Enformer weights for the final figure. Four training batches teach the API; the separately pretrained model illustrates a completed run. CLI configs use illustrative one-epoch budgets and document multi-GPU settings. |
-| AlphaGenome lentiMPRA finetuning | GPU | Executes data preparation, two-stage training, checkpoint reload, held-out inference, and plotting in a bounded preview mode | Pin the human_legnet input to an immutable revision with a checksum before publication; run full mode for scientifically comparable metrics and record runtime and peak GPU memory. |
+| AlphaGenome lentiMPRA finetuning | GPU | Executes store preparation, pretrained-encoder fine-tuning through `Training.run` with verified encoder updates, best-checkpoint reload, held-out evaluation, and plotting in a bounded preview mode | Pin the human_legnet input to an immutable revision with a checksum before publication; full mode trains the complete split for four epochs and scores the whole test fold. |
 | Implement a new model | CPU | Self-contained `BaseModel` contract and gradient checks | Add a short expected-output summary; otherwise portable. |
 | Inference fill strategies | GPU | Reproducible synthetic comparison with a pretrained model | Record model-download/cache requirements, expected runtime and memory, and the interpretation of the plotted differences. |
 | Genomic region visualization | GPU | Exercises the complete plotting API with synthetic tracks | Keep the synthetic-data warning prominent; add a small public real-locus example when versioned public annotations are available. |
@@ -483,35 +483,34 @@ Its caption must retain the prediction/measurement distinction and training-over
 
 ### Reviewing a PR preview
 
-The **Validate Tutorials** PR check validates the manifest, converts every
-percent-format source, and builds source-only documentation. It does not execute
-tutorials.
-
-For a clickable **source-only preview**, use **Publish Tutorial Preview** with the
-latest successful **Validate Tutorials** run ID for the PR, `preview_name=pr-N`,
-and `operation=publish`. When reviewing workflow changes, dispatch the publisher
-from the reviewed PR branch. Approve its `tutorial-preview` deployment environment
-in GitHub Actions. The publisher selects the source-docs artifact and preserves the
-rest of the Pages site. Confirm the Pages build completes before sharing the URL:
+Every pull request from a branch in this repository gets its own documentation site:
 
 `https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`
 
-This preview includes the full navigation and tutorial source, but does not execute
-notebooks or provide newly computed results. It uses the repository's existing
-Pages access policy, so a private site requires GitHub sign-in. The downloaded
-source artifact has `index.html` at its root; for a local preview, serve the
-extracted directory with `python -m http.server 8000`.
+| What you want | What to do | What the preview shows |
+|---------------|------------|------------------------|
+| Check pages, navigation, and tutorial text | Push to the PR | Source-only site: every page, tutorials without outputs |
+| Check that tutorials run and their outputs | Add the `docs-preview` label | Executed site: outputs for every `cpu` and `gpu` tutorial |
 
-For a preview with outputs, run **Run GPU Tutorials on Beaker** with the PR
-number and its current full 40-character head SHA. Keep `dry_run` enabled first.
-After both environment approvals, the workflow publishes:
+A bot comment on the PR links the preview and names the commit it was built from.
+Each later push updates the same comment and the same URL. Closing or merging the PR
+removes the preview. The site uses the repository's Pages access policy, so a
+private site requires GitHub sign-in.
 
-`https://reimagined-lamp-kznyv6q.pages.github.io/previews/pr-N/`
+**Source-only preview.** After **Validate Tutorials** builds the documentation with
+`mkdocs build --strict`, it publishes the build to the preview URL. Tutorials are
+converted but not executed.
 
-The preview contains outputs for every tutorial classified as `cpu` or `gpu`.
-Tutorials classified as `blocked` or `manual` retain an explicit non-executed
-notice. The publisher refuses an artifact whose recorded SHA no longer matches
-the PR head. Closing or merging the PR removes its preview automatically.
+**Executed preview.** With the `docs-preview` label, every push also runs **Run
+Tutorials on Beaker**. The executed site replaces the source-only one at the same
+URL, usually after the source-only preview appears. A source-only build never
+replaces an executed build of the same commit. Tutorials classified as `blocked`
+or `manual` keep an explicit non-executed notice. Remove the label when the
+tutorials no longer need re-running, because each push uses a Beaker GPU.
+
+To execute without the label, dispatch **Run Tutorials on Beaker** with the PR
+number and its current full 40-character head SHA. Keep `dry_run` enabled to
+validate the Beaker specification without submitting it.
 
 ### Automated executed previews
 
@@ -520,36 +519,42 @@ path for runnable tutorials.
 
 ```mermaid
 flowchart TB
-    A["PR head<br/>percent .py sources + manifest"]
-    B["Fast PR check<br/>validate + source-only docs"]
-    C["Manual dispatch<br/>PR number + exact head SHA"]
-    D{"tutorial-compute<br/>human approval"}
-    E["Archive exact SHA<br/>temporary Beaker dataset"]
+    A["Push to a PR"]
+    B["Validate Tutorials<br/>validate + strict source-only build"]
+    C["Source-only preview<br/>/previews/pr-N/"]
+    D{"docs-preview label?"}
+    E["Archive exact head SHA<br/>temporary Beaker dataset"]
     F["Credential-free Beaker task<br/>execute CPU then GPU tutorials"]
-    G["Strict MkDocs build<br/>complete static site"]
-    H["14-day artifact<br/>site + notebooks + recorded SHA"]
-    I{"tutorial-preview<br/>human approval"}
-    J["Verify artifact SHA<br/>still equals PR head"]
-    K["Browser preview<br/>/previews/pr-N/"]
+    G["Strict MkDocs build<br/>site + notebooks + recorded SHA"]
+    H["Verify recorded SHA<br/>still equals PR head"]
+    K["Executed preview<br/>same URL"]
     L["PR closed or merged"]
     M["Delete preview"]
 
-    A --> B
-    A --> C --> D --> E --> F --> G --> H --> I --> J --> K
+    A --> B --> C
+    A --> D -->|yes| E --> F --> G --> H --> K
+    C --> L
     K --> L --> M
 ```
 
-The trusted GitHub runner checks out the requested full commit SHA and creates a
-credential-free `git archive`. It uploads that archive as a temporary Beaker
-dataset mounted read-only at `/source`. The Beaker task has no GitHub or Beaker
-credentials. It executes the `cpu` and `gpu` tutorial classes into one notebook
-directory, builds the site, and records the source SHA in `commit-sha.txt`.
+The GitHub runner checks out the PR head SHA and creates a credential-free
+`git archive`. It uploads that archive as a temporary Beaker dataset mounted
+read-only at `/source`. The Beaker task has no GitHub or Beaker credentials. It
+executes the `cpu` and `gpu` tutorial classes into one notebook directory, builds
+the site, and records the source SHA in `commit-sha.txt`. The submission tooling
+itself comes from `dev`.
 
 The submission script downloads the result and deletes the temporary source
-dataset. The publication job preserves the result as a 14-day artifact, checks
-the recorded SHA against the current PR head, and copies only the completed
-static site to `gh-pages`. It explicitly requests and waits for GitHub Pages
-before commenting the URL on the PR.
+dataset. The publication job keeps the result as a 14-day artifact, checks the
+recorded SHA against the current PR head, and copies only the completed static
+site to `gh-pages`. It waits for GitHub Pages before updating the PR comment.
+
+Each PR runs at most one Beaker execution at a time. A push during a run queues
+the new head; a further push replaces that queued run. The running execution is
+never cancelled, but it skips publishing if the PR has moved on or closed. Every preview
+and production writer pushes to `gh-pages` through `scripts/pages_branch.sh`,
+which retries against the latest remote branch. Previews therefore never wait
+behind, or cancel, a production deploy.
 
 The workflow currently uses:
 
@@ -569,16 +574,12 @@ credentials.
 
 #### GitHub configuration
 
-1. Create `tutorial-compute` and `tutorial-preview` environments.
-2. Add required reviewers to both environments.
-3. Prevent self-review and disable administrator bypass if repository policy
-   permits it.
-4. Store the read-only Beaker token as `BEAKER_TOKEN_TEMP`.
+1. Store the read-only Beaker token as the repository secret `BEAKER_TOKEN_TEMP`.
+2. Create the `docs-preview` label.
 
-Run the workflow once with `dry_run` enabled to validate the Beaker v2
-experiment specification without reading the secret. Run it again with
-`dry_run` disabled and approve `tutorial-compute`. After Beaker succeeds,
-approve `tutorial-preview` to publish the verified static site.
+Previews run only for branches in this repository, whose authors can already use
+repository secrets in pull-request workflows. Adding the label is the opt-in for
+Beaker compute; no deployment approval is required.
 
 The result dataset contains:
 
@@ -620,11 +621,3 @@ priority. Publishing a `regrex-bio-vX.Y.Z` release creates or updates the
 immutable numbered version, moves `stable`, and points the site root at
 `stable`. Manual redeployment accepts only `main`, `dev`, or an existing
 `regrex-bio` release tag.
-
-#### Testing workflow changes before merge
-
-During development, the validation and Beaker workflows have temporary push
-triggers for `feat/tutorial-docs-pipeline`. Branch pushes validate source-only
-documentation and the Beaker specification without reading
-`BEAKER_TOKEN_TEMP`. Remove both temporary push triggers and restore trusted
-tooling checkout to `dev` before merging.

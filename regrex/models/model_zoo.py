@@ -424,7 +424,8 @@ def _load_registered(
     `source` values describe the artifact format:
 
     - `pretrained` — native foundation weights loaded via the architecture
-      wrapper's `from_pretrained` (e.g. the public Enformer/Borzoi models).
+      wrapper's `from_pretrained` (e.g. the public Enformer/Borzoi models). An
+      optional `revision` field is passed to it (Borzoi pins a Hub commit with it).
     - `checkpoint` — a Lightning `.ckpt` (what
       `push_to_hub()` produces). Its location is
       inferred from `path`: an `s3://` URI is downloaded from S3, otherwise
@@ -435,7 +436,8 @@ def _load_registered(
     path = entry["path"]
 
     if source == "pretrained":
-        return checkpoint_utils.load_pretrained_weights(architecture, path, token=hf_token)
+        pinned = {"revision": entry["revision"]} if entry.get("revision") is not None else {}
+        return checkpoint_utils.load_pretrained_weights(architecture, path, token=hf_token, **pinned)
     if source == "checkpoint":
         return checkpoint_utils._load_checkpoint_source(
             path, device=device, cache_dir=cache, s3_kwargs=s3_kwargs, hf_token=hf_token

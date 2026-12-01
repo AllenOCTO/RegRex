@@ -701,16 +701,14 @@ class GenerationCollection:
         """Build one container, placing each row through the run that produced it.
 
         A collection holds runs that designed at different lengths and under
-        different fills, so there is no one placement for all of them. Taking the
-        rows as plain strings skipped both the placement and the per-run oracle
-        check: a short design was refused although its own run recorded a fill for
-        it, and a full-window design was accepted against an oracle predicting
-        other tracks, which the single-run API refuses.
+        different fills, so there is no one placement for all of them. Each row is
+        placed with its own run's recorded fill and checked against that run's
+        oracle, as the single-run API does; plain strings would bypass both.
 
         Rows are matched to their execution by `run_dir`, not by `run_id`: the id
         is deliberately independent of where the output landed, so two executions of
-        one configuration share it. Keyed by id, the second execution replaced the
-        first in the lookup and its flanks were used for the first run's candidates.
+        one configuration share it, and keying by id would give one run's candidates
+        another run's flanks.
         """
         from regrex.data.inputs.sequence_data import SequenceData
         from regrex.generating.evaluation import place_designs_in_window

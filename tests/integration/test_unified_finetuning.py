@@ -646,8 +646,11 @@ class TestDilatedCNNAdapter:
                 x = self.gap(x).squeeze(-1)
                 return self.output_linear(x).unsqueeze(1)
 
-            def regularization_loss(self) -> torch.Tensor:
-                return self.first_conv.weight.sum() * 0 + 0.125
+            @property
+            def regularization_groups(self):
+                from regrex.models.base import KernelGroup
+
+                return {"kernels": (KernelGroup(("first_conv",)),)}
 
             @property
             def target_names(self):
@@ -696,14 +699,16 @@ class TestDilatedCNNAdapter:
         out = adapter(x)
         assert out.shape == (2, 1, 25)
 
-    def test_dilated_cnn_adapter_forwards_regularization_loss(self):
-        """DilatedCNNAdapter should preserve the base model regularization hook."""
+    def test_dilated_cnn_adapter_preserves_kernel_selection(self):
+        """Adapter aliases must not duplicate the backbone penalty."""
+        from regrex.losses.regularization import KernelL2
         from regrex.models.head_adapters import DilatedCNNAdapter
 
         model = self._make_dilated_cnn_mock()
         adapter = DilatedCNNAdapter(model, num_tracks=25)
 
-        torch.testing.assert_close(adapter.regularization_loss(), model.regularization_loss())
+        penalty = KernelL2({"l2": {"kernels": 0.2}})
+        torch.testing.assert_close(penalty(adapter), penalty(model))
 
     def test_dilated_cnn_adapter_freezing_structure(self):
         """DilatedCNNAdapter.freezing_structure should prefix base model paths."""

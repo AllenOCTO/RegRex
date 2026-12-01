@@ -108,7 +108,7 @@ def _generator(
 def _run(monkeypatch, generator: SequenceGenerator, candidates=_CANDIDATES):
     stacked = torch.cat([_one_hot(seq) for seq in candidates], dim=0)
     monkeypatch.setattr(
-        "regrex.generating.generator.ledidi_with_callback",
+        "regrex.generating._ledidi.ledidi_with_callback",
         lambda *args, **kwargs: [stacked, None],
     )
     return generator.generate()
@@ -286,7 +286,7 @@ def test_loss_history_is_written_when_the_run_kept_one(monkeypatch, tmp_path):
     stacked = torch.cat([_one_hot(seq) for seq in _CANDIDATES], dim=0)
     history = {"input_loss": [1.0, 0.5], "output_loss": [2.0, 1.0], "total_loss": [3.0, 1.5]}
     monkeypatch.setattr(
-        "regrex.generating.generator.ledidi_with_callback",
+        "regrex.generating._ledidi.ledidi_with_callback",
         lambda *args, **kwargs: [stacked, history],
     )
     generator.generate()
@@ -303,7 +303,7 @@ def test_loss_history_is_written_when_the_run_kept_one(monkeypatch, tmp_path):
 
 
 def test_ranked_run_with_an_edit_budget_names_the_right_draws(monkeypatch, tmp_path):
-    """Review finding T44-R8: retained indices were permuted twice.
+    """Regression: retained indices were permuted twice.
 
     ``generate()`` already reorders ``retained_indices`` when it sorts, so they
     arrive in ranked order. Indexing them by the ranking again double-applied the
@@ -346,7 +346,7 @@ def _balanced_generator(tmp_path: Path) -> SequenceGenerator:
 
 
 def test_the_recorded_ranking_loss_explains_the_rank(monkeypatch, tmp_path):
-    """Review finding T44-R10: only objective_loss was kept, which need not explain rank."""
+    """Regression: only objective_loss was kept, which need not explain rank."""
     _run(monkeypatch, _balanced_generator(tmp_path))
 
     candidates = read_run_record(tmp_path).candidates

@@ -7,8 +7,9 @@ import pytest
 import torch
 
 from regrex.data.inputs.sequences import YamlSequenceProvider
+from regrex.generating._ledidi import ledidi_with_callback
 from regrex.generating._record import read_run_record
-from regrex.generating.generator import DesignOracle, LoggingWrapper, ledidi_with_callback
+from regrex.generating.generator import DesignOracle, LoggingWrapper
 from regrex.utils.fill_strategies import FillConfig
 from tests.generating.test_fill_resampling import WindowOracle, _insert
 from tests.generating.test_record_release_contracts import TinyOracle, _engine

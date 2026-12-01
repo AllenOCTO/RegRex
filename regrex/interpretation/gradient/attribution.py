@@ -34,6 +34,7 @@ from regrex.interpretation.utils import (
 from regrex.models.base import BaseModel
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import NUM_BASES, indices_to_onehot
+from regrex.utils.sequence_shuffle import GapHandling
 
 logger = setup_logger(__name__)
 
@@ -127,6 +128,7 @@ def integrated_gradients(
     bins: tuple[int, int] | None = None,
     batch_size: int = 128,
     seed: int = 42,
+    gap_handling: GapHandling = "segment",
 ) -> torch.Tensor:
     """Compute (expected) integrated gradients as hypothetical scores.
 
@@ -168,6 +170,10 @@ def integrated_gradients(
         sequence share batches.
     seed
         Base seed for the shuffles; sequence *i* uses `seed + i`.
+    gap_handling
+        How N, padding and unscored bases split a shuffle: `"segment"` (default) shuffles
+        each contiguous scored run on its own; `"join"` shuffles the scored bases as one
+        sequence. See `make_baselines()`.
 
     Returns
     -------
@@ -185,6 +191,7 @@ def integrated_gradients(
         bins=bins,
         batch_size=batch_size,
         seed=seed,
+        gap_handling=gap_handling,
     )
     return scores
 
@@ -201,6 +208,7 @@ def integrated_gradients_with_residual(
     bins: tuple[int, int] | None = None,
     batch_size: int = 128,
     seed: int = 42,
+    gap_handling: GapHandling = "segment",
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Compute `integrated_gradients()` and its completeness residual.
 
@@ -240,7 +248,12 @@ def integrated_gradients_with_residual(
             mask = content_mask[start : start + 1].to(device)  # (1, L), fixed for every path point
             scored = scored_positions(integer_encoded[start].to(device), mask[0])
             references = make_baselines(
-                integer_encoded[start].to(device), baseline_type, num_baselines, seed + start, scored=scored
+                integer_encoded[start].to(device),
+                baseline_type,
+                num_baselines,
+                seed + start,
+                scored=scored,
+                gap_handling=gap_handling,
             )  # (R, L, 4)
             n_points = len(references) * points_per_reference
             hypothetical = torch.zeros(n_targets, *seq.shape[1:], device=device)  # (C, L, 4)
@@ -445,7 +458,7 @@ def observed_scores(scores: torch.Tensor, integer_encoded: torch.Tensor) -> torc
 #: Attribution methods and the options each accepts besides ``reduce_bins``, ``bins`` and ``batch_size``.
 ATTRIBUTION_METHODS: dict[str, frozenset[str]] = {
     "saliency": frozenset(),
-    "integrated_gradients": frozenset({"baseline_type", "num_baselines", "num_steps", "seed"}),
+    "integrated_gradients": frozenset({"baseline_type", "gap_handling", "num_baselines", "num_steps", "seed"}),
     "ism": frozenset({"positions"}),
 }
 

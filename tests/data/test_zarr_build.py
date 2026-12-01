@@ -123,7 +123,7 @@ class TestBigWigBinning:
         )
 
         assert len(vals) == 10
-        # New behavior: missing chromosomes return zeros, not NaNs
+        # Missing chromosomes return zeros, not NaNs
         assert np.all(vals == 0.0)
 
     def test_chr_variant_remapping(self, temp_dir):
@@ -1233,7 +1233,7 @@ class TestShiftPad:
         assert grp["seq"].attrs["shift_pad"] == 10
 
     def test_default_shift_pad_is_backward_compatible(self, temp_dir, shift_pad_files):
-        """shift_pad=0 (the default) reproduces the pre-#72 stored width exactly."""
+        """shift_pad=0 (the default) stores exactly the model-input width, with no flank."""
         grp, _ = self._build(temp_dir, shift_pad_files, shift_pad=0, tag="default")
         assert grp["seq"].shape == (1, 1000)
         assert grp["seq"].attrs["shift_pad"] == 0
@@ -1356,7 +1356,7 @@ class TestShiftPad:
 
 
 class TestDP05CoordinateCorrection:
-    """Regression tests for DP-05: BigWig coordinate compression and error handling."""
+    """Regression tests: BigWig coordinate compression and error handling."""
 
     @pytest.fixture
     def gradient_bigwig(self, temp_dir):
@@ -1396,7 +1396,7 @@ class TestDP05CoordinateCorrection:
         A 1000-bp conceptual window with 200 bp of left padding has a real span of
         [200, 1000).  Bins 0-1 are padded/invalid.  Bins 2-9 map to genomic
         [200,300), [300,400), …, [900,1000), which carry values 3, 4, …, 10.
-        The old (broken) code would bin [200,1000) into 10 bins of 80 bp each,
+        Binning the real span alone would put [200,1000) into 10 bins of 80 bp each,
         misassigning values and compressing coordinates.
         """
         targets, mask = read_bigwig_for_windows(
@@ -1561,7 +1561,7 @@ class TestDP05CoordinateCorrection:
 
 class TestBuildFromCfgMultiSpeciesInventory:
     """Regression: build_from_cfg reuses one root across species -- earlier registrations
-    must survive later species being written (github.com/AllenOCTO/RegRex/pull/431 review)."""
+    must survive later species being written."""
 
     @staticmethod
     def _write_inputs(temp_dir: Path, name: str, seed: int) -> dict:

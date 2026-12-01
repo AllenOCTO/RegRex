@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,7 +72,112 @@ def model_output_subdir(model_ref: str) -> str:
         name = path.stem if path.suffix == ".ckpt" else path.name
     else:
         name = model_ref
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "model"
+    return _slugify(name) or "model"
+
+
+def _slugify(text: str) -> str:
+    """Collapse characters outside `[A-Za-z0-9._-]` to `_` and strip edge underscores.
+
+    A result made only of dots (`.` or `..`) is returned empty so it can never name
+    the current or parent directory. Results never start with `_`, which keeps
+    `plots/_cohorts/` free for cohort comparisons.
+    """
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "_", text).strip("_")
+    return "" if set(slug) <= {"."} else slug
+
+
+COHORT_PLOTS_DIR = "_cohorts"
+"""Directory under ``plots/`` holding one comparison directory per declared cohort."""
+
+_SLUG_WIDENINGS = 4  # basename slug, parent-qualified, full name, digest-qualified
+_MAX_SLUG_CHARS = 100  # well under the usual 255-byte limit for one path component
+_DIGEST_CHARS = 10
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:_DIGEST_CHARS]
+
+
+def _bounded(slug: str, source: str) -> str:
+    """Return `slug` unchanged when it is short enough, else its head plus a digest of `source`.
+
+    Slugs are ASCII, so characters equal bytes. The digest keeps distinct sources distinct
+    after truncation.
+    """
+    if len(slug) <= _MAX_SLUG_CHARS:
+        return slug
+    return f"{slug[: _MAX_SLUG_CHARS - _DIGEST_CHARS - 1]}-{_digest(source)}"
+
+
+def _widened_entry_slug(name: str, level: int) -> str:
+    base = model_output_subdir(name)
+    if level == 0:
+        return _bounded(base, name)
+    if level == 1:
+        parent = Path(name).parent.name if "/" in name else ""
+        return _bounded(_slugify(f"{parent}_{base}") if parent else base, name)
+    if level == 2:
+        return _bounded(_slugify(name) or base, name)
+    return f"{base[: _MAX_SLUG_CHARS - _DIGEST_CHARS - 1]}-{_digest(name)}"
+
+
+def entry_plot_subdirs(names: Iterable[str]) -> dict[str, str]:
+    """Map each validated-enhancer entry name to a distinct per-entry plot directory name.
+
+    Every name starts at `model_output_subdir()`. Names whose directory would
+    collide with another's, compared case-insensitively so case-insensitive
+    filesystems stay safe, are widened step by step: the parent directory is
+    prepended (`c1/m_full` -> `c1_m_full`), then the whole name is used, then a
+    short digest of the name is appended. Only colliding names change, so a manifest
+    without collisions keeps the plain `model_output_subdir()` names. A name longer
+    than 100 characters keeps its first 89 characters plus a digest of the full name,
+    so deep checkpoint paths stay valid directory names. The mapping depends on the set
+    of names, not their order.
+
+    Raises:
+        ValueError: If two distinct names still share a directory after every
+            widening (only possible for a digest collision).
+    """
+    levels = dict.fromkeys(names, 0)
+    while True:
+        labels = {name: _widened_entry_slug(name, level) for name, level in levels.items()}
+        counts = Counter(label.casefold() for label in labels.values())
+        colliding = sorted(name for name, label in labels.items() if counts[label.casefold()] > 1)
+        if not colliding:
+            return labels
+        widenable = [name for name in colliding if levels[name] < _SLUG_WIDENINGS - 1]
+        if not widenable:
+            msg = f"Validated-enhancer entries {colliding} cannot be given distinct plot directories; rename one."
+            logger.error(msg)
+            raise ValueError(msg)
+        for name in widenable:
+            levels[name] += 1
+
+
+def cohort_plot_subdirs(cohorts: Iterable[str]) -> dict[str, str]:
+    """Map each declared cohort to its comparison directory name under `plots/_cohorts/`.
+
+    The name is the cohort with characters outside `[A-Za-z0-9._-]` collapsed to
+    `_` (`"cohort"` when nothing remains). Names longer than 100 characters are
+    shortened like entry names (first 89 characters plus a digest of the cohort).
+
+    Raises:
+        ValueError: If two cohorts map to the same directory (compared
+            case-insensitively); the message names both so one can be renamed.
+    """
+    labels = {cohort: _bounded(_slugify(cohort) or "cohort", cohort) for cohort in dict.fromkeys(cohorts)}
+    by_label: dict[str, list[str]] = {}
+    for cohort, label in labels.items():
+        by_label.setdefault(label.casefold(), []).append(cohort)
+    clashes = sorted(sorted(group) for group in by_label.values() if len(group) > 1)
+    if clashes:
+        msg = (
+            f"Cohorts {clashes} would share one comparison plot directory under plots/{COHORT_PLOTS_DIR}/; "
+            "rename them so they differ in letters, digits, '.', '_' or '-' (ignoring case)."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return labels
 
 
 def _safe_auroc(scores: np.ndarray, labels: np.ndarray) -> float:
@@ -739,6 +847,7 @@ def finalize_validated_enhancer_entry(
     output_dir: Path,
     shared_labels: set[str] | None = None,
     shared_enhancer_ids: set[object] | None = None,
+    plots_subdir: str | None = None,
 ) -> ValidatedEnhancerResult:
     """Compute metrics, the per-row table, plots and row accounting from a scored entry.
 
@@ -749,6 +858,11 @@ def finalize_validated_enhancer_entry(
     across models with different track vocabularies. When it is `None` the
     model's full track set is used (default single-model behaviour). The caller
     decides both sets; an independent entry passes `None` for the IDs.
+
+    Per-entry figures go to `output_dir/plots/<plots_subdir>/`. A multi-entry
+    caller passes the entry's directory from `entry_plot_subdirs()` so entries
+    never share one; `None` uses `entry_plot_subdirs()` for the entry name alone,
+    with the same length bound.
     """
     n_scored_rows = len(scored.table)
     if shared_enhancer_ids is not None:
@@ -794,7 +908,11 @@ def finalize_validated_enhancer_entry(
 
     model_name = entry.name
     output_dir.mkdir(parents=True, exist_ok=True)
-    plots_dir = output_dir / "plots" / model_output_subdir(model_name)
+    plots_dir = (
+        output_dir
+        / "plots"
+        / (plots_subdir if plots_subdir is not None else entry_plot_subdirs([model_name])[model_name])
+    )
 
     per_row_df = _build_per_row_table(
         table=table,

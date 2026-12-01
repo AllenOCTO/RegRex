@@ -14,12 +14,11 @@ Significant changes from the reference:
 On an unpadded window the loss matches the baskerville reference bit-for-bit.
 
 A cross-cell-type specificity term (normalizing over the cell-type axis instead
-of positions) is intentionally out of scope here; the choice of specificity
-metric (cross-entropy vs KL vs log-fold-change) is still under design. Such a
-term can be added later without touching the training loop: it is a structure-
-aware loss, and `batch_utils.compute_masked_loss` already routes the
-unflattened `(output, target, mask)` window to any loss that sets
-`needs_window_structure` (see the cell-type / factorized-head roadmap issue).
+of positions) is intentionally out of scope here, and no specificity metric
+(cross-entropy, KL or log-fold-change) is chosen. Such a term needs no change to
+the training loop: it is a structure-aware loss, and
+`batch_utils.compute_masked_loss` routes the unflattened ``(output, target,
+mask)` window to any loss that sets `needs_window_structure``.
 """
 
 import math

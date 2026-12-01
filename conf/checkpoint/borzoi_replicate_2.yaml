@@ -1,5 +1,6 @@
 # Borzoi replicate 2 weights from HuggingFace.
 _target_: regrex.models.checkpoint_utils.load_model_from_pretrained
 model_name: johahi/borzoi-replicate-2
+revision: 871a31b59e976b17a11d1f221b0907b0c593a57a  # Hub commit; the loader verifies every saved tensor
 source: huggingface
 model_type: borzoi

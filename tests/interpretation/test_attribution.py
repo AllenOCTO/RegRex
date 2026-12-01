@@ -150,6 +150,17 @@ class TestIntegratedGradients:
         expected = seq.prepare_onehot().detach().cpu()  # (1, L, NUM_BASES)
         torch.testing.assert_close(observed_scores(scores, seq.integer_encoded)[0, 0], expected[0])
 
+    def test_gap_handling_reaches_reference_construction(self, conv_model, monkeypatch):
+        seq = SequenceData.from_model(
+            ["ACGTTGCAAGNTCCAGTACGGATNNACTGGCATGCAAGTCCAGTAACGTTGCAAGCTACGGATCC"], model=conv_model
+        )
+        calls = _spy_make_baselines(monkeypatch)
+        kwargs = {"target_idx": 0, "num_baselines": 3, "num_steps": 2, "seed": 4}
+        segment = integrated_gradients(conv_model, seq, **kwargs)
+        join = integrated_gradients(conv_model, seq, gap_handling="join", **kwargs)
+        assert [call["gap_handling"] for call in calls] == ["segment", "join"]
+        assert not torch.equal(segment, join)  # different references on this gapped sequence
+
 
 # ── in_silico_mutagenesis ────────────────────────────────────────────────
 
@@ -319,3 +330,39 @@ class TestSelectTracks:
     def test_unmatched_or_invalid_query_raises(self, conv_model, query, message):
         with pytest.raises(ValueError, match=message):
             select_tracks(conv_model, query)
+
+
+# ── option forwarding ─────────────────────────────────────────────────────
+
+
+def _spy_make_baselines(monkeypatch):
+    """Record the keyword arguments of every real make_baselines call made by IG."""
+    from regrex.interpretation.gradient import attribution
+
+    calls = []
+    real = attribution.make_baselines
+
+    def spy(*args, **kwargs):
+        calls.append({"seed": args[3], **kwargs})
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(attribution, "make_baselines", spy)
+    return calls
+
+
+@pytest.mark.parametrize(("override", "expected"), [(None, "segment"), ("join", "join")])
+def test_configured_dispatcher_forwards_gap_handling(linear_model, sequences, monkeypatch, override, expected):
+    """conf/method/contributions.yaml reaches make_baselines through the inference task."""
+    from pathlib import Path
+
+    from omegaconf import OmegaConf
+
+    from regrex.inference_tasks.contributions import _compute_gradient
+
+    cfg = OmegaConf.load(Path(__file__).parents[2] / "conf/method/contributions.yaml")
+    cfg.algorithm, cfg.num_baselines, cfg.num_steps = "integrated_gradients", 2, 2
+    if override is not None:
+        cfg.gap_handling = override
+    calls = _spy_make_baselines(monkeypatch)
+    _compute_gradient(linear_model, sequences, 1, 0, cfg, None, seed=5)
+    assert [(call["gap_handling"], call["seed"]) for call in calls] == [(expected, 6)]

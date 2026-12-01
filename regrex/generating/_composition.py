@@ -11,14 +11,18 @@ defaults are composed separately from `generator/method/`. Named objectives and 
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Mapping, Sequence
 from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
 from typing import Any, Literal
 
 import hydra
+import torch
 from omegaconf import DictConfig, OmegaConf
 
 from regrex._config import _compose_config, _ConfigContext, _group_options
+from regrex.generating._methods import method_adapter
 from regrex.generating._settings import (
     _SPARSITY_FOR_OFF_TARGET,
     OFF_TARGET_ALL,
@@ -236,58 +240,22 @@ def build_method_params(
     """Build the selected method's parameters from the common design arguments.
 
     `design_window` is inclusive on both ends and names the region that may be
-    edited, which is the opposite of Ledidi's `input_mask`: that freezes the
-    positions it lists, so the window is inverted here.
-
-    Ledidi's own `l` defaults to a nonzero edit penalty, and RegRex does not
-    use it: the generation configs ship `l: 0` and bound edits with
-    `hard_edit_budget_fraction` and `loss_balance` instead. Inheriting
-    Ledidi's default here would make the same settings design differently from
-    Python than from the command line — in practice, make no edits at all — so
-    the shipped value is the default and a caller may still set it.
+    edited; the method records its complement as the positions it freezes. Each
+    method's adapter owns its defaults and refusals.
 
     Raises:
-        ValueError: If the window is malformed or outside the design.
+        ValueError: The method is unknown, the window is malformed or outside the
+            design, or an argument the method does not take was supplied.
     """
-    if method not in {"ledidi", "gradabeam"}:
-        _fail(f"Unknown generation method {method!r}; choose ledidi or gradabeam")
-    if method == "gradabeam":
-        if input_loss is not None or output_loss is not None:
-            _fail("GrAdaBeam scores the generation objective; omit input_loss and output_loss")
-        if trajectory is not None:
-            _fail("GrAdaBeam records scalar loss history; per-position trajectory capture is not supported")
-        params: dict[str, Any] = dict(extra or {})
-        params["n_samples"] = n_candidates
-        if design_window is not None:
-            params["input_mask"] = _frozen_positions(design_window, design_length)
-        return params
-    params = {"l": 0}
-    params.update(extra or {})
-    params["input_loss"] = input_loss
-    params["output_loss"] = output_loss
-    params["n_samples"] = n_candidates
-    params["return_history"] = True
-    if trajectory is not None:
-        params["trajectory_interval"] = trajectory
-
-    if design_window is not None:
-        params["input_mask"] = _frozen_positions(design_window, design_length)
-    return params
-
-
-def _frozen_positions(design_window: tuple[int, int], design_length: int) -> list[int]:
-    """Return the positions outside *design_window*, which Ledidi must not edit."""
-    if len(design_window) != 2:
-        _fail(f"design_window must be (start, end), got {design_window!r}.")
-    start, end = (int(value) for value in design_window)
-    if start > end:
-        _fail(f"design_window start {start} is after end {end}.")
-    if start < 0 or end >= design_length:
-        _fail(f"design_window {(start, end)} falls outside a design of {design_length} positions.")
-    frozen = [position for position in range(design_length) if not start <= position <= end]
-    if not frozen:
-        logger.info("design_window covers the whole design, so no position is frozen.")
-    return frozen
+    return method_adapter(method).compose_parameters(
+        design_window=design_window,
+        design_length=design_length,
+        n_candidates=n_candidates,
+        trajectory=trajectory,
+        input_loss=input_loss,
+        output_loss=output_loss,
+        extra=extra,
+    )
 
 
 def _require_known(names: Sequence[str], known: Sequence[str], argument: str) -> None:
@@ -459,3 +427,80 @@ def validate_replay_queries(
                 "by Generation's global on_target/off_target declaration. Replay this job through the CLI."
             )
     return global_on
+
+
+def replayable_setting(label: str, value: Any, path: str | Path) -> Any:
+    """Return a recorded setting as the value it was, or refuse to invent one.
+
+    A record describes what it cannot store: a live loss module becomes a type
+    descriptor and a tensor becomes a digest of its contents. Reading either back as
+    the string it is spelled with handed the optimizer a name where it expected a
+    module or a tensor, so the replay ran under settings the original run never used.
+    """
+    if isinstance(value, Mapping) and "_target_" in value:
+        if "state" in value:
+            _fail(
+                f"{path} records {label} as a module carrying weights, which the record stores as digests "
+                "rather than values; rebuilding it from the file would give the same class with different "
+                "numbers. Pass it to Generation(...) yourself."
+            )
+        return hydra.utils.instantiate(OmegaConf.create(dict(value)))
+    if isinstance(value, str) and value.startswith("<") and value.endswith(">"):
+        _fail(
+            f"{path} records {label} as {value}, which describes what the setting was rather than "
+            "holding it: the run was given a live object or a tensor there, and a file cannot carry "
+            "one. Pass it to Generation(...) yourself, or re-run the design with a preset name."
+        )
+    return value
+
+
+def executed_module_recipe(descriptor: Mapping[str, Any], path: str | Path) -> dict[str, Any]:
+    """Rebuild constructor settings only when they reproduce the executed module.
+
+    Module descriptors also contain derived attributes (such as component names)
+    and ModuleList children. They are evidence, not Hydra constructor recipes.
+    Verifying the reconstructed structure prevents silently dropping semantics.
+    """
+    from regrex.generating._record import module_structure
+
+    def recipe(value: Any) -> Any:
+        if not isinstance(value, Mapping) or "_target_" not in value:
+            return value
+        if "state" in value:
+            _fail(f"{path} records module weights as digests; supply the original module explicitly.")
+        cls = hydra.utils.get_class(value["_target_"])
+        if cls is torch.nn.ModuleList:
+            return [recipe(value[str(index)]) for index in range(len(value) - 1)]
+        parameters = inspect.signature(cls).parameters
+        return {
+            "_target_": value["_target_"],
+            **{key: recipe(item) for key, item in value.items() if key in parameters and key != "self"},
+        }
+
+    config = recipe(descriptor)
+    rebuilt = replayable_setting("executed module", config, path)
+    if not isinstance(rebuilt, torch.nn.Module) or module_structure(rebuilt) != dict(descriptor):
+        _fail(
+            f"{path} cannot reconstruct the executed module from its recorded constructor settings; supply it explicitly."
+        )
+    return config
+
+
+def replayable_objective(recorded: Any, path: str | Path) -> str | None:
+    """Return the objective preset a settings file names, refusing a described one.
+
+    A run composed with a live objective records what that objective computes, not
+    a name that could rebuild it. Composing from such a file used to drop it
+    silently, producing a run scored by nothing at all.
+
+    Raises:
+        ValueError: The file describes a live objective instead of naming a preset.
+    """
+    if recorded is None or isinstance(recorded, str):
+        return recorded
+    _fail(
+        f"{path} records an objective that was given as a live object, so this file cannot compose "
+        "the run it came from. Re-run the design with a generation_objective/ preset name, or build "
+        "the objective yourself and pass it to Generation(...)."
+    )
+    raise AssertionError("unreachable")  # pragma: no cover - _fail always raises

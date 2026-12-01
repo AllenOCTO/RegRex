@@ -28,7 +28,7 @@ from pathlib import Path
 import pandas as pd
 from omegaconf import OmegaConf
 
-from regrex.evaluation.manifest import STAGE1_ENTRY_TYPE, VALIDATED_ENHANCER_ENTRY_TYPE
+from regrex.evaluation.manifest import STAGE1_ENTRY_TYPE, VALIDATED_ENHANCER_ENTRY_TYPE, _validate_eval_tracks
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -366,6 +366,8 @@ def build_stage1_entry(
     eval_species: list[str] | None = None,
     inverse_transform: str | Mapping[str, object] | None = None,
     datamodule: str | None | _Omitted = _Omitted.VALUE,
+    *,
+    eval_tracks: list[str] | None | _Omitted = _Omitted.VALUE,
 ) -> dict[str, object]:
     """Build a single Stage 1 manifest entry as a plain dict.
 
@@ -382,12 +384,14 @@ def build_stage1_entry(
             target-transform params, or an explicit transform-spec mapping.
         datamodule: Loading preset from `conf/datamodule/*` for dataset-only configs.
             Omit to inherit a shared manifest selector; pass `None` to disable it.
+        eval_tracks: Ordered target names to score. Omit to inherit a shared selector;
+            pass `None` to score all targets.
 
     Returns:
         Entry dict ready to drop into `manifest.entries`.
 
     Raises:
-        ValueError: If `dataset` is empty or `datamodule` is not a non-empty string or null.
+        ValueError: If `dataset`, `datamodule`, or `eval_tracks` is invalid.
     """
     if not dataset:
         msg = "stage1 entry requires a non-empty 'dataset'."
@@ -415,6 +419,8 @@ def build_stage1_entry(
         entry["metrics"] = list(metrics)
     if eval_species:
         entry["eval_species"] = list(eval_species)
+    if eval_tracks is not _Omitted.VALUE:
+        entry["eval_tracks"] = _validate_eval_tracks(eval_tracks, "stage1")
     if inverse_transform is not None:
         entry["inverse_transform"] = (
             inverse_transform if isinstance(inverse_transform, str) else dict(inverse_transform)

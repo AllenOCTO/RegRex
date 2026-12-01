@@ -323,12 +323,6 @@ def build_dataset_cache_identity(dataset: object) -> dict[str, object]:
             identity[attribute] = _canonical_value(_attribute(dataset, attribute))
     if hasattr(dataset, "indices"):
         identity["indices"] = _indices_identity(_attribute(dataset, "indices"))
-    if hasattr(dataset, "sampling_indices"):
-        sampling_indices = _attribute(dataset, "sampling_indices")
-        if isinstance(sampling_indices, Mapping):
-            identity["sampling_indices"] = {
-                str(species): _indices_identity(indices) for species, indices in sorted(sampling_indices.items())
-            }
     identity.update(_target_view_identity(dataset))
     identity.update(_annotation_identity(dataset))
     nested_datasets = getattr(dataset, "datasets", None)

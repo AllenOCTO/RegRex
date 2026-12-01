@@ -227,7 +227,7 @@ def test_sequence_internal_whitespace_removed(tmp_path):
         num_workers=0,
         drop_last=False,
     )
-    dm.setup()  # would raise "Invalid DNA sequence" before the fix
+    dm.setup()  # must not raise "Invalid DNA sequence"
     assert len(dm.train_dataset) + len(dm.val_dataset) == 4
 
 

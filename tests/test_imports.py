@@ -11,7 +11,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).parents[1]
 
-# The literal 26-name public contract predates the ownership migration. Do not
+# The public contract is this literal 26-name list. Do not
 # derive this expectation from the facade's __all__ or its lazy dispatch table.
 DATA_EXPORT_OWNERS = {
     "BaseSequenceData": "regrex.data.inputs.base",

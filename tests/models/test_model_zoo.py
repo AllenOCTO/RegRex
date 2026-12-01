@@ -260,6 +260,13 @@ PRETRAINED_NAMES = {
     "borzoi-pretrained-2": ("borzoi_replicate_2", BorzoiWrapper, "johahi/borzoi-replicate-2"),
     "borzoi-pretrained-3": ("borzoi_replicate_3", BorzoiWrapper, "johahi/borzoi-replicate-3"),
 }
+# Hub commits the Borzoi descriptors pin (conf/checkpoint/borzoi_replicate_*.yaml).
+PINNED_REVISIONS = {
+    "borzoi-pretrained": "521db103372769581b8d1d616e6a3b496da490c5",
+    "borzoi-pretrained-1": "ad05f7a1c7d5b033149e4bd68620c4b54c557b2d",
+    "borzoi-pretrained-2": "871a31b59e976b17a11d1f221b0907b0c593a57a",
+    "borzoi-pretrained-3": "da3b900237f3914cf36859ff455cd63f5a7ecc9c",
+}
 # zoo name -> (checkpoint descriptor, HuggingFace repo holding a Lightning .ckpt)
 CHECKPOINT_NAMES = {
     "BG-human-enformer": ("bg_human_enformer", "AllenInstitute/BG-human-enformer"),
@@ -337,10 +344,12 @@ class TestBundledRegistry:
         ):
             result = load_model(name, mode="train", device="cpu")
 
-        # Same effective call as loading the repo's native weights with the resolved token.
+        # Same effective call as loading the repo's native weights with the resolved token,
+        # at the pinned Hub commit when the descriptor pins one.
         original = inspect.getattr_static(wrapper, "from_pretrained").__func__.__get__(None, wrapper)
+        pinned = {"revision": PINNED_REVISIONS[name]} if name in PINNED_REVISIONS else {}
         assert _effective_arguments(original, from_pretrained.call_args) == _effective_arguments(
-            original, call(repo, token="env-token")
+            original, call(repo, token="env-token", **pinned)
         )
         hf_repo.assert_not_called()
         assert result is model and model.training
@@ -668,3 +677,15 @@ class TestLoadModelDirectHubRepo:
         assert hub_probe.call_args.args == ("bare-repo",)
         assert hub_probe.call_args.kwargs["token"] == "secret"
         assert hf_repo.call_args.args == ("bare-repo",)
+
+
+def test_pretrained_option_the_wrapper_lacks_is_rejected_before_loading():
+    """A registry option such as ``revision`` reaches only wrappers that define it.
+
+    ``EnformerWrapper.from_pretrained`` has no ``revision``; the error names the wrapper and
+    its options instead of a bare ``TypeError``, and nothing is downloaded.
+    """
+    from regrex.models import checkpoint_utils
+
+    with pytest.raises(ValueError, match=r"EnformerWrapper.from_pretrained does not accept \['revision'\]"):
+        checkpoint_utils.load_pretrained_weights("enformer", "org/enformer", revision="abc123")

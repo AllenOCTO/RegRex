@@ -5,6 +5,7 @@ test batch_utils.py functions.
 import pytest
 import torch
 
+from regrex.models.base import ModelConstraints
 from regrex.training.batch_utils import (
     center_crop_target,
     compute_masked_loss,
@@ -231,16 +232,14 @@ class TestProcessSingleBatch:
 
         assert_gradients_flow(single_model)
 
-    def test_adds_model_regularization_loss(self, single_model, poisson_loss, device):
-        """Model-specific regularization is included in the returned loss."""
-        regularization = single_model.dummy_param.new_tensor(0.25)
-        single_model.regularization_loss = lambda: regularization
+    def test_returns_data_loss(self, single_model, poisson_loss, device):
+        """Batch processing returns data loss for objective assembly by the trainer."""
         batch = create_batch()
 
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
         task_loss = compute_masked_loss(poisson_loss, output, target, mask)
-        torch.testing.assert_close(loss, task_loss + regularization)
+        torch.testing.assert_close(loss, task_loss)
 
     def test_mask_as_boolean(self, single_model, poisson_loss, device):
         """Test that mask is converted to boolean."""
@@ -471,18 +470,16 @@ class TestEdgeCases:
         assert target.shape == (2, 896, 5313)
 
     def test_fully_masked_batch(self, single_model, poisson_loss, device):
-        """Test behavior when all positions are masked."""
+        """A batch with nothing supervised contributes a finite zero loss that keeps the graph."""
         batch = create_batch()
         # Set all sequence positions to -1 (padding)
         batch["seq"][:, :] = -1
 
-        # When all positions are masked, indexing with boolean mask gives empty tensor
-        # PoissonNLLLoss with empty tensor returns NaN with reduction='mean'
         loss, output, target, mask = process_single_batch(batch, single_model, poisson_loss, device)
 
-        # With all zeros mask and empty tensors, loss will be NaN
-        # This is expected behavior - in practice we'd skip such batches
-        assert torch.isnan(loss), "Expected NaN loss for fully masked batch"
+        assert not mask.any()
+        torch.testing.assert_close(loss, torch.zeros_like(loss))
+        assert loss.requires_grad
 
     def test_mixed_target_lengths(self, multi_model, poisson_loss, device, species_list):
         """Test multi-species with different target lengths."""
@@ -1051,6 +1048,7 @@ class _TinyMaskedGAPModel(torch.nn.Module):
     """
 
     consumes_content_mask = True
+    constraints = ModelConstraints("scalar", bin_size=1)
 
     def __init__(self, num_classes: int = 3):
         super().__init__()
@@ -1073,6 +1071,8 @@ class _TinyMaskedGAPModel(torch.nn.Module):
 
 class _SpyGAPModel(torch.nn.Module):
     """GAP classifier recording whether the processor forwarded a ``content_mask``."""
+
+    constraints = ModelConstraints("scalar", bin_size=1)
 
     def __init__(self, consumes: bool, num_classes: int = 3):
         super().__init__()

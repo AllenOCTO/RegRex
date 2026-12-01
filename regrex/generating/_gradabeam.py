@@ -4,7 +4,7 @@ The optimizer owns its score cache. An adapter is scoped to one immutable oracle
 objective, original design and fill context; never reuse it across runs.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NoReturn, cast
 
 import numpy as np
@@ -13,7 +13,9 @@ import xxhash
 from gradabeam.gradabeam_optimizer import RolloutNode
 from gradabeam.tism import TISMModelClass, grad_torch_to_tism_torch
 
-from regrex.generating.edit_policy import EditAccounting
+from regrex.generating._composition import replayable_setting
+from regrex.generating._methods import OWNED_METHOD_KEYS, GeneratorResult, GeneratorSetup
+from regrex.generating.edit_policy import EditAccounting, frozen_positions
 from regrex.generating.evaluation import ScorableObjective, score_candidates
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_encoding import IDX_TO_NUC, N_INDEX, NUM_BASES, indices_to_onehot, seq_to_indices
@@ -32,7 +34,7 @@ class _StableRolloutNode(RolloutNode):
         return hash((xxhash.xxh64_intdigest(self.seq), self.fitness, self.mutations_per_sequence))
 
 
-class _FeasibleMutationRNG:
+class _BudgetedChoiceRNG:
     """Condition only the pinned sampler's draws, retaining upstream likelihoods.
 
     For mixture p(a) = alpha / M + (1-alpha) g(a), and feasible event F,
@@ -228,7 +230,7 @@ def optimize_gradabeam(
     reference: torch.Tensor,
     content_mask: torch.Tensor,
     protected_positions: Sequence[int],
-    seed: int,
+    seed: int | None,
     max_edits: int | None,
     max_edit_fraction: float | None,
     parameters: dict[str, Any],
@@ -402,8 +404,10 @@ def optimize_gradabeam(
             f"use a rate that rounds to a value in (0, {mutable_count}] at four decimals"
         )
 
-    class FeasibleGrAdaBeam(GradaBeam):
-        rng: np.random.Generator | _FeasibleMutationRNG
+    # ``GradaBeam`` is upstream's spelling of the class. The authors spell the method
+    # GrAdaBeam — gradient-guided AdaBeam — which is the spelling used everywhere else.
+    class GrAdaBeamWithBudget(GradaBeam):
+        rng: np.random.Generator | _BudgetedChoiceRNG
 
         def __init__(self, *args, **kwargs):
             # Upstream initialization retains the configured rate; only rollout
@@ -450,7 +454,7 @@ def optimize_gradabeam(
                 masks.append(allowed)
             rng = cast(np.random.Generator, self.rng)
             try:
-                self.rng = _FeasibleMutationRNG(rng, masks)
+                self.rng = _BudgetedChoiceRNG(rng, masks)
                 children = super().mutate_nodes_gradabeam(feasible_nodes, bounded_edits, bounded_rates)
             finally:
                 self.rng = rng
@@ -464,7 +468,7 @@ def optimize_gradabeam(
     first, second = adapter([initial_text]), adapter([initial_text])
     if first != second:
         _fail("GrAdaBeam oracle is stochastic under the configured context; use deterministic evaluation")
-    search = FeasibleGrAdaBeam(
+    search = GrAdaBeamWithBudget(
         adapter,
         initial_text,
         positions_to_mutate=adapter.mutable_positions,
@@ -481,3 +485,87 @@ def optimize_gradabeam(
     candidates, _ = adapter.accounting.apply_hard_budget(candidates, max_edit_fraction, max_edits=max_edits)
     history["stop_reason"] = "iteration_limit"
     return candidates, history
+
+
+class GrAdaBeamAdapter:
+    """GrAdaBeam's parameters, restrictions, execution and replay."""
+
+    name = "gradabeam"
+    display_name = "GrAdaBeam"
+    #: GrAdaBeam scores the generation objective; it takes no input loss.
+    default_input_loss: str | None = None
+
+    def compose_parameters(
+        self,
+        *,
+        design_window: tuple[int, int] | None,
+        design_length: int,
+        n_candidates: int | None,
+        trajectory: int | None,
+        input_loss: Any,
+        output_loss: Any,
+        extra: Mapping[str, Any] | None,
+    ) -> dict[str, Any]:
+        """Build GrAdaBeam's parameters from the common design arguments."""
+        if input_loss is not None or output_loss is not None:
+            _fail("GrAdaBeam scores the generation objective; omit input_loss and output_loss")
+        if trajectory is not None:
+            _fail("GrAdaBeam records scalar loss history; per-position trajectory capture is not supported")
+        params: dict[str, Any] = dict(extra or {})
+        params["n_samples"] = n_candidates
+        if design_window is not None:
+            params["input_mask"] = frozen_positions(design_window, design_length)
+        return params
+
+    def check_configuration(
+        self,
+        *,
+        method_params: Mapping[str, Any],
+        generation_objective: Any,
+        loss_balance: Any,
+    ) -> None:
+        """GrAdaBeam optimizes a generation objective and has no loss composition."""
+        if generation_objective is None or loss_balance is not None:
+            _fail("GrAdaBeam requires generation_objective and currently does not support loss_balance")
+
+    def check_oracle(self, oracle: torch.nn.Module) -> None:
+        """Refuse oracles whose context is not fixed; see `validate_context()`."""
+        validate_context(oracle)
+
+    def run(self, setup: GeneratorSetup) -> GeneratorResult:
+        """Search with the persistent budget enforced; the recorded parameters are the resolved defaults."""
+        if setup.objective is None:
+            _fail("GrAdaBeam requires generation_objective and currently does not support loss_balance")
+        candidates, history = optimize_gradabeam(
+            setup.oracle,
+            setup.initialization,
+            setup.targets,
+            objective=cast(ScorableObjective, setup.objective),
+            reference=setup.reference,
+            content_mask=setup.content_mask,
+            protected_positions=list(setup.protected_positions),
+            seed=setup.seed,
+            max_edits=setup.max_edits,
+            max_edit_fraction=setup.max_edit_fraction,
+            parameters=dict(setup.parameters),
+            callback=setup.callback,
+        )
+        return GeneratorResult(candidates=candidates, history=history, effective_parameters=history["parameters"])
+
+    def replay_parameters(
+        self,
+        recorded: Mapping[str, Any],
+        *,
+        stated: Mapping[str, Any],
+        chosen: Mapping[str, str],
+        executed: bool,
+        prepared_objective: bool,
+        path: Any,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Read GrAdaBeam's recorded parameters back: plain values, no loss modules."""
+        method_params = {
+            name: replayable_setting(f"method_params[{name!r}]", value, path)
+            for name, value in recorded.items()
+            if name not in OWNED_METHOD_KEYS
+        }
+        return method_params, {}

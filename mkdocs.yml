@@ -184,7 +184,7 @@ nav:
           - Marginalization analysis: generated/tutorials/marginalization_analysis.ipynb
           - Model interpretation: generated/tutorials/model_interpretation.ipynb
       - Sequence design:
-          - Designing sequences from Python: generated/tutorials/sequence_design.ipynb
+          - Designing a sequence for one cell type: generated/tutorials/sequence_design.ipynb
       - Plotting:
           - Genomic region visualization: generated/tutorials/genomic_region_visualization.ipynb
       - Inference and padding:
@@ -217,9 +217,10 @@ nav:
       - contributing/index.md
       - Development: contributing/development.md
       - Editing Docs: contributing/editing-docs.md
+      - Training Acceptance Tests: contributing/training-acceptance.md
   - API Reference:
       - api/index.md
-      - Python API Contracts (Contract-only): api/python-contracts.md
+      - Python API Contracts: api/python-contracts.md
       - Data: api/data.md
       - Models: api/models.md
       - Training: api/training.md

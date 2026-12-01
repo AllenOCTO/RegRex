@@ -29,9 +29,7 @@ import mkdocs_gen_files
 # Marker body is a newline-separated list of dotted paths, `#` comments allowed.
 # `[ \t]*$` rather than `\s*$`: a greedy `\s*` eats the blank line after the
 # marker, which would glue the following heading onto the generated table.
-MARKER = re.compile(
-    r"^<!--[ \t]*autosummary:[ \t]*\n(.*?)^-->[ \t]*$", re.MULTILINE | re.DOTALL
-)
+MARKER = re.compile(r"^<!--[ \t]*autosummary:[ \t]*\n(.*?)^-->[ \t]*$", re.MULTILINE | re.DOTALL)
 
 # Anchored to this file, not the working directory: `mkdocs serve -f path/to/
 # mkdocs.yml` runs from wherever it was invoked, and a relative path there would
@@ -175,9 +173,7 @@ def collect() -> tuple[griffe.Module, dict[Path, list[tuple[str, list[str]]]]]:
     return pkg, by_page
 
 
-def render_table(
-    pkg: griffe.Module, paths: list[str], from_page: Path, uris: dict[str, str]
-) -> str:
+def render_table(pkg: griffe.Module, paths: list[str], from_page: Path, uris: dict[str, str]) -> str:
     """Two-column summary table linking each symbol to its own page."""
     depth = len(from_page.relative_to(DOCS_DIR).parts) - 1
     prefix = "../" * depth

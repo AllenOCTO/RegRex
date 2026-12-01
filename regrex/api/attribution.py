@@ -151,6 +151,7 @@ def contributions(
     reduce_bins: Literal["sum", "mean"] = "sum",
     bins: tuple[int, int] | None = None,
     baseline_type: Literal["dinucleotide_shuffle", "shuffle", "zeros"] | None = None,
+    gap_handling: Literal["segment", "join"] | None = None,
     num_baselines: int | None = None,
     num_steps: int | None = None,
     seed: int | None = None,
@@ -180,6 +181,9 @@ def contributions(
             default. Use it to explain one locus of a profile model.
         baseline_type: Integrated gradients only: `"dinucleotide_shuffle"` (default),
             `"shuffle"` or `"zeros"`. Baselines keep N and padding fixed.
+        gap_handling: Integrated gradients only: how N, padding and fill split a shuffled
+            baseline. `"segment"` (default) shuffles each contiguous run of scored bases on
+            its own; `"join"` shuffles the scored bases as one sequence across gaps.
         num_baselines: Integrated gradients only: shuffled baselines to average over.
         num_steps: Integrated gradients only: trapezoid intervals along each path. Check
             `completeness_residual` and increase it when the residual is large.
@@ -226,6 +230,7 @@ def contributions(
             ("batch_size", batch_size),
             ("bins", bins),
             ("baseline_type", baseline_type),
+            ("gap_handling", gap_handling),
             ("num_baselines", num_baselines),
             ("num_steps", num_steps),
             ("seed", seed),

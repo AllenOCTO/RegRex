@@ -130,7 +130,7 @@ the tutorial S3 bucket; check each notebook's memory and download requirements.
 
 ## Sequence design
 
-[Designing sequences from Python](../generated/tutorials/sequence_design.ipynb) runs,
+[Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) runs,
 reopens, and inspects a design workflow against a small random oracle. **Synthetic** —
 its candidates teach the interface and have no biological meaning. For design against a
 pretrained model with named HepG2 and K562 targets, see the
@@ -177,7 +177,7 @@ documentation build, because they need private data, long runs, or an external a
 | [Attribution vs LDLR experiment](../generated/tutorials/attribution_validation_ldlr.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb) | GPU | Synthetic | |
 | [Model interpretation](../generated/tutorials/model_interpretation.ipynb) | GPU | Synthetic | |
-| [Designing sequences from Python](../generated/tutorials/sequence_design.ipynb) | CPU | Synthetic | |
+| [Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) | CPU | Synthetic | |
 | [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb) | GPU | Synthetic | |
 | [Inference fill strategies](../generated/tutorials/inference_fill_strategies.ipynb) | GPU | Synthetic | |
 | [Push a model to the Hub](../generated/tutorials/push_model_to_hub.ipynb) | Manual | Synthetic | Writes to an external service |

@@ -52,7 +52,7 @@ cache and no device mapping.
 An optional `_ConfigContext` adds captured external
 config directories to the config lookup. A config reference keeps the context
 it was found with, so loading composes from the same directories. The zoo index
-stays bundled-only; without a context, lookup uses packaged configs as before.
+stays bundled-only; without a context, lookup uses packaged configs only.
 """
 
 from collections.abc import Iterator, Mapping

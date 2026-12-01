@@ -473,7 +473,7 @@ def write_species(
     #      accessibility over each original BED region as a single bin (T=1).
     #      The stored sequence is still the full L window.
     #   2. bin_size given, target_length omitted -> central full-window binning
-    #      (target_length defaults to L), unchanged from before.
+    #      (target_length defaults to L).
     #   3. both given -> central target_length sub-window binned at bin_size.
     bed_region_mode = bin_size is None and target_length is None
     if target_alignment not in ("bin_grid", "bp_centered"):

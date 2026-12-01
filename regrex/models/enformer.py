@@ -1,4 +1,4 @@
-"""Enformer wrapper for single-species training (Mode 1)."""
+"""Enformer wrapper for single- and multi-species training."""
 
 from functools import partial
 from pathlib import Path

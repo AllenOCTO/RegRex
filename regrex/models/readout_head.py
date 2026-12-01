@@ -3,8 +3,8 @@
 Collapses a per-bin representation `(B, input_bins, in_channels)` to one scalar per
 track per construct — the readout for MPRA activity and classifier finetuning. The
 shared head builder (`regrex.models.head_builder`) attaches it at a backbone cut
-point; the bp/cut-point mask reduction that would feed `bin_mask` is not wired
-(issue #260).
+point and passes no `bin_mask`; see `PoolingStrategy` for
+how cut-point heads handle padding.
 
 Lives under `regrex.models` next to `regrex.models.pooling`, whose
 `masked_mean()` it reuses so masked positions never
@@ -91,7 +91,7 @@ class ScalarReadoutHead(nn.Module):
 
     - Input `x`: `(B, input_bins, in_channels)`, channels-last, matching the repo's
       `(B, output_bins, C)` output convention. A channels-first producer
-      `(B, in_channels, input_bins)` must be transposed by the caller (issue #260).
+      `(B, in_channels, input_bins)` must be transposed by the caller.
     - Optional `bin_mask`: `(B, input_bins)` bool, `True` = real content. `None`
       means every position counts (unmasked), identical to no masking. The head accepts
       an already reduced mask; backbone-specific callers are responsible for mapping a

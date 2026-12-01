@@ -1,7 +1,6 @@
 """Regression tests for load_genes_from_gtf, load_enhancers_from_tsv, load_ccres_from_bed.
 
-These verify correct behaviour after the pyranges1 refactor.  The public API and
-output shapes are identical to the original hand-parsed implementations.
+These pin the loaders' public API, output shapes and values.
 """
 
 import gzip

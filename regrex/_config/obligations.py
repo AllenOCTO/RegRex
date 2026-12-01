@@ -2,7 +2,8 @@
 
 Metadata evaluation (`regrex._config.requirements`) never reports these as `PASS`.
 They depend on a loss's or recipe's runtime semantics, such as a Poisson loss's input
-space, and are recorded here so the later runner can enforce them.
+space, and are recorded here so the training runner (`regrex.training.execution`) can
+enforce them.
 """
 
 from __future__ import annotations
@@ -71,12 +72,6 @@ def training_obligations(
                 "requires.data.class_axis",
                 "the loaded training dataset's declared class_order equals its track axis, in order "
                 "(re-evaluated from the store's metadata at datamodule setup, before the first batch)",
-            ),
-            Obligation(
-                "target_mask.valid_scalar_bins",
-                "requires.data.class_axis",
-                "no training or validation batch marks a scalar target bin invalid, from target_mask or the "
-                "content_mask fallback, until classification metrics consume the mask",
             ),
         ]
     return tuple(obligations)

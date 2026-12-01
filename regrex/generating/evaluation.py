@@ -39,15 +39,13 @@ from regrex.utils.sequence_encoding import PADDING_INDEX, one_hot_to_indices, se
 
 logger = setup_logger(__name__)
 
-#: Keys of the composed-loss breakdown, in the order they are reported.
-_CONTRIBUTION_NAMES = (
-    "edit_fraction",
-    "normalized_output_loss",
-    "normalized_input_loss",
-    "weighted_output_contribution",
-    "weighted_input_contribution",
-    "total_loss",
-)
+#: How the returned candidates are ordered. ``"rank"`` means a generation objective
+#: scored every candidate and they are sorted best first. ``"sample"`` means nothing
+#: scored them, so they keep the order they were produced in — draws from the fitted
+#: distribution under ``n_samples``, or one optimized result per ``n_repeats`` restart.
+#: Candidate 1 is then simply the first, not the best.
+CANDIDATE_ORDER_RANK = "rank"
+CANDIDATE_ORDER_SAMPLE = "sample"
 
 
 class ScorableObjective(Protocol):

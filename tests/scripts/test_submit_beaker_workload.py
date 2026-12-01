@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -85,11 +88,81 @@ def test_gpu_tests_command_runs_heavy_pass_serially_after_the_suite() -> None:
     assert suite < heavy
     assert "--junitxml=/output/junit-suite.xml" in command
     assert "--junitxml=/output/junit-heavy.xml" in command
-    assert command.count("|| status=$?") == 2
+    assert command.count("|| { code=$?;") == 2
     assert command.rstrip().endswith('exit "$status"')
     assert "tutorial_docs.py" not in command
     assert "TOKEN" not in command
     assert "github.com" not in command
+
+
+def test_gpu_tests_selection_narrows_both_passes() -> None:
+    config = replace(
+        _config(workload="gpu-tests", gpu_count=2),
+        tests=("tests/integration/test_gpu_public_workflows.py", "tests/scripts/test_x.py::test_y[a-b]"),
+    )
+    command = submit_beaker_workload.build_task_command(config)
+    selection = "tests/integration/test_gpu_public_workflows.py 'tests/scripts/test_x.py::test_y[a-b]'"
+    assert f'pytest {selection} -m "not heavy"' in command and f"pytest {selection} -m heavy --run-heavy" in command
+    assert "pytest tests/ " not in command
+
+
+@pytest.mark.parametrize(
+    ("suite_status", "heavy_status", "expected"),
+    [(0, 0, 0), (5, 0, 0), (0, 5, 0), (1, 0, 1), (0, 1, 1), (5, 1, 1), (1, 5, 1), (5, 5, 5)],
+)
+def test_gpu_tests_command_allows_one_empty_pass_but_not_two(
+    tmp_path: Path, suite_status: int, heavy_status: int, expected: int
+) -> None:
+    """pytest exits 5 when a pass collects nothing, which a heavy-only or ordinary-only `--tests` selection
+    does for one of the two marker passes. The command is executed with a stub `uv` that returns the
+    given status for each pass and succeeds for everything else (sync, preflight)."""
+    if shutil.which("bash") is None:
+        pytest.skip("bash is required to execute the task command")
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "uv").write_text(
+        "#!/usr/bin/env bash\n"
+        '[[ "$2" == pytest ]] || exit 0\n'
+        'case " $* " in *" --run-heavy "*) exit "$HEAVY_STATUS" ;; *) exit "$SUITE_STATUS" ;; esac\n'
+    )
+    (stubs / "uv").chmod(0o755)
+    (stubs / "nproc").write_text("#!/usr/bin/env bash\necho 2\n")  # the command's only other Linux-specific tool
+    (stubs / "nproc").chmod(0o755)
+    output, repo = tmp_path / "output", tmp_path / "repo"
+    output.mkdir()
+    repo.mkdir()
+    command = submit_beaker_workload._gpu_tests_command(2, ("tests/integration/test_x.py",))
+    result = subprocess.run(
+        ["bash", "-c", "set -euo pipefail\n" + command.replace("/output/", f"{output}/")],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+            "SUITE_STATUS": str(suite_status),
+            "HEAVY_STATUS": str(heavy_status),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected, result.stderr
+    assert ("no test matched the selection" in result.stderr) == (expected == 5), result.stderr
+    assert (output / "wall-seconds.txt").is_file()
+
+
+@pytest.mark.parametrize(
+    "tests", [(), ("/abs/test_x.py",), ("../outside/test_x.py",), ("tests/a.py; rm -rf /",), ("tests/a.py::t[$x]",)]
+)
+def test_gpu_tests_selection_rejects_unsafe_selectors(tests: tuple[str, ...]) -> None:
+    config = replace(_config(workload="gpu-tests", gpu_count=2), tests=tests)
+    with pytest.raises(ValueError, match="selectors"):
+        submit_beaker_workload.validate_config(config)
+
+
+def test_tutorials_workload_rejects_a_test_selection() -> None:
+    config = replace(_config(), tests=("tests/a.py",))
+    with pytest.raises(ValueError, match="gpu-tests workload only"):
+        submit_beaker_workload.validate_config(config)
 
 
 def test_beaker_client_overrides_include_organization() -> None:
@@ -128,6 +201,36 @@ def test_gpu_tests_requires_explicit_gpu_count(monkeypatch: pytest.MonkeyPatch) 
 
     with pytest.raises(ValueError, match="--gpu-count is required"):
         submit_beaker_workload.main()
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        ([], ("tests/",)),
+        (
+            ["--tests", "tests/a.py::test_x", "--tests", "tests/b.py::test_y"],
+            ("tests/a.py::test_x", "tests/b.py::test_y"),
+        ),
+        (["--tests", "tests/a.py", "tests/b.py", "--tests", "tests/c.py"], ("tests/a.py", "tests/b.py", "tests/c.py")),
+    ],
+)
+def test_repeated_tests_flags_accumulate(
+    monkeypatch: pytest.MonkeyPatch, arguments: list[str], expected: tuple[str, ...]
+) -> None:
+    """A repeated ``--tests`` adds to the selection instead of replacing it."""
+    submitted = []
+    monkeypatch.setattr(
+        submit_beaker_workload, "build_experiment_spec", lambda config, _name: submitted.append(config.tests)
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["submit_beaker_workload.py", "gpu-tests", *COMMON_ARGS, "--gpu-count", "1", "--dry-run", *arguments],
+    )
+
+    submit_beaker_workload.main()
+
+    assert submitted == [expected]
 
 
 def test_gpu_count_comes_from_manifest(tmp_path: Path) -> None:

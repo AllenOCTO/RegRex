@@ -22,15 +22,15 @@
 #
 # RegRex reads these into a persistent Zarr dataset store that records for every region: the DNA,
 # the signal, track metadata and annotations used during training. This tutorial showcases how to build
-# a RegRex dataset from human motor cortex data published in Zemke et al. 2023, then opens it read-only
-# to inspect the stored DNA and signal arrays and score cell-type specificity.
+# a RegRex dataset from human motor cortex data published in Zemke et al. 2023, inspects the DNA and
+# signal arrays, and saves cell-type specificity scores for finetuning.
 #
 # | Stage | Call | What it does |
 # | --- | --- | --- |
 # | Build | `Data.from_bigwigs(...)` | Reads FASTA + BED + bigWigs into a dataset |
 # | Write | `data.to_zarr(path)` | Persists the dataset as a `.zarr` store |
 # | Summarise | `data.preview()` | Counts, input length, target shapes, missing declarations |
-# | Score | `compute_specificity(...)` | Flags cell-type-specific regions from stored targets |
+# | Score | `data.compute_specificity(persist=True)` | Saves scores and flags on the stored regions |
 
 # %% [markdown]
 # ## Setup
@@ -46,8 +46,9 @@
 from pathlib import Path
 from pprint import pprint
 
+from IPython.display import display
+
 from regrex import Data
-from regrex.data.storage.specificity import compute_specificity
 
 # Edit these to the locations you downloaded the tutorial data into.
 genome_dir = Path("data/genomes/human")  # from s3://regrex-data/genomes/human/
@@ -97,6 +98,7 @@ data = Data.from_bigwigs(
     bin_size=500,  # average all 500 bases into one value per track
     target_alignment="bp_centered",  # center the measured region in the DNA sequence
     shift_pad=3,  # enable optional input shifting by up to 3 extra bases
+    target_metadata={"target": {"kind": "continuous"}},  # bigWig signal, not class labels
 )
 data = data.to_zarr(zarr_root)
 print("Store written to", zarr_root)
@@ -104,8 +106,7 @@ print("Store written to", zarr_root)
 # %% [markdown]
 # ## Exploring and summarizing the dataset
 #
-# The `Data` object gives a read-only view; `preview()` reports on counts, the input length, target shapes and
-# any undeclared fields.
+# `preview()` reports on counts, the input length, target shapes and any undeclared fields.
 
 # %%
 summary = data.preview()
@@ -134,18 +135,27 @@ print(targets)
 # %% [markdown]
 # ## Score cell-type specificity
 #
-# To enable finetuning of models `compute_specificity` flags regions whose signal is specific to one cell type.
-# Here we showcase the `proportion` score with the `std` rule one standard deviation above the mean to determine a cutoff.
+# What fraction of a region's signal comes from its most active cell type? The `proportion`
+# score answers this question. Among regions with fully valid target windows, those above the
+# mean score plus one standard deviation are flagged as specific. Use `persist=True` on the full
+# stored species to save `specificity_score` and `is_specific` for later finetuning.
+# To explore a subset without changing the store, use
+# `sample.compute_specificity(method="proportion", persist=False)` instead; its scores and
+# cutoff reflect only the selected cell types and regions.
 
 # %%
-specificity, meta = compute_specificity(
-    zarr_root,
-    "human",
+specificity, meta = data.compute_specificity(
     method="proportion",
     rule="std",
     std_threshold=1.0,
     aggregator="mean_all",
     chunk_size=8192,
+    persist=True,
 )
-print("Specificity summary:", meta)
-print(specificity.head().to_string(index=False))
+display(
+    f"{meta['n_specific']} of {meta['n_valid']} valid regions exceed "
+    f"the specificity cutoff of {meta['score_threshold']:.3f}."
+)
+display(specificity.head())
+saved = Data(zarr_root).sequences
+assert (saved["is_specific"] == (saved["specificity_score"] > meta["score_threshold"])).all()

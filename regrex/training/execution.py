@@ -72,7 +72,6 @@ _PREDICTION_CHECKS: dict[str, _Check] = {"predictions.nonnegative": _nonnegative
 # among them the declared class_order against the loaded training dataset's track axis.
 _ENFORCED_BY_RUN = frozenset({"freezing.groups", "partitions.membership", "targets.class_order_labels"})
 # Checked by _BatchContract outside the per-value tables: the effective mask of every batch.
-_VALID_SCALAR_BINS = "target_mask.valid_scalar_bins"
 # Deferred metadata rules must have a named execution-time validator. Built rules
 # are re-evaluated after materialization; strand pairing is checked on the actual
 # training dataset before Lightning reads even its first sanity-validation batch.
@@ -102,8 +101,8 @@ def execute(composition: TrainingComposition) -> TrainingRun:
     Raises:
         ValueError: The composition has failures or missing declarations, the built model
             does not fit the Data, or a batch breaks a target or prediction obligation.
-        NotImplementedError: An obligation this runner cannot check yet, such as a Data
-            `selection` or an in-memory Data, or a Model recipe the core training path cannot
+        NotImplementedError: An obligation this runner cannot check yet, such as an
+            in-memory Data, or a Model recipe the core training path cannot
             run yet (an untrained architecture with a head).
         FileExistsError: The output directory already holds checkpoints.
         RuntimeError: The run selected no best checkpoint.
@@ -228,7 +227,6 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         if obligation.check not in _TARGET_CHECKS
         and obligation.check not in _PREDICTION_CHECKS
         and obligation.check not in _ENFORCED_BY_RUN
-        and obligation.check != _VALID_SCALAR_BINS
     ]
     unsupported.extend(
         f"{result.rule}: {result.reason}"
@@ -248,7 +246,6 @@ def _batch_checks(composition: TrainingComposition) -> _BatchContract:
         {**_ALWAYS, **{name: check for name, check in _TARGET_CHECKS.items() if name in checks}},
         {name: check for name, check in _PREDICTION_CHECKS.items() if name in checks},
         strand_pairing=any(result.rule == _STRAND_PAIRING_RULE for result in deferred),
-        valid_bins=_VALID_SCALAR_BINS in checks,
     )
 
 
@@ -262,8 +259,9 @@ class _BatchContract(L.Callback):
     """Check target and prediction obligations on every training and validation batch.
 
     Batch checks run at batch start, before the batch reaches the loss, an optimizer step or a
-    metric. `valid_bins` requires every target bin to be supervised under the loss's effective
-    mask (an explicit `target_mask`, else the `content_mask`).
+    metric. Target checks apply to the supervised bins under the loss's effective mask (an
+    explicit `target_mask`, else the `content_mask`); excluded bins carry placeholder values
+    that neither the loss nor the metrics read.
     """
 
     def __init__(
@@ -272,10 +270,9 @@ class _BatchContract(L.Callback):
         predictions: Mapping[str, _Check],
         *,
         strand_pairing: bool = False,
-        valid_bins: bool = False,
     ) -> None:
         self.targets, self.predictions = dict(targets), dict(predictions)
-        self.strand_pairing, self.valid_bins = strand_pairing, valid_bins
+        self.strand_pairing = strand_pairing
         self._hook: Any = None
 
     def on_fit_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
@@ -323,15 +320,6 @@ class _BatchContract(L.Callback):
     def _check_batch(self, batch: dict[str, torch.Tensor], model: BaseModel) -> None:
         target, mask = _effective_targets(batch, model)
         supervised = mask.all(dim=-1)  # (B, output_bins), as select_valid_bins keeps bins
-        if self.valid_bins and not bool(supervised.all()):
-            source = "target_mask" if batch.get("target_mask") is not None else "content_mask (no target_mask)"
-            raise _config_error(
-                ValueError,
-                f"Training.run: a target batch breaks {_VALID_SCALAR_BINS}: {int((~supervised).sum())} target "
-                f"bin(s) are invalid in its {source}. Classification metrics do not apply masks yet, so every "
-                "row must be supervised; exclude these rows from the split or correct their padding or "
-                "target-invalidity annotation.",
-            )
         self._check(self.targets, target[supervised], "target")
 
     def _check_predictions(self, _module: torch.nn.Module, _inputs: Any, output: torch.Tensor) -> None:

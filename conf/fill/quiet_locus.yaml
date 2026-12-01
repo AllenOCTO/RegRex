@@ -3,8 +3,7 @@
 # set `end` and `seed` to sample a reproducible random offset within [start, end).
 #
 # To compare the spread across several background loci, run once per locus (vary `start`,
-# or `seed`) and compare the predictions. Multi-locus sampling in a single call may be
-# added later.
+# or `seed`) and compare the predictions; one call samples a single locus.
 _target_: regrex.utils.fill_strategies.FillConfig
 strategy: quiet_locus
 placement: center

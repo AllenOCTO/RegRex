@@ -20,7 +20,7 @@ tutorials:
   - name: build_zarr_peak_regression
     title: Building a peak-regression dataset store
     execution: manual
-    reason: Requires the human M1 tutorial data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) synced from s3://regrex-data/.
+    reason: Requires the human M1 tutorial data (genome FASTA, merged-peaks BED and per-cell-type bigWigs) synced from s3://regrex-data/. Writes a local store with specificity annotations.
 
   - name: train_dilated_cnn_peak_regression
     title: Training a Dilated CNN for peak regression
@@ -90,9 +90,10 @@ tutorials:
     gpu_count: 1
 
   - name: sequence_design
-    title: Designing sequences from Python
+    title: Designing a sequence for one cell type
     execution: cpu
-    timeout_minutes: 10
+    timeout_minutes: 20
+    minimum_figures: 1
 
   - name: dilated_cnn_inference
     title: Dilated CNN inference

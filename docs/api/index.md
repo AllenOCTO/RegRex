@@ -32,9 +32,12 @@ import regrex
 ```
 
 These are re-exported at the package root and are the stable entry points for the
-`Data -> Model -> Task -> TrainingResult` workflow. The
-[Python API contracts](python-contracts.md) record which parts of that interface are
-approved and which are still pending.
+core workflow.
+
+The [Python API contracts](python-contracts.md) document the approved
+`Data -> Model -> TrainingTask -> Training -> TrainingResult` interface.
+`regrex.experiments.Training` composes, previews, exports and runs single-stage training
+on the CLI's core path; the contracts mark what is still pending.
 
 <!-- autosummary:
 regrex.api.data.Data

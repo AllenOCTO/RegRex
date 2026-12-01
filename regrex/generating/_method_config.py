@@ -8,6 +8,7 @@ from omegaconf import OmegaConf
 
 from regrex._config.hydra import _apply_value_overrides, _compose_config, _ConfigContext, _split_overrides
 from regrex.api._contracts import _OMITTED, _Omitted
+from regrex.generating._methods import METHODS, method_adapter
 from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -38,15 +39,15 @@ def compose_method(
     Method defaults retain their Hydra provenance; execution resolves an automatic
     device later. The same composition is used by the Python facade and CLI engine.
     """
-    if not isinstance(method, str) or method not in {"ledidi", "gradabeam"}:
-        _fail(f"Unknown generation method {method!r}; choose ledidi or gradabeam")
+    if not isinstance(method, str) or method not in METHODS:
+        _fail(f"Unknown generation method {method!r}; choose {' or '.join(METHODS)}")
     if (
         isinstance(overrides, str)
         or not isinstance(overrides, Sequence)
         or not all(isinstance(value, str) for value in overrides)
     ):
         _fail("overrides must be a sequence of Hydra override strings")
-    label = "GrAdaBeam" if method == "gradabeam" else "Ledidi"
+    label = method_adapter(method).display_name
     selection = f"+generator/method@generator={method}"
     base = _compose_config(None, [selection], context)
     allowed = set(base.generator.method_params)

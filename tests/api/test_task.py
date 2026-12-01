@@ -300,7 +300,7 @@ def test_discovery_agrees_with_captured_directories(labs: tuple[Path, Path]) -> 
     assert "Task('lab_task')" in [repr(task) for task in Task.list()]
     with pytest.raises(MissingConfigException):
         Task("lab_task", config_dirs=[])
-    # A packaged config wins a same-named collision, as in T10.
+    # A packaged config wins a same-named collision.
     assert Task("peak_regression").requires == PEAK_REQUIRES
 
 

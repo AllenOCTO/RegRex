@@ -180,9 +180,8 @@ class ColumnSplitter(Splitter):
     train/val/test labels, species-stratified holdout (mouse rows → `"train"`, human
     rows → `"val"`), or temporally-ordered splits.
 
-    `split_column` is a required field — constructing `ColumnSplitter` without it
-    is a `TypeError`, so the "split_column set but wrong mode" footgun from the
-    flat-params API is structurally impossible.
+    `split_column` is a required field: constructing `ColumnSplitter` without it
+    raises `TypeError`.
 
     By default values are matched after trimming whitespace and ignoring case, and rows
     whose value matches no label are dropped from every split with a warning (the

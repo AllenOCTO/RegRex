@@ -27,10 +27,10 @@ class LabeledSequenceData(SequenceData):
     """A `SequenceData` with an aligned integer class label per sequence.
 
     Padding defaults to `N` (`N_INDEX`) rather than `SequenceData`'s `-1`.
-    Masked pooling has since landed: a GAP model excludes fill from its pool via
+    The masks do not depend on the pad value: a GAP model excludes fill from its pool via
     `content_mask` (no dilution) and the loss-side bin mask keeps a single-bin sample
-    on any content (no drop), so the pad value no longer affects training. `N` padding
-    is retained only pending the follow-up flip to the pad-token.
+    on any content (no drop). The pad value can still change predictions and the loss,
+    because convolutions read fill next to content before the masked pool.
     """
 
     def __init__(

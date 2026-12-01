@@ -225,8 +225,26 @@ def configured_split(info: SpeciesInfo, split_config: object, *, label: str) -> 
     return annotation_split(info, split_config["column"], label=label)
 
 
-def _selected_positions(
-    store_path: str, info: SpeciesInfo, selection: object, *, label: str
+def selection_for_species(selection: object, species: Sequence[str], *, label: str) -> Mapping[str, object]:
+    """Validate the selected species before routing a per-species selection to loaders."""
+    if selection is None:
+        return {}
+    if not isinstance(selection, Mapping):
+        _fail(TypeError, f"{label}: selection must be a mapping recorded by Data.config, got {selection!r}.")
+    if selection.get("species") not in species:
+        _fail(ValueError, f"{label}: selection species {selection.get('species')!r} does not match {list(species)}.")
+    return {str(selection["species"]): selection}
+
+
+def selected_positions(
+    store_path: str,
+    species: str,
+    selection: object,
+    *,
+    n_tracks: int,
+    n_sequences: int,
+    label: str,
+    require_nonempty: bool = False,
 ) -> dict[AxisName, npt.NDArray[np.intp]]:
     """Validate a recorded `selection` against its source and return read-only stored positions."""
     if not isinstance(selection, Mapping):
@@ -241,26 +259,30 @@ def _selected_positions(
             f"{label}: selection positions belong to store {source_root!r}, not {store_path!r}; positions are "
             "never applied to another store. Select rows of this store with Data.select or Data.isel.",
         )
-    if selection.get("species") != info.name:
+    if selection.get("species") != species:
         _fail(
             ValueError,
-            f"{label}: selection positions belong to species {selection.get('species')!r}, not {info.name!r}; "
+            f"{label}: selection positions belong to species {selection.get('species')!r}, not {species!r}; "
             "positions are never applied to another species.",
         )
     positions: dict[AxisName, npt.NDArray[np.intp]] = {}
+    counts = {"tracks": n_tracks, "sequences": n_sequences}
     for axis in _AXES:
+        count = counts[axis]
         if axis not in selection:
             continue
         if selection[axis] is None:
             _fail(TypeError, f"{label}: selection.{axis} cannot be null; omit it to select all {axis}.")
         rows = check_positions(
             selection[axis],
-            stored_rows(info, axis),
+            count,
             axis=axis,
             label=f"{label} selection",
-            within=f"the {stored_rows(info, axis)} stored {axis} of {info.name}",
-            hint="Recorded selections hold stored row positions.",
+            within=f"the {count} stored {axis} of {species}",
+            hint="Recorded selections hold stored row positions; use Data.select for names.",
         )
+        if require_nonempty and not rows:
+            _fail(ValueError, f"{label}: selection.{axis} must not be empty for training.")
         array = np.array(rows, dtype=np.intp)
         array.flags.writeable = False
         positions[axis] = array
@@ -293,7 +315,16 @@ def resolve_view(
         )
     split = configured_split(infos[0], split_config, label=label) if split_config is not None else None
     positions = (
-        _selected_positions(dataset.store_path, infos[0], selection, label=label) if selection is not None else {}
+        selected_positions(
+            dataset.store_path,
+            infos[0].name,
+            selection,
+            n_tracks=infos[0].n_tracks_data,
+            n_sequences=infos[0].n_samples,
+            label=label,
+        )
+        if selection is not None
+        else {}
     )
     return infos, positions, split
 

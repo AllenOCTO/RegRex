@@ -1,8 +1,7 @@
 """
 Main script for sequence generation using Ledidi optimization.
 
-This refactored script uses the new modular architecture with separate
-sequence providers, generator classes, and configurable models.
+Sequence providers, generator classes and models are configured separately.
 """
 
 import hydra
@@ -13,6 +12,7 @@ from omegaconf import DictConfig, ListConfig, OmegaConf
 
 from regrex._config import _config_path
 from regrex.generating._record import canonical_config
+from regrex.generating._upload_consent import checked_upload_sequences, wandb_capture_settings, wandb_run_config
 from regrex.models.model_factory import build_model_from_config
 from regrex.utils.logger import setup_logger
 
@@ -42,6 +42,27 @@ def _detached_generator_config(cfg: DictConfig) -> DictConfig:
     return OmegaConf.create({key: value for key, value in resolved.items() if key != "models"})
 
 
+def _upload_sequences(cfg: DictConfig) -> bool:
+    """Read the run's sequence-upload consent from `logger.upload_sequences`.
+
+    Absent means `False`, so configurations written before the field existed
+    still compose and upload nothing. The consent sits beside the W&B settings it
+    qualifies, not in the generator: a second place to say it would let one
+    silently override the other.
+    """
+    if "upload_sequences" in (cfg.get("generator") or {}):
+        msg = (
+            "generator.upload_sequences is not a setting; sequence-upload consent is "
+            "logger.upload_sequences (for example logger.upload_sequences=true)."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    logger_cfg = cfg.get("logger")
+    if not logger_cfg:
+        return False
+    return checked_upload_sequences(logger_cfg.get("upload_sequences", False))
+
+
 def _replayable_config(cfg: DictConfig) -> dict:
     """Resolve the run's own settings for the durable record.
 
@@ -56,7 +77,7 @@ def _replayable_config(cfg: DictConfig) -> dict:
 
 @hydra.main(version_base=None, config_path=_config_path(), config_name="config_generate")
 def main(cfg: DictConfig):
-    """Main generation function with new modular architecture."""
+    """Run one sequence-generation job from the composed config."""
     load_dotenv()
 
     # Seed every source of randomness in the run: sequence providers, design fill,
@@ -67,6 +88,9 @@ def main(cfg: DictConfig):
     logger.info("Configuration:")
     logger.info(OmegaConf.to_yaml(cfg))
 
+    # Checked before W&B starts, so a malformed consent never creates a cloud run.
+    upload_sequences = _upload_sequences(cfg)
+
     # Initialize W&B logging if configured
     wandb_logger = None
     if cfg.get("logger"):
@@ -75,7 +99,9 @@ def main(cfg: DictConfig):
         wandb_logger = wandb.init(
             project=cfg.logger.project,
             name=cfg.logger.name,
-            config=resolved_cfg,  # type: ignore[arg-type]
+            config=wandb_run_config(resolved_cfg, upload_sequences=upload_sequences),  # type: ignore[arg-type]
+            # Without consent, W&B's own capture (command line, console) is off too.
+            settings=wandb.Settings(**wandb_capture_settings(upload_sequences)),
             reinit=True,
         )
 
@@ -111,6 +137,7 @@ def main(cfg: DictConfig):
             models=models,
             sequence_provider=sequence_provider,
             seed=cfg.seed,
+            upload_sequences=upload_sequences,
         )
         # Assigned after instantiation, not passed as a kwarg: ``instantiate``
         # recurses into its arguments, and the recorded config still holds the

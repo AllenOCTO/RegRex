@@ -68,7 +68,8 @@ def plot_heatmap(
         vmin: Lower colour limit. vmax: Upper colour limit.
         cmap: Colour map overriding the one implied by *kind*.
         annotate: Write each value into its cell using *fmt*; text colour adapts to the cell.
-        colorbar: Draw a colour bar labelled *colorbar_label*.
+        colorbar: Draw a colour bar labelled *colorbar_label*. It grows an arrow cap on each side
+            whose limit the data actually exceeds, so clipped values are never hidden.
         xlabel: X label. ylabel: Y label. title: Axes title.
         ax: Existing axes; a styled figure is created when `None`.
         figsize: Figure size when a figure is created.
@@ -169,7 +170,10 @@ def plot_heatmap(
                     fontsize=plt.rcParams["xtick.labelsize"],
                 )
     if colorbar:
-        bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.02)
+        below = bool(finite.size and vmin is not None and finite.min() < vmin)
+        above = bool(finite.size and vmax is not None and finite.max() > vmax)
+        extend = ("both" if above else "min") if below else ("max" if above else "neither")
+        bar = fig.colorbar(image, ax=ax, fraction=0.046, pad=0.02, extend=extend)
         bar.set_label(colorbar_label)
     ax.set_xlabel(xlabel)
     ax.set_ylabel(ylabel)

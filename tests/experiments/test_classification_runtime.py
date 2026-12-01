@@ -179,7 +179,8 @@ def test_native_logits_architecture_trains_and_reloads(setup, tmp_path):
     model = rr.Model("tiny_logits", config_dirs=[setup.conf])
     training = _training(model, setup.data, setup.conf, tmp_path / "run")
     pending = {entry["check"] for entry in training.preview()["compatibility"]["pending"]}
-    assert {"targets.one_hot", "targets.class_order_labels", "target_mask.valid_scalar_bins"} <= pending
+    assert {"targets.one_hot", "targets.class_order_labels"} <= pending
+    assert "target_mask.valid_scalar_bins" not in pending  # excluded rows are allowed
     initial = _initial(training)
     result = training.run()
     assert _changed(initial, _state(model.module))
@@ -335,13 +336,14 @@ def _only(row: int, value: int) -> np.ndarray:
     return values
 
 
-def _record_loss_calls(monkeypatch) -> list[str]:
-    """Record the split ("train"/"val") of every call to the task's real loss, in order."""
-    calls: list[str] = []
+def _record_loss_calls(monkeypatch) -> list[tuple[str, int]]:
+    """Record the split ("train"/"val") and row count of every call to the task's real loss, in order."""
+    calls: list[tuple[str, int]] = []
     forward = torch.nn.CrossEntropyLoss.forward
 
     def recording(self, *args, **kwargs):
-        calls.append("train" if self.training else "val")  # the loss is a child of the Lightning module
+        split = "train" if self.training else "val"  # the loss is a child of the Lightning module
+        calls.append((split, int(args[0].shape[0])))
         return forward(self, *args, **kwargs)
 
     monkeypatch.setattr(torch.nn.CrossEntropyLoss, "forward", recording)
@@ -349,41 +351,32 @@ def _record_loss_calls(monkeypatch) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("sequences", "n_rows", "invalid", "error"),
+    ("sequences", "n_rows", "excluded"),
     [
         # Explicit target_mask: the only bin of a validation row lies outside its measurement.
         (
             _sequences(left_pad=_ZERO, right_pad=_ZERO, tgt_n_left_invalid=_only(9, 1), tgt_n_right_invalid=_ZERO),
             (),
-            "val",
-            r"target_mask.valid_scalar_bins: 1 target bin\(s\) are invalid in its target_mask\.",
+            {"val": 1},
         ),
         # content_mask fallback: a training window that is all chromosome-end fill.
-        (
-            _sequences(left_pad=_only(2, LENGTH), right_pad=_ZERO),
-            (),
-            "train",
-            r"in its content_mask \(no target_mask\)",
-        ),
-        # Valid controls: centred content with fill on both sides; N bases are content, not fill.
-        (_sequences(left_pad=_only(2, LENGTH // 4), right_pad=_only(2, LENGTH // 4)), (), None, None),
-        (_sequences(left_pad=_ZERO, right_pad=_ZERO), (2, 9), None, None),
+        (_sequences(left_pad=_only(2, LENGTH), right_pad=_ZERO), (), {"train": 1}),
+        # Supervised controls: centred content with fill on both sides; N bases are content, not fill.
+        (_sequences(left_pad=_only(2, LENGTH // 4), right_pad=_only(2, LENGTH // 4)), (), {}),
+        (_sequences(left_pad=_ZERO, right_pad=_ZERO), (2, 9), {}),
         (
             _sequences(left_pad=_ZERO, right_pad=_ZERO, tgt_n_left_invalid=_ZERO, tgt_n_right_invalid=_ZERO),
             (2,),
-            None,
-            None,
+            {},
         ),
     ],
-    ids=["target_mask_invalid", "content_mask_invalid", "partial_fill", "n_content", "target_mask_valid"],
+    ids=["target_mask_excluded", "content_mask_excluded", "partial_fill", "n_content", "target_mask_valid"],
 )
-def test_run_requires_every_scalar_target_bin_to_be_supervised(
-    setup, tmp_path, monkeypatch, sequences, n_rows, invalid, error
-):
-    """An invalid bin stops the run before its split's loss (so before any metric or optimizer step).
+def test_run_excludes_rows_without_a_supervised_scalar_bin(setup, tmp_path, monkeypatch, sequences, n_rows, excluded):
+    """A row whose only bin is unsupervised leaves the loss, and so every metric, instead of stopping the run.
 
-    Each split is one batch (training drops partial batches, so its size is the batch size), so the
-    invalid row is in the first batch its split yields; the real loss records which split called it.
+    Each split is one batch (training drops partial batches, so its size is the batch size); the real
+    loss records how many rows each split handed it, which is the split's row count minus the excluded rows.
     """
     loss_calls = _record_loss_calls(monkeypatch)
     data = _open(_store(tmp_path, "masks", sequences, n_rows=n_rows))
@@ -394,25 +387,18 @@ def test_run_requires_every_scalar_target_bin_to_be_supervised(
         tmp_path / "run",
         batch_size=FOLD.count("train"),
     )
-    if error is None:
-        assert np.isfinite(training.run().metrics["val__loss"])
-        assert {"train", "val"} <= set(loss_calls)  # the instrumentation sees both splits' real losses
-    else:
-        with pytest.raises(ValueError, match=error):
-            training.run()
-        assert invalid not in loss_calls, f"the {invalid} loss ran before the rejection: {loss_calls}"
-        assert not list((tmp_path / "run").rglob("*.ckpt"))
+    assert np.isfinite(training.run().metrics["val__loss"])
+    rows = {split: FOLD.count(split) - excluded.get(split, 0) for split in ("train", "val")}
+    assert set(loss_calls) == {("train", rows["train"]), ("val", rows["val"])}
 
 
 # ---------------------------------------------------------------------------
 # Fail-closed boundaries
 # ---------------------------------------------------------------------------
-def test_requirements_the_runner_cannot_check_still_stop_classification(setup, tmp_path):
+def test_sequence_selection_runs_classification_in_view_order(setup, tmp_path):
     rows = setup.data.select(sequences=[f"s{i}" for i in range(len(LABELS))])
     training = _training(rr.Model("tiny_logits", config_dirs=[setup.conf]), rows, setup.conf, tmp_path / "run")
-    with pytest.raises(NotImplementedError, match="loader.selection"):
-        training.run()
-    assert not (tmp_path / "run").exists()
+    _assert_classifier(training.run(), rows)
 
 
 def test_scratch_architecture_with_a_head_is_refused_before_anything_changes(setup, tmp_path):

@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,12 +24,15 @@ import yaml
 import zarr
 from hydra import compose, initialize_config_dir
 from hydra.core.hydra_config import HydraConfig
+from hydra.utils import instantiate
 from omegaconf import open_dict
+from torch.utils.data import default_collate
 
 import regrex as rr
 import regrex.experiments as rexp
 import regrex.train as train_module
 from regrex._config import _config_path
+from regrex.data.loading.lightning_datamodule import ZarrDataModule
 from regrex.data.storage.annotation_access import add_annotation_variable, add_split
 from regrex.data.storage.target_storage import publish_target_metadata
 from regrex.models._model_state import _ModelState
@@ -38,9 +41,13 @@ from regrex.models.borzoi import BorzoiWrapper
 from regrex.models.dilated_cnn import DilatedCNN
 from regrex.models.enformer import EnformerWrapper
 from regrex.models.head_adapters import AlphaGenomeAdapter, BorzoiAdapter, DilatedCNNAdapter, EnformerAdapter
+from regrex.models.lightning_module import BaseLightningModule
+from regrex.training.batch_utils import process_single_batch
 from regrex.training.run_metadata import RUN_METADATA_KEY, data_digest
 from regrex.utils.global_state import preserved_global_state
+from regrex.utils.sequence_utils import content_mask_for_padding
 from tests.data.store_helpers import make_store
+from tests.experiments.training_run_helpers import bounded_overrides, reduced_model_config, split_data
 
 TRACKS = ("track_c", "track_a", "track_b")  # unsorted, to expose reordering
 NEW_TRACKS = ("new_b", "new_a")
@@ -48,17 +55,7 @@ NEW_TRACKS = ("new_b", "new_a")
 # fp32; with one (the nightly Beaker job) they keep the packaged trainer defaults, `accelerator:
 # auto` and `precision: bf16-mixed`, so the GPU and mixed-precision paths are the ones tested.
 _ON_GPU = torch.cuda.is_available()
-OVERRIDES = (
-    "~logger",
-    *(() if _ON_GPU else ("trainer.accelerator=cpu", "trainer.precision=32")),
-    "trainer.devices=1",
-    "trainer.enable_progress_bar=false",
-    "trainer.enable_model_summary=false",
-    "data.pin_memory=false",
-    "matmul_precision=null",
-    "callbacks.correlation_heatmap=null",
-    "callbacks.visualize_tracks=null",
-)
+OVERRIDES = bounded_overrides(cpu=not _ON_GPU)
 
 
 @dataclass(frozen=True)
@@ -119,27 +116,15 @@ FAMILY_PARAMS = [
 
 
 def _data(root: Path, family: Family, tracks: tuple[str, ...], name: str) -> rr.Data:
-    store = make_store(
-        root / f"{name}.zarr",
-        species="human",
-        n_sequences=family.n_train + family.n_val,
-        input_length=family.input_length,
-        output_bins=family.output_bins,
-        track_ids=tracks,
-    )
-    split = ["train"] * family.n_train + ["val"] * family.n_val
-    add_split(store, "human", "fold_0", split, description="Synthetic fold.")
-    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
-    return rr.Data(store).select(species="human").split("fold_0")
+    """The family's synthetic store: ``n_train`` training then ``n_val`` validation rows."""
+    geometry = {"input_length": family.input_length, "output_bins": family.output_bins}
+    return split_data(root, name, n_train=family.n_train, n_val=family.n_val, tracks=tracks, **geometry)[1]
 
 
 def _config_dir(root: Path, name: str, family: Family) -> Path:
     """Write the packaged ``model/<name>.yaml`` at reduced width as ``model/tiny_<name>.yaml``."""
-    config = yaml.safe_load((Path(_config_path()) / "model" / f"{name}.yaml").read_text())
-    (root / "conf" / "model").mkdir(parents=True, exist_ok=True)
     geometry = {"input_length": family.input_length, "output_bins": family.output_bins}
-    (root / "conf" / "model" / f"tiny_{name}.yaml").write_text(yaml.safe_dump({**config, **family.width, **geometry}))
-    return root / "conf"
+    return reduced_model_config(root, name, {**family.width, **geometry})
 
 
 def _training(model: rr.Model, data: rr.Data, family: Family, conf: Path, out: Path, **kwargs) -> rexp.Training:
@@ -154,6 +139,41 @@ def _training(model: rr.Model, data: rr.Data, family: Family, conf: Path, out: P
         config_dirs=[conf],
         **{**defaults, **kwargs},
     )
+
+
+@pytest.mark.parametrize("finetune", [False, True])
+def test_track_selection_trains_selected_output_heads(tmp_path, finetune):
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "full")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    if finetune:
+        initial = _training(model, data, family, conf, tmp_path / "initial").run()
+        model = rr.Model(
+            "tiny_dilated_cnn",
+            checkpoint=initial.best_checkpoint,
+            checkpoint_source="local",
+            head="dilated_cnn",
+            config_dirs=[conf],
+        )
+    selected_names = (TRACKS[2], TRACKS[0])
+    selected = data.select(tracks=selected_names).isel(sequences=[*range(7, -1, -1), 11, 10, 9, 8])
+    training = _training(model, selected, family, conf, tmp_path / "selected")
+    result = training.run()
+    _assert_reloads(result, selected, selected_names, family)
+    module = instantiate(training._composition.run_config().data)
+    module.setup("train")
+    assert module.train_dataset.indices == list(range(7, -1, -1))
+    assert module.val_dataset.indices == [11, 10, 9, 8]
+    assert module.train_dataset.celltype_names == list(selected_names)
+
+
+@pytest.mark.parametrize("names", [["unknown"], [TRACKS[0], TRACKS[0]]])
+def test_bad_track_names_do_not_reach_training(tmp_path, names):
+    family = FAMILIES["dilated_cnn"]
+    data = _data(tmp_path, family, TRACKS, "full")
+    with pytest.raises((KeyError, ValueError)):
+        data.select(tracks=names)
 
 
 def _initial(training: rexp.Training) -> dict[str, torch.Tensor]:
@@ -467,6 +487,46 @@ def _replay_in_cli(exported: Path, out: Path) -> dict:
     return torch.load(out / "checkpoints" / "last.ckpt", map_location="cpu", weights_only=False)
 
 
+def test_kernel_l2_survives_export_replay_reload_and_head_adaptation(tmp_path: Path) -> None:
+    family = FAMILIES["dilated_cnn"]
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    data = _data(tmp_path, family, TRACKS, "data")
+    overrides = [*bounded_overrides(cpu=True), "regularization.l2.kernels=0.2", "optimizer.weight_decay=0"]
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    training = _training(model, data, family, conf, tmp_path / "api", overrides=overrides)
+    exported = training.to_yaml(tmp_path / "l2.yaml")
+    assert rexp.Training.from_yaml(exported)._composition.config.regularization.l2.kernels == 0.2
+    result = training.run()
+    saved = torch.load(result.last_checkpoint, map_location="cpu", weights_only=False)
+    cli = _replay_in_cli(exported, tmp_path / "cli")
+    assert saved["hyper_parameters"]["regularization_config"]["l2"]["kernels"] == 0.2
+    assert cli["state_dict"].keys() == saved["state_dict"].keys()
+    for name, value in saved["state_dict"].items():
+        torch.testing.assert_close(cli["state_dict"][name], value, rtol=0, atol=0)
+
+    restored = BaseLightningModule.load_from_checkpoint(result.last_checkpoint, map_location="cpu", weights_only=False)
+    assert restored.regularization(restored.model) > 0
+    without_penalty = BaseLightningModule(**{**saved["hyper_parameters"], "regularization_config": None})
+    without_penalty.load_state_dict(saved["state_dict"], strict=True)
+    torch.testing.assert_close(without_penalty.regularization(without_penalty.model), torch.tensor(0.0))
+
+    adapted = rr.Model(
+        "tiny_dilated_cnn",
+        checkpoint=result.last_checkpoint,
+        checkpoint_source="local",
+        head="dilated_cnn",
+        config_dirs=[conf],
+    )
+    finetuned = _training(adapted, data, family, conf, tmp_path / "adapted", overrides=overrides).run()
+    reloaded = BaseLightningModule.load_from_checkpoint(
+        finetuned.last_checkpoint, map_location="cpu", weights_only=False
+    )
+    assert isinstance(reloaded.model, DilatedCNNAdapter)
+    torch.testing.assert_close(
+        reloaded.regularization(reloaded.model), reloaded.regularization(reloaded.model.base_model)
+    )
+
+
 @pytest.mark.parametrize("start", ["declaration", "head_only_checkpoint"])
 @pytest.mark.parametrize("certified", [False, True])
 @pytest.mark.slow
@@ -685,6 +745,95 @@ def test_run_checks_every_unmasked_target(tmp_path, value, error, mask_source):
             training.run()
 
 
+@pytest.mark.parametrize("mask_source", ["content", "target"])
+def test_pooled_scalar_training_supervises_every_row_with_content(tmp_path, mask_source):
+    """Chromosome-end fill through persist -> reopen -> loader -> ``Training.run`` on a pooled DilatedCNN.
+
+    Rows whose central base is fill stay supervised; an all-fill row whose stored value is
+    NaN never reaches the loss or the target checks, whether the store derives supervision
+    from content alone or also emits an all-valid ``target_mask`` (as table exports do).
+    The loss is checked against values computed independently from the recorded padding,
+    not from the training mask helpers.
+    """
+    family = replace(FAMILIES["dilated_cnn"], task="mpra_regression")  # MSE, a scalar task
+    conf = _config_dir(tmp_path, "dilated_cnn", family)
+    path = conf / "model" / "tiny_dilated_cnn.yaml"
+    path.write_text(yaml.safe_dump({**yaml.safe_load(path.read_text()), "output_activation": None}))
+    n, length = family.n_train + family.n_val, family.input_length
+    # Fill in bp at each end of the 128 bp window; the central base (63) is fill when
+    # left_pad > 63 or right_pad >= 65. Train rows 1, 3 and 6 and val rows 9 and 11 lose
+    # their centre; val row 10 is all fill.
+    left_pad = np.array([0, 100, 0, 120, 0, 0, 64, 0, 0, 96, length, 0])
+    right_pad = np.array([0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 0, 100])
+    sequences = pd.DataFrame(
+        {
+            "id": [f"s{i}" for i in range(n)],
+            "chromosome": [f"chr{i + 1}" for i in range(n)],
+            "start": np.arange(n) * 10_000,
+            "end": np.arange(n) * 10_000 + length,
+            "left_pad": left_pad,
+            "right_pad": right_pad,
+        }
+    )
+    if mask_source == "target":
+        # The store also declares every scalar value valid; input support must still exclude the all-fill row.
+        sequences["tgt_n_left_invalid"] = np.zeros(n, dtype=np.int64)
+        sequences["tgt_n_right_invalid"] = np.zeros(n, dtype=np.int64)
+    store = make_store(
+        tmp_path / "s.zarr",
+        species="human",
+        input_length=length,
+        output_bins=1,
+        track_ids=TRACKS[:1],
+        sequences=sequences,
+    )
+    target = zarr.open_group(store)["human"]["target"]
+    target[[1, 3, 6, 9, 11], 0, 0] = 4.0  # far from the other values: leaving these rows out moves the loss
+    target[10, 0, 0] = float("nan")  # invalid stored value on the all-fill row
+    add_split(store, "human", "fold_0", ["train"] * family.n_train + ["val"] * family.n_val, description="Synthetic.")
+    publish_target_metadata(store, "human", {"target": {"kind": "continuous"}})
+    data = rr.Data(store).select(species="human").split("fold_0")
+    model = rr.Model("tiny_dilated_cnn", config_dirs=[conf])
+    overrides = [override for override in OVERRIDES if not override.startswith("callbacks.")]
+    training = _training(model, data, family, conf, tmp_path / "run", overrides=overrides)
+    initial = _initial(training)
+    result = training.run()
+    changed = _changed(initial, _state(model.module))
+    assert changed and changed <= set(initial)
+    _assert_reloads(result, data, TRACKS[:1], family)
+
+    # Independent expectation from the recorded padding: a pooled row is supported by any content.
+    seq, content, ids = data.sequence_inputs()
+    assert list(ids) == list(sequences["id"])
+    np.testing.assert_array_equal(content, content_mask_for_padding(left_pad, right_pad, length))
+    supported = torch.as_tensor(content.any(axis=1))
+    assert supported.tolist() == [True] * 10 + [False, True]
+    module = result.model.module.eval().cpu()
+    stored = torch.as_tensor(target[:])
+    with torch.no_grad():
+        prediction = module(torch.as_tensor(seq), content_mask=torch.as_tensor(content))
+    squared = (prediction - stored) ** 2
+    val = slice(family.n_train, n)
+    expected_val_loss = squared[val][supported[val]].mean()
+    # On a CUDA host the fit keeps the packaged ``bf16-mixed`` precision (see OVERRIDES), so the
+    # logged value carries bf16 rounding that this fp32 recomputation does not. The centre-base
+    # alternative below differs by far more than that tolerance.
+    tolerance = {"rtol": 1e-2, "atol": 1e-3} if _ON_GPU else {"rtol": 1e-4, "atol": 1e-6}
+    torch.testing.assert_close(torch.tensor(result.metrics["val__loss"]), expected_val_loss, **tolerance)
+    # Supervision by the central base alone would give a different validation loss.
+    centre = torch.as_tensor(content[:, length // 2 - 1])
+    assert centre.tolist() == [True, False, True, False, True, True, False, True, True, False, False, False]
+    assert not torch.isclose(squared[val][centre[val]].mean(), expected_val_loss, **tolerance)
+    # The training step on the stored loader's rows covers the same supported rows.
+    datamodule = ZarrDataModule(**dict(data.config), batch_size=family.n_train, num_workers=0, pin_memory=False)
+    datamodule.setup("train")
+    batch = default_collate([datamodule.train_dataloader().dataset[i] for i in range(family.n_train)])
+    train = slice(0, family.n_train)
+    loss, *_ = process_single_batch(batch, module, torch.nn.MSELoss(), torch.device("cpu"))
+    torch.testing.assert_close(loss, squared[train][supported[train]].mean())
+    assert not torch.isclose(loss, squared[train][centre[train]].mean())
+
+
 @pytest.mark.parametrize(("row", "value"), [(-1, float("nan")), (0, float("inf"))])  # a validation, a training row
 def test_default_regression_rejects_non_finite_targets(tmp_path, row, value):
     """Continuous targets under ``peak_regression``, whose loss sets no target obligation of its own."""
@@ -804,10 +953,11 @@ def test_run_restores_the_best_epoch_not_the_last(tmp_path):
         learning_rate=family.learning_rate,
         output_dir=tmp_path / "run",
         config_dirs=[conf],
-        overrides=[*OVERRIDES, "callbacks.model_checkpoint.mode=max"],  # select the worst epoch
+        # Select the first epoch regardless of the seed or validation loss trajectory.
+        overrides=[*OVERRIDES, "callbacks.model_checkpoint.monitor=epoch", "callbacks.model_checkpoint.mode=min"],
     )
     result = training.run()
-    assert result.last_checkpoint is not None and not result.best_checkpoint.name.startswith("epoch=02")
+    assert result.last_checkpoint is not None and result.best_checkpoint.name.startswith("epoch=00")
     best, last = _state(result.load_model("best").module), _state(result.load_model("last").module)
     assert _changed(best, last)  # the selection differs from the final weights
     for name, value in _state(model.module).items():

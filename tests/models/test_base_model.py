@@ -300,7 +300,7 @@ class TestPredictOnDesignBinned:
             .float()
             .permute(0, 2, 1)
         )
-        # This would fail before the fix because the padded tensor would be
+        # Inexact padding would make the padded tensor
         # 1024 - 512 + 500 = 1012 instead of 1024
         y = model.predict_on_design(x, reduce="mean")
         assert y.shape == (1, 2)

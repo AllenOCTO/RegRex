@@ -2,6 +2,8 @@
 Training utilities for batch processing and logging.
 """
 
+from collections.abc import Mapping
+
 import torch
 
 from regrex.models.base import OutputGeometry, model_output_geometry
@@ -169,6 +171,10 @@ def bin_mask_from_content_mask(
       drop every short/padded sample from the loss. Every real sample has content, so
       it stays supervised (the masked GAP already de-dilutes its `(B, 1, C)` output).
 
+    This helper only knows the bin count. Training reduces masks through
+    `support_mask_from_content()`, which selects the rule from the model's declared
+    output geometry so a one-bin profile is not treated as a pooled scalar.
+
     Args:
         content_mask: Boolean bp-resolution mask `(B, L)`; `True`
             (`CONTENT_MASK_CONTENT`) marks real
@@ -184,30 +190,26 @@ def bin_mask_from_content_mask(
     device = content_mask.device
     B, L = content_mask.shape
 
-    # Compute the mask on CPU to avoid a PyTorch GPU kernel bug where
-    # F.adaptive_avg_pool1d crashes with cudaErrorIllegalAddress when
-    # L % n_bins != 0.  The mask is small so the CPU→GPU transfer is cheap.
-    mask_cpu = content_mask.cpu().float()  # (B, L)
+    mask_f = content_mask.float()  # (B, L), on the caller's device
 
     # Fast path for base-pair resolution models where bins == bases
     if bin_size == 1 and L == n_bins:
-        bin_mask = mask_cpu.unsqueeze(-1).expand(B, n_bins, n_channels)
-        return bin_mask.to(device)
+        return mask_f.unsqueeze(-1).expand(B, n_bins, n_channels)
 
     # A single output bin (GAP) is valid on any content; multi-bin uses the
     # conservative content-fraction rule.
     threshold = 0.0 if n_bins == 1 else _MULTI_BIN_CONTENT_THRESHOLD
 
-    # Reduce the bp mask to a per-bin content fraction.
-    # Exact division uses reshape for efficiency/numerical stability; otherwise
-    # fall back to adaptive pooling (CPU only — avoids the GPU kernel bug).
+    # Reduce the bp mask to a per-bin content fraction on the caller's device. Only the
+    # non-divisible case leaves the device: F.adaptive_avg_pool1d has a GPU kernel bug
+    # (cudaErrorIllegalAddress when L % n_bins != 0), so that path pools on CPU.
     if L % n_bins == 0:
         bin_width = L // n_bins
-        content_fraction = mask_cpu.view(B, n_bins, bin_width).mean(dim=2)  # (B, n_bins)
+        content_fraction = mask_f.reshape(B, n_bins, bin_width).mean(dim=2)  # (B, n_bins)
     else:
         import torch.nn.functional as F
 
-        content_fraction = F.adaptive_avg_pool1d(mask_cpu.unsqueeze(1), n_bins).squeeze(1)  # (B, n_bins)
+        content_fraction = F.adaptive_avg_pool1d(mask_f.cpu().unsqueeze(1), n_bins).squeeze(1).to(device)
 
     bin_mask = (content_fraction > threshold).float()  # (B, n_bins)
 
@@ -290,12 +292,108 @@ def compute_masked_loss(
         mask: Boolean validity mask `(B, L, C)`.
 
     Returns:
-        Scalar loss.
+        Scalar loss. Zero (with graph) when `mask` excludes every value; excluded
+        targets and predictions are replaced by zero before a structure-aware loss
+        sees them.
+
+    A zero loss still runs the optimizer step: weight decay and stale momentum move
+    the parameters once, with no gradient. Skipping the step safely would need every
+    distributed rank to agree first, so the one decay step is accepted.
     """
     if getattr(loss_fn, "needs_window_structure", False):
+        # Excluded values may be NaN or Inf, in the target (stored invalid) or in the
+        # prediction (a model that leaves fill bins undefined). A structured loss weights
+        # by the mask, and NaN * 0 is NaN, so neutralise both before any arithmetic.
+        output = torch.where(mask, output, torch.zeros_like(output))
+        target = torch.where(mask, target, torch.zeros_like(target))
         return loss_fn(output, target, mask=mask)
     output_valid, target_valid = select_valid_bins(output, target, mask)
+    if output_valid.numel() == 0:
+        # Nothing is supervised (for example every row is fill). The loss of an empty
+        # selection would be NaN; its sum is zero, keeps the graph so every distributed
+        # rank still steps, and never reads an excluded (possibly non-finite) prediction.
+        logger.warning(
+            "No supervised values in this batch: all %d rows are excluded; contributing a zero loss.",
+            output.size(0),
+        )
+        return output_valid.sum()
     return loss_fn(output_valid, target_valid)
+
+
+def supervised_rows(mask: torch.Tensor) -> torch.Tensor:
+    """Boolean `(B,)` selector of the rows that hold at least one supervised value."""
+    return mask.reshape(mask.shape[0], -1).any(dim=1)
+
+
+def select_supervised_rows(
+    preds: torch.Tensor, target: torch.Tensor, mask: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Drop the rows of a batch that have no supervised value.
+
+    Row-level metrics (scalar correlation, CCC, zero penalty, classification) have no
+    bin to exclude; the only exclusion the mask can express for them is a whole row,
+    such as an all-fill window. Those rows carry placeholder or invalid targets and
+    must not be scored.
+
+    Args:
+        preds: `(B, ...)` predictions.
+        target: `(B, ...)` targets, same leading size.
+        mask: `(B, ...)` validity mask broadcastable to `target`, or `None`.
+
+    Returns:
+        `(preds, target)` restricted to rows where `mask` has any truthy value.
+    """
+    if mask is None:
+        return preds, target
+    keep = supervised_rows(mask)
+    return preds[keep], target[keep]
+
+
+def supervised_count(loss_fn: torch.nn.Module, mask: torch.Tensor) -> int:
+    """Number of units `compute_masked_loss()` averaged over, for epoch-weighted logging.
+
+    A structure-aware loss averages over the windows with any valid bin; an element-wise
+    loss averages over the valid values. Passed as `batch_size` to
+    `LightningModule.log`, this count makes the epoch mean of per-batch losses equal
+    the mean over every supervised unit of the epoch, instead of weighting each batch
+    by its row count. It is zero when nothing is supervised, so the zero loss of such a
+    batch drops out of the epoch mean.
+
+    Args:
+        loss_fn: The loss `compute_masked_loss` dispatched on.
+        mask: Boolean validity mask `(B, L, C)`.
+
+    Returns:
+        Python int; the host transfer belongs at the logging boundary only.
+    """
+    if getattr(loss_fn, "needs_window_structure", False):
+        return int(supervised_rows(mask).sum().item())
+    return int(mask.sum().item())
+
+
+def supervised_weighted_mean(losses: Mapping[str, torch.Tensor], counts: Mapping[str, int]) -> torch.Tensor:
+    """Mean of per-group losses weighted by their supervised counts, for logging.
+
+    Each group's loss (one species, say) already averages over its own supervised units,
+    so weighting by `counts` gives the mean over every supervised unit of the batch.
+    Logged with `batch_size=sum(counts.values())` the epoch mean is then exact, which
+    an unweighted mean of the groups is not when their counts differ.
+
+    Args:
+        losses: Scalar loss per group.
+        counts: `supervised_count()` per group, same keys.
+
+    Returns:
+        Scalar tensor; zero when nothing is supervised.
+    """
+    first = next(iter(losses.values()))
+    total = sum(counts.values())
+    if total == 0:
+        return first * 0.0
+    weighted = torch.zeros((), device=first.device, dtype=first.dtype)
+    for name, loss in losses.items():
+        weighted = weighted + loss * counts[name]
+    return weighted / total
 
 
 def forward_batch(
@@ -339,12 +437,18 @@ def prepare_targets(
     Without coordinates, retain the historical input-grid crop (unverified legacy
     placement). Scalar geometry never treats interface `bin_size=1` as one bp.
 
-    Targets are `(B, output_bins, C)` after selection. An explicit
-    `target_mask` `(B, output_bins)` takes precedence; otherwise reduce the
-    content mask over the scored region on the original input bin grid, not the
-    wider model input. Both target and content-mask crops use that grid so odd
-    bin counts stay aligned. The returned mask is boolean, contiguous and has
-    the same shape as the cropped targets, preserving the track axis.
+    Targets are `(B, output_bins, C)` after selection. A bin is supervised only
+    when two distinct facts agree: the explicit assay validity `target_mask`
+    `(B, output_bins)`, when the store declares one, and the input support
+    `support_mask_from_content()` reduces from the content mask by the declared
+    output geometry. A stored value whose input is all fill is excluded even when
+    the store marks it valid; an invalid (for example NaN) stored value stays
+    excluded however much content its input has, so it never reaches the loss or the
+    run's target checks. Without coordinates, the content mask is reduced over the
+    scored region on the original input bin grid, not the wider model input; both
+    target and content-mask crops use that grid so odd bin counts stay aligned. The
+    returned mask is boolean, contiguous and has the same shape as the cropped
+    targets, preserving the track axis.
     """
     if target_coordinates is not None:
         target, target_mask, content_mask = _align_target_coordinates(
@@ -364,22 +468,93 @@ def prepare_targets(
         msg = f"Expected targets (B, {output_bins}, C), got {tuple(target.shape)}"
         logger.error(msg)
         raise ValueError(msg)
+    support = support_mask_from_content(
+        content_mask,
+        output_bins=output_bins,
+        bin_size=bin_size,
+        output_geometry=output_geometry,
+        on_prediction_grid=target_coordinates is not None,
+    )
+    mask = support.to(target.device, non_blocking=True).unsqueeze(-1).expand_as(target)
     if target_mask is not None:
         if target_mask.shape != target.shape[:2]:
             msg = f"target_mask shape {tuple(target_mask.shape)} does not match targets {tuple(target.shape[:2])}"
             logger.error(msg)
             raise ValueError(msg)
-        mask = target_mask.to(target.device, non_blocking=True).bool().unsqueeze(-1).expand_as(target)
-    else:
-        if output_geometry != "scalar" and target_coordinates is None:
-            content_mask = content_mask_for_output(content_mask, output_bins, bin_size)
-        if output_geometry == "profile" and output_bins == 1:
-            # A single spatial bin is not GAP: it still requires essentially all bp.
-            mask = (content_mask.float().mean(dim=1) > _MULTI_BIN_CONTENT_THRESHOLD)[:, None, None].expand_as(target)
-        else:
-            mask = bin_mask_from_content_mask(content_mask, output_bins, target.size(2), bin_size)
+        mask = mask & target_mask.to(target.device, non_blocking=True).bool().unsqueeze(-1).expand_as(target)
     # expand() is non-contiguous; boolean indexing on it can fail on CUDA under DDP.
-    return target, mask.to(target.device, non_blocking=True).bool().contiguous()
+    return target, mask.contiguous()
+
+
+def support_mask_from_content(
+    content_mask: torch.Tensor,
+    *,
+    output_bins: int,
+    bin_size: int,
+    output_geometry: OutputGeometry | None,
+    on_prediction_grid: bool = False,
+) -> torch.Tensor:
+    """Reduce a `(B, L)` content mask to the `(B, output_bins)` predictions the input supports.
+
+    Input support says which predictions rest on biological content. It comes from the
+    recorded geometry (`content_mask`: fill is `False`; every real base, `N`
+    included, is `True`), never from nucleotide values. Assay validity
+    (`target_mask`) is a separate fact; `prepare_targets()` requires both.
+
+    The rule follows the declared output geometry, not the number of bins. With an
+    `L=8` input written as content `X` and fill `.` at positions `0..7`:
+
+    - `"scalar"`: the model pools its input into one prediction, so it is supported
+      when any position of the scored region is content. `XXXX....`, `....XXXX`,
+      `X.......` and `...X....` are all supported; only `........` is not. The
+      scored region is the whole window, or the measured interval when
+      `target_coordinates` record one (`prepare_targets()` restricts the mask to
+      it first), so content outside the measured interval does not count.
+    - `"profile"`: each bin is supported when essentially all of its positions are
+      content (`_MULTI_BIN_CONTENT_THRESHOLD`). This includes a one-bin profile,
+      whose bin covers the `bin_size` central positions of the input grid: with
+      `bin_size=1` and `output_bins=1` only position 3
+      (`center_crop_bins_to_bp()`) counts, so
+      `XXXX....` is supported and `....XXXX` is not.
+    - `None` (no `ModelConstraints`): a one-bin output is
+      ambiguous between a pooled scalar and a one-bin profile and is refused. A
+      multi-bin output follows the profile rule.
+
+    Args:
+        content_mask: Boolean `(B, L)` content mask.
+        output_bins: Bins the model predicts.
+        bin_size: Base pairs per output bin.
+        output_geometry: The model's declared output geometry.
+        on_prediction_grid: `True` when `content_mask` already covers exactly the
+            model's prediction interval (coordinate-aligned targets); otherwise a
+            profile mask is first cropped to it with `content_mask_for_output()`.
+
+    Returns:
+        Boolean `(B, output_bins)` mask on `content_mask`'s device.
+
+    Raises:
+        ValueError: `output_geometry` is `None` for a one-bin output, or
+            `"scalar"` with more than one bin.
+    """
+    if output_geometry == "scalar":
+        if output_bins != 1:
+            msg = f"Scalar output geometry predicts one pooled bin, got output_bins={output_bins}."
+            logger.error(msg)
+            raise ValueError(msg)
+        return content_mask.bool().any(dim=1, keepdim=True)
+    if output_geometry is None and output_bins == 1:
+        msg = (
+            "A one-bin output without declared output geometry is ambiguous between a pooled scalar and a "
+            "one-bin profile; declare ModelConstraints.output_geometry on the model class."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    if not on_prediction_grid:
+        content_mask = content_mask_for_output(content_mask, output_bins, bin_size)
+    if output_bins == 1:
+        # One spatial bin is not a pooled prediction: it still requires essentially all bp.
+        return content_mask.float().mean(dim=1, keepdim=True) > _MULTI_BIN_CONTENT_THRESHOLD
+    return bin_mask_from_content_mask(content_mask, output_bins, 1, bin_size)[:, :, 0].bool()
 
 
 def _align_target_coordinates(
@@ -487,9 +662,6 @@ def process_single_batch(
     )
 
     loss = compute_masked_loss(loss_fn, output, target, mask)
-    regularization_loss = getattr(model, "regularization_loss", None)
-    if regularization_loss is not None:
-        loss = loss + regularization_loss()
     return loss, output, target, mask
 
 

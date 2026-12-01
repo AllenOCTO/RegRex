@@ -23,9 +23,12 @@ from regrex.evaluation.metrics_registry import (
     validated_enhancer_top1_top2_gap,
     validated_enhancer_topk_accuracy,
 )
+from regrex.evaluation.reporter import write_validated_enhancer_summary
 from regrex.evaluation.validated_enhancers import (
     _ScoredEntry,
     _validate_scored_output,
+    cohort_plot_subdirs,
+    entry_plot_subdirs,
     finalize_validated_enhancer_entry,
     model_output_subdir,
     run_validated_enhancer_eval,
@@ -169,9 +172,35 @@ class TestValidatedEnhancerEval:
         expected = {"confusion_target_vs_predicted.png", "min_gap_per_celltype.png"}
         assert {p.name for p in plots_dir.iterdir()} == expected
 
-        # run_validated_enhancer_eval no longer writes per-model tables; the
+        # run_validated_enhancer_eval does not write per-model tables; the
         # orchestrator concatenates and writes them at the top level.
         assert not list(tmp_path.glob("**/validated_enhancers__per_row.*"))
+
+    @pytest.mark.parametrize("name", ["short", "entry_" * 20])
+    def test_single_entry_figures_share_summary_directory(self, tmp_path: Path, name: str) -> None:
+        fasta = _write_fasta(tmp_path)
+        table_path = _write_table(
+            tmp_path,
+            [
+                {"Enhancer ID": "e1", "Primary TCP": "L0"},
+                {"Enhancer ID": "e2", "Primary TCP": "L1"},
+            ],
+        )
+        model = _PresetScoreModel(scores=torch.tensor([[0.9, 0.1], [0.2, 0.8]]), target_names=["track0", "track1"])
+        entry = load_validated_enhancer_entry(
+            {**_build_entry(table_path, {"L0": "track0", "L1": "track1"}, fasta), "name": name},
+            model=model,
+        )
+        result = run_validated_enhancer_eval(entry=entry, model=model, output_dir=tmp_path)
+        write_validated_enhancer_summary(result, tmp_path)
+
+        plots_dir = tmp_path / "plots" / entry_plot_subdirs([name])[name]
+        assert list((tmp_path / "plots").iterdir()) == [plots_dir]
+        assert {path.name for path in plots_dir.iterdir()} == {
+            "confusion_target_vs_predicted.png",
+            "min_gap_per_celltype.png",
+            "accuracy_per_celltype_by_model.png",
+        }
 
     def test_model_output_subdir_slugifies_path_like_names(self) -> None:
         assert model_output_subdir("BG-human-enformer") == "BG-human-enformer"
@@ -179,6 +208,67 @@ class TestValidatedEnhancerEval:
         assert model_output_subdir("relative/path/with spaces.ckpt") == "with_spaces"
         assert model_output_subdir("/data/foo.pt") == "foo.pt"
         assert model_output_subdir("") == "model"
+        # A name made only of dots must not resolve to the plots directory or its parent.
+        assert model_output_subdir("..") == "model"
+        assert model_output_subdir("/data/..") == "model"
+
+    def test_entry_plot_subdirs_keep_plain_names_without_collisions(self) -> None:
+        names = ["BG-human-enformer", "/data/model-zoo/M1/foo.ckpt", "solo"]
+        assert entry_plot_subdirs(names) == {name: model_output_subdir(name) for name in names}
+
+    @pytest.mark.parametrize(
+        ("names", "expected"),
+        [
+            # The same model in two cohorts, named by cohort.
+            (["c1/m_full", "c2/m_full", "m_no_t1"], {"c1/m_full": "c1_m_full", "c2/m_full": "c2_m_full"}),
+            # An unnamed fan-out over run directories.
+            (["/runA/best.ckpt", "/runB/best.ckpt"], {"/runA/best.ckpt": "runA_best", "/runB/best.ckpt": "runB_best"}),
+            # Same parent and basename: the whole reference is used.
+            (
+                ["/x/a/best.ckpt", "/y/a/best.ckpt"],
+                {"/x/a/best.ckpt": "x_a_best.ckpt", "/y/a/best.ckpt": "y_a_best.ckpt"},
+            ),
+        ],
+    )
+    def test_entry_plot_subdirs_widen_only_colliding_names(self, names: list[str], expected: dict[str, str]) -> None:
+        subdirs = entry_plot_subdirs(names)
+        assert {name: subdirs[name] for name in expected} == expected
+        for name in set(names) - set(expected):
+            assert subdirs[name] == model_output_subdir(name)
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            ["m a", "m_a"],  # identical after sanitizing; a digest separates them
+            ["Model", "model"],  # case-only difference collides on case-insensitive filesystems
+            ["c1/m_full", "c2/m_full", "c1_m_full"],  # a widened name meets an existing plain one
+        ],
+    )
+    def test_entry_plot_subdirs_are_distinct_and_order_independent(self, names: list[str]) -> None:
+        subdirs = entry_plot_subdirs(names)
+        assert len({subdir.casefold() for subdir in subdirs.values()}) == len(names)
+        assert all(not subdir.startswith("_") and set(subdir) - {"."} for subdir in subdirs.values())
+        assert entry_plot_subdirs(reversed(names)) == subdirs
+
+    def test_cohort_plot_subdirs_sanitize_and_reject_clashes(self) -> None:
+        assert cohort_plot_subdirs(["c1", "pair A", ".."]) == {"c1": "c1", "pair A": "pair_A", "..": "cohort"}
+        with pytest.raises(
+            ValueError, match=r"Cohorts \[\['pair A', 'pair_a'\]\] would share one comparison plot directory"
+        ):
+            cohort_plot_subdirs(["pair A", "pair_a", "c1"])
+
+    def test_long_plot_subdirs_are_bounded_and_stay_distinct(self) -> None:
+        deep = "/".join(f"experiment_{i:02d}_with_a_rather_long_directory_name" for i in range(6))
+        names = [f"/{deep}/run_a/shared/best.ckpt", f"/{deep}/run_b/shared/best.ckpt"]
+        subdirs = entry_plot_subdirs(names)
+        # The full-name slugs exceed 300 characters and share their first 89; the digest separates them.
+        assert [len(subdir) for subdir in subdirs.values()] == [100, 100]
+        assert len(set(subdirs.values())) == 2
+        assert entry_plot_subdirs(reversed(names)) == subdirs
+        assert entry_plot_subdirs(["short/best.ckpt"]) == {"short/best.ckpt": "best"}
+
+        (cohort_dir,) = cohort_plot_subdirs(["cohort " + "x" * 200]).values()
+        assert len(cohort_dir) == 100 and cohort_dir.startswith("cohort_xxx")
 
     def test_manifest_validation_missing_and_extra_keys(self, tmp_path) -> None:
         fasta = _write_fasta(tmp_path)

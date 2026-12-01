@@ -1,7 +1,7 @@
 """Differentiable pooling primitives shared by models and readout heads.
 
-Lives under `regrex.models` (not `utils`) so that model architectures and the
-planned scalar readout head can import it without pulling data/model packages into a
+Lives under `regrex.models` (not `utils`) so that model architectures and
+`ScalarReadoutHead` can import it without pulling data/model packages into a
 cycle; it depends only on `torch` and the project logger.
 """
 
@@ -156,8 +156,8 @@ class FlattenPool(PoolingStrategy):
     deliberately want to keep the central `n_bins` of a longer input.
 
     A `bin_mask` is not supported (zeroing individual bins is incoherent with fixed
-    position-specific weights); passing one raises. See `PoolingStrategy` on the
-    unwired `bin_mask` hook (#260).
+    position-specific weights); passing one raises. See `PoolingStrategy` on when a
+    `bin_mask` is needed.
     """
 
     auto_params = ("n_bins",)

@@ -4,8 +4,7 @@ Sequence input providers for sequence generation.
 This module provides different ways to source starter sequences for generation,
 including random sequences, sequences from files, and pre-defined sequences.
 
-Note: This module was moved from regrex.generating.inputs to improve
-organization and use consistent encoding utilities.
+`regrex.generating.inputs` is a deprecated alias of this module.
 """
 
 from abc import ABC, abstractmethod
