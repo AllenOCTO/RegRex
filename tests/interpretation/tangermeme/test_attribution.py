@@ -652,3 +652,70 @@ class TestSharedModules:
 
         with pytest.raises(ValueError, match=r"activation \(called 2 times\)"):
             deep_lift_shap(reused, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+
+class _FailsUnderGrad(torch.nn.Module):
+    """Identity that raises once gradients are enabled, i.e. inside tangermeme's attribution pass."""
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if torch.is_grad_enabled():
+            raise RuntimeError("model failed during attribution")
+        return x
+
+
+class _OptionallyFailingModel(ConvScalarModel):
+    def __init__(self, seq_len: int, *, fails: bool) -> None:
+        super().__init__(seq_len=seq_len, num_tracks=3)
+        self.gate = _FailsUnderGrad() if fails else torch.nn.Identity()
+
+    def _forward_impl(self, x: torch.Tensor) -> torch.Tensor:
+        return super()._forward_impl(self.gate(x))
+
+
+def _module_state(model: torch.nn.Module) -> dict[str, tuple[frozenset[str], int, int, int]]:
+    """Per module: its instance attribute names and how many forward, pre-forward and backward hooks it holds."""
+    return {
+        name: (
+            frozenset(vars(module)),
+            len(module._forward_hooks),
+            len(module._forward_pre_hooks),
+            len(module._backward_hooks),
+        )
+        for name, module in model.named_modules()
+    }
+
+
+class TestCallerState:
+    """tangermeme tracks its hooks in ``module.handles`` and saves activations on the modules it hooks.
+
+    Neither may touch what the caller keeps on the model: a caller's own ``handles`` and the
+    hooks behind them survive, and no saved activation outlives the call.
+    """
+
+    @pytest.mark.parametrize("fails", [False, True], ids=["success", "failure"])
+    def test_caller_hooks_survive_and_no_activations_are_left(self, acgt_onehot, fails):
+        torch.manual_seed(0)
+        model = _OptionallyFailingModel(SEQ_LEN, fails=fails).eval()
+        fired: list[tuple[int, ...]] = []
+        # The caller keeps its own hook handles under the attribute name tangermeme also uses,
+        # on the root and on the activation tangermeme hooks.
+        model.handles = [model.activation.register_forward_hook(lambda _m, _i, out: fired.append(tuple(out.shape)))]
+        model.activation.handles = list(model.handles)
+        caller_handles, activation_handles = model.handles, model.activation.handles
+        before = _module_state(model)
+
+        def run() -> torch.Tensor:
+            return deep_lift_shap(model, acgt_onehot, target=0, n_shuffles=2, random_state=0, device="cpu")
+
+        if fails:
+            with pytest.raises(RuntimeError, match="model failed during attribution"):
+                run()
+        else:
+            assert run().abs().sum() > 0
+
+        assert _module_state(model) == before, "attribution left hooks or saved activations on the model"
+        assert model.handles is caller_handles and model.activation.handles is activation_handles
+        fired.clear()
+        with torch.no_grad():
+            model(acgt_onehot)
+        assert fired == [(acgt_onehot.shape[0], 8, SEQ_LEN)], "the caller's forward hook no longer fires"

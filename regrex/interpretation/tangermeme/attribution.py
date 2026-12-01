@@ -245,9 +245,11 @@ def deep_lift_shap(
 
     attribution_chunks: list[torch.Tensor] = []
     residual_chunks: list[torch.Tensor] = []
-    # Every module's mode is put back afterwards, whatever tangermeme sets on the model.
+    # Every module's mode is put back afterwards, whatever tangermeme sets on the model, and
+    # tangermeme's per-module bookkeeping never reaches or outlives the caller's attributes.
     with (
         eval_mode(wrapped_model),
+        tangermeme_state_isolated(wrapped_model),
         gradient_checkpointing_disabled(base_model),
         shared_modules_separated(base_model),
     ):
@@ -377,6 +379,44 @@ def _warn_about_unsupported_modules(model: nn.Module) -> None:
         "plain gradients and completeness may fail: %s. Check the reported completeness residuals.",
         listed,
     )
+
+
+#: Instance attributes tangermeme 1.0.4 writes on the modules of the model it explains: its
+#: hook handles, the saved input and output of each hooked module, and its rule table.
+TANGERMEME_MODULE_ATTRIBUTES: tuple[str, ...] = ("handles", "input", "output", "_NON_LINEAR_OPS")
+
+
+@contextmanager
+def tangermeme_state_isolated(model: nn.Module) -> Iterator[None]:
+    """Keep tangermeme's per-module bookkeeping apart from the caller's for the block.
+
+    tangermeme stores its hook handles in ``module.handles`` and, when it finishes or fails,
+    removes every handle it finds under that name on any module, then deletes the attribute.
+    A caller that keeps its own handles there loses its hooks. tangermeme also leaves the
+    saved input and output tensors on every module it hooked.
+
+    While the block runs, attributes of those names that the caller set are taken off the
+    modules, so tangermeme only ever sees its own. Afterwards, also on error, any tangermeme
+    hook still registered is removed, its attributes are deleted, so no saved activation
+    outlives the call, and the caller's attributes are put back as they were.
+    """
+    held: list[tuple[nn.Module, dict[str, object]]] = []
+    for module in model.modules():
+        attributes = vars(module)
+        taken = {name: attributes.pop(name) for name in TANGERMEME_MODULE_ATTRIBUTES if name in attributes}
+        if taken:
+            held.append((module, taken))
+    try:
+        yield
+    finally:
+        for module in model.modules():
+            attributes = vars(module)
+            for handle in attributes.get("handles", ()):
+                handle.remove()
+            for name in TANGERMEME_MODULE_ATTRIBUTES:
+                attributes.pop(name, None)
+        for module, taken in held:
+            vars(module).update(taken)
 
 
 @contextmanager
