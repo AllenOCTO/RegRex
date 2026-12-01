@@ -25,7 +25,7 @@ before you start it.
 
 !!! tip "TL;DR"
     For a first result, run [Python quick start: from DNA to a plot](../generated/tutorials/api_quick_start.ipynb)
-    (one CUDA GPU, public downloads, no training).
+    (a CUDA GPU or about 6 GB of CPU memory, public downloads, no training).
     For real data, [build the peak-regression store](../generated/tutorials/build_zarr_peak_regression.ipynb)
     and then [train a DilatedCNN](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb).
     Check [what each tutorial needs](#what-each-tutorial-needs) before you start one.
@@ -47,7 +47,7 @@ previews show code without computed results.
 
 [Python quick start: from DNA to a plot](../generated/tutorials/api_quick_start.ipynb)
 lists registered models, loads real HBE1 and ACTB sequences, and plots pretrained
-Enformer CAGE predictions for K562 and HepG2. **Real data.** Needs one CUDA GPU and public
+Enformer CAGE predictions for K562 and HepG2. **Real data.** Runs on a CUDA GPU or a CPU, with public
 downloads; no training and no W&B login. The
 [compact quick start](../getting-started/quick-start.md#python-api-from-dna-to-a-plot)
 shows the same code with both example figures.
@@ -134,10 +134,11 @@ the tutorial S3 bucket; check each notebook's memory and download requirements.
 
 ## Sequence design
 
-[Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) runs,
-reopens, and inspects a design workflow against a small random oracle. **Synthetic** —
-its candidates teach the interface and have no biological meaning. For design against a
-pretrained model with named HepG2 and K562 targets, see the
+[Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) edits
+a sequence until the public basal ganglia Dilated CNN predicts more accessibility in D1
+medium spiny neurons, compares the Ledidi and GrAdaBeam optimizers, and reopens the run.
+**Real model, arbitrary starting sequence**, about three minutes on a CPU. For design
+against Enformer with named HepG2 and K562 targets, see the
 [generation guide](../guides/generation.md#basic-usage). Candidates from either route
 still need experimental validation.
 
@@ -167,8 +168,8 @@ documentation build, because they need private data, long runs, or an external a
 
 | Tutorial | Runs on | Data | Notes |
 | --- | --- | --- | --- |
-| [Python quick start](../generated/tutorials/api_quick_start.ipynb) | GPU | Real | Public downloads only |
-| [Building a peak-regression store](../generated/tutorials/build_zarr_peak_regression.ipynb) | Manual | Real | Needs the tutorial S3 files |
+| [Python quick start](../generated/tutorials/api_quick_start.ipynb) | GPU or CPU | Real | Public downloads only |
+| [Building a peak-regression store](../generated/tutorials/build_zarr_peak_regression.ipynb) | Manual | Real | About 10 GB of public downloads |
 | [Saving a sequence table](../generated/tutorials/supervised_table_export.ipynb) | CPU | Synthetic | |
 | [DilatedCNN training](../generated/tutorials/train_dilated_cnn_peak_regression.ipynb) | Manual | Real | Prepared store, BF16 GPU, W&B |
 | [DilatedCNN finetuning](../generated/tutorials/dilated_cnn_finetuning.ipynb) | CPU | Synthetic | |
@@ -181,7 +182,7 @@ documentation build, because they need private data, long runs, or an external a
 | [Attribution vs LDLR experiment](../generated/tutorials/attribution_validation_ldlr.ipynb) | GPU | Real | Pretrained weights, S3 inputs |
 | [Marginalization analysis](../generated/tutorials/marginalization_analysis.ipynb) | GPU | Synthetic | |
 | [Model interpretation](../generated/tutorials/model_interpretation.ipynb) | GPU | Synthetic | |
-| [Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) | CPU | Synthetic | |
+| [Designing a sequence for one cell type](../generated/tutorials/sequence_design.ipynb) | CPU | Real model, arbitrary start sequence | |
 | [Genomic region visualization](../generated/tutorials/genomic_region_visualization.ipynb) | GPU | Synthetic | |
 | [Inference fill strategies](../generated/tutorials/inference_fill_strategies.ipynb) | GPU | Synthetic | |
 | [Push a model to the Hub](../generated/tutorials/push_model_to_hub.ipynb) | Manual | Synthetic | Writes to an external service |

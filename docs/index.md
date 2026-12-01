@@ -59,8 +59,8 @@ or a focused guide, with data and compute requirements stated up front.
 ### Prepare data
 
 Turn human motor-cortex **10X Multiome** peaks and cell-type bigWig signals into a
-training dataset. The tutorial uses Zemke et al. data and includes S3 download commands;
-you need access to those files before running it.
+training dataset. The tutorial downloads the public Zemke et al. inputs, about 10 GB,
+on its first run; no credentials are needed.
 
 [Build the M1 dataset](generated/tutorials/build_zarr_peak_regression.ipynb)
 
