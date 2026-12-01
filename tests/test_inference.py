@@ -1303,6 +1303,75 @@ class TestRunGenomicRegion:
         # Check that the output file was created
         assert (tmp_path / "genomic_region_plot.png").exists()
 
+    def test_genomic_region_attributions_match_batched_python_for_every_region(
+        self, conv_model, tmp_path: Path, monkeypatch
+    ):
+        """Region ``i`` shuffles with ``random_state + i``, as row ``i`` of one batched Python call does."""
+        from omegaconf import OmegaConf
+
+        import regrex.interpretation as interpretation
+        from regrex.interpretation import deep_lift_shap
+        from regrex.utils.sequence_encoding import indices_to_onehot
+
+        generator = torch.Generator().manual_seed(3)
+        seqs = ["".join("ACGT"[int(i)] for i in torch.randint(0, 4, (SEQ_LEN,), generator=generator)) for _ in range(2)]
+        meta = pd.DataFrame(
+            {
+                "sequence": seqs,
+                "chromosome": ["chr1", "chr1"],
+                "start": [1000, 5000],
+                "end": [1000 + SEQ_LEN, 5000 + SEQ_LEN],
+            }
+        )
+        seq_data = SequenceData(seqs, input_length=SEQ_LEN, metadata_df=meta)
+        random_state, n_shuffles = 7, 4
+
+        plotted: list[np.ndarray] = []
+        monkeypatch.setattr(
+            interpretation, "plot_genomic_region", lambda **kwargs: plotted.append(kwargs["attributions"])
+        )
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": 1},
+                "data": {"sequence_column": "sequence", "species_column": None, "metadata_columns": []},
+                "method": {
+                    "name": "genomic_region",
+                    "n_regions": 2,
+                    "target_track": 0,
+                    "compute_attributions": True,
+                    "n_shuffles": n_shuffles,
+                    "random_state": random_state,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "fasta_file": None,
+                    "bigwig_file": None,
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": None,
+                    "visualization": {"output_file": "genomic_region_plot.png"},
+                },
+            }
+        )
+        run_genomic_region(conv_model, seq_data, cfg, tmp_path)
+
+        batched = deep_lift_shap(
+            conv_model,
+            indices_to_onehot(seq_data.integer_encoded).permute(0, 2, 1),
+            target=0,
+            n_shuffles=n_shuffles,
+            random_state=random_state,
+            device="cpu",
+            species=None,
+        )  # (2, 4, L)
+        assert len(plotted) == 2
+        for region in range(2):
+            torch.testing.assert_close(
+                torch.from_numpy(plotted[region]), batched[region].abs().sum(dim=0), msg=f"region {region}"
+            )
+
     def test_genomic_region_with_attributions(self, conv_model, tmp_path: Path):
         """Test genomic region visualization with attribution computation."""
         from omegaconf import OmegaConf

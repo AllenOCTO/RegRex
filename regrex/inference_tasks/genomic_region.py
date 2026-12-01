@@ -92,7 +92,16 @@ def run_genomic_region(
 
         # Attributions
         attributions = _compute_attributions(
-            region_cfg, seq_tensor, content_mask, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
+            region_cfg,
+            seq_tensor,
+            content_mask,
+            model,
+            target_idx,
+            device,
+            species,
+            indices_to_onehot,
+            deep_lift_shap,
+            row=i,
         )
 
         # Annotations
@@ -263,13 +272,18 @@ def _load_target_data(region_cfg, chrom, start, end, n_input_bins, model_bin_siz
 
 
 def _compute_attributions(
-    region_cfg, seq_tensor, content_mask, model, target_idx, device, species, indices_to_onehot, deep_lift_shap
+    region_cfg, seq_tensor, content_mask, model, target_idx, device, species, indices_to_onehot, deep_lift_shap, *, row
 ):
-    """Compute attribution scores if enabled; the content mask travels with the sequence."""
+    """Compute attribution scores if enabled; the content mask travels with the sequence.
+
+    Regions are explained one at a time, so region ``row`` seeds its references with
+    ``random_state + row``, as it would in one Python call over all regions.
+    """
     if not region_cfg.get("compute_attributions", True):
         return None
 
     logger.info("Computing attribution scores...")
+    random_state = region_cfg.get("random_state", 42)
     onehot = indices_to_onehot(seq_tensor).to(device)
     onehot_tangermeme = onehot.permute(0, 2, 1)
 
@@ -279,7 +293,7 @@ def _compute_attributions(
         target=target_idx,
         n_shuffles=region_cfg.get("n_shuffles", 10),
         batch_size=1,
-        random_state=region_cfg.get("random_state", 42),
+        random_state=None if random_state is None else random_state + row,
         device=device,
         species=species,
         completeness=region_cfg.get("completeness", "report"),

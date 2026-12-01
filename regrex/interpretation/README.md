@@ -299,9 +299,9 @@ top_positions = importance.topk(10).indices
 - **`content_mask`**: Optional `(B, L)` boolean mask, True for biological content. See *Input requirements*.
 - **`n_shuffles`**: Number of background sequences to generate. More shuffles give more stable results but increase runtime. Typical values: 10-20.
 - **`batch_size`**: Number of sequence-reference pairs per forward pass. Use 1 for large models to avoid OOM errors.
-- **`random_state`**: Random seed for reproducibility. `None` draws a seed from the global torch RNG.
-  Row `b` shuffles its references with `random_state + b`; the `contributions` task does the same
-  for sequence `b`, so its scores match one batched call.
+- **`random_state`**: Random seed for reproducibility. `None` draws a seed from the global torch RNG
+  and logs it. Row `b` shuffles its references with `random_state + b`; the `contributions` and
+  `genomic_region` tasks do the same for sequence or region `b`, so their scores match one batched call.
 
 ### Interpreting results
 
