@@ -43,6 +43,8 @@
 # %% [markdown]
 # ## Setup
 # %%
+import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -50,6 +52,7 @@ from pathlib import Path
 from pprint import pformat
 
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import torch
 from huggingface_hub import hf_hub_download
@@ -58,6 +61,7 @@ from safetensors.torch import load_file
 import regrex as rr
 import regrex.experiments as rexp
 from regrex.data.preparation.mpra_preparation import prepare_mpra_store
+from regrex.data.preparation.table_preparation import generated_ids
 from regrex.plotting import plot_measured_predicted
 from regrex.training.metrics import PearsonCorrAcrossBatchPerTarget
 from regrex.utils.logger import setup_logger
@@ -90,6 +94,7 @@ def find_repo_root(start: Path) -> Path:
 REPO = find_repo_root(Path.cwd().resolve())
 DATA_DIR = REPO / "data" / "lentimpra"
 RAW_CSV = DATA_DIR / f"{CELL_TYPE}_all.csv"  # prepare_lentimpra.py output: both orientations
+RAW_RECORD = DATA_DIR / f"{CELL_TYPE}_all.provenance.json"  # its source and output identity
 CSV = DATA_DIR / f"{CELL_TYPE}_train.csv"  # forward-strand constructs, one row per CRE
 STORE = DATA_DIR / f"{CELL_TYPE}.zarr"  # the persistent dataset store regrex.Data opens
 RUN_DIR = REPO / "outputs" / f"alphagenome_mpra_{CELL_TYPE}_{TUTORIAL_MODE}"
@@ -111,9 +116,13 @@ logger.info("Running the %s tutorial in %s mode on %s", CELL_TYPE, TUTORIAL_MODE
 # %% [markdown]
 # ## Data: the 281 bp reporter constructs as a dataset store
 #
-# `scripts/mpra/prepare_lentimpra.py` downloads the human_legnet table and rebuilds the sequence
-# the assay actually measures: each 230 bp candidate regulatory element plus the minimal promoter
-# and barcode, **281 bp** in total. It also derives the `split` column from the published
+# `scripts/mpra/prepare_lentimpra.py` downloads `datasets/original/HepG2.tsv` from human_legnet
+# at a pinned commit (an MIT-licensed repository; the measurements are from
+# [Agarwal et al.](https://doi.org/10.1101/2023.03.05.531189), cite them when using the data). It
+# checks the file's SHA-256 before parsing it, on the first download and on every later run
+# against the cached copy, and stops on a mismatch instead of using the file. It then rebuilds the
+# sequence the assay actually measures: each 230 bp candidate regulatory element plus the minimal
+# promoter and barcode, **281 bp** in total. It also derives the `split` column from the published
 # cross-validation `fold` (fold 10 is the test fold, fold 1 validation, the rest training). We keep
 # one orientation per element (`rev == 0`), as the reference does, which leaves 12,298 test
 # constructs.
@@ -121,35 +130,48 @@ logger.info("Running the %s tutorial in %s mode on %s", CELL_TYPE, TUTORIAL_MODE
 # `prepare_mpra_store` then writes those rows to a Zarr store: constructs are stored exactly as
 # supplied (a construct that is not 281 bp is an error, never padded or cropped), the activity
 # `mean_value` becomes the single continuous track, the split column is checked against the fold
-# mapping, and every row keeps its source row number and sequence digest. This is a one-off step;
-# the store is reused by every later run (see the
-# [tables guide](../../../guides/data-preparation/tables/#mpra-constructs)).
+# mapping, and every row keeps its source row number and sequence digest. Writing the store is a
+# one-off step. A later run reuses it only if its construct IDs, which start with the first 12 hex
+# digits of the source table's SHA-256, match the table just rebuilt from the verified download
+# (see the [tables guide](../../../guides/data-preparation/tables/#mpra-constructs)).
 # %%
-if not RAW_CSV.exists():
-    subprocess.run(
-        [
-            sys.executable,
-            str(REPO / "scripts" / "mpra" / "prepare_lentimpra.py"),
-            "--cell-type",
-            CELL_TYPE,
-            "--data-dir",
-            str(DATA_DIR),
-            "--out",
-            str(RAW_CSV),
-        ],
-        cwd=REPO,
-        check=True,
-    )
-if not CSV.exists():
-    table = pd.read_csv(RAW_CSV)
-    forward = table[table["rev"] == 0].reset_index(drop=True)
-    forward.to_csv(CSV, index=False)
-    logger.info("Kept %d of %d rows (forward strand) in %s", len(forward), len(table), CSV.name)
+subprocess.run(  # verifies the cached download (or downloads it) and rebuilds RAW_CSV, every run
+    [
+        sys.executable,
+        str(REPO / "scripts" / "mpra" / "prepare_lentimpra.py"),
+        "--cell-type",
+        CELL_TYPE,
+        "--data-dir",
+        str(DATA_DIR),
+        "--out",
+        str(RAW_CSV),
+    ],
+    cwd=REPO,
+    check=True,
+)
+inputs = json.loads(RAW_RECORD.read_text())
+table = pd.read_csv(RAW_CSV)
+forward = table[table["rev"] == 0].reset_index(drop=True)
+forward.to_csv(CSV, index=False)
+csv_sha256 = hashlib.sha256(CSV.read_bytes()).hexdigest()
+inputs["forward_table"] = {"name": CSV.name, "sha256": csv_sha256, "rows": len(forward)}
+logger.info("Kept %d of %d rows (forward strand) in %s", len(forward), len(table), CSV.name)
 if not STORE.exists():
     prepare_mpra_store(CSV, STORE, species=SPECIES)
 
 data = rr.Data(STORE).split("split")
 sequences = data.sequences  # the stored per-construct annotation: id, fold, split, source row, digest
+if sequences["id"].tolist() != generated_ids(np.arange(len(forward)), len(forward), csv_sha256):
+    msg = f"{STORE} was not written from {CSV.name} (sha256 {csv_sha256}); move or remove it and rerun"
+    logger.error(msg)
+    raise ValueError(msg)
+logger.info(
+    "Inputs: %s@%s %s (sha256 %s)",
+    inputs["source"]["repository"],
+    inputs["source"]["revision"],
+    inputs["source"]["path"],
+    inputs["source"]["sha256"],
+)
 split_sizes = sequences["split"].value_counts().to_dict()
 logger.info(
     "%s: %d constructs of %d bp, track %s, splits %s",
@@ -261,6 +283,7 @@ if preview["compatibility"]["failures"]:
     raise RuntimeError(msg)
 RUN_DIR.mkdir(parents=True)
 training.to_yaml(RUN_DIR / "run.yaml")  # the complete, replayable run configuration
+(RUN_DIR / "inputs.json").write_text(json.dumps(inputs, indent=2) + "\n")  # the verified input identity
 preview["stages"]
 
 # %%
@@ -454,8 +477,10 @@ plt.show()
 #
 # Everything needed to reproduce or audit this run is written or recorded by the API:
 #
-# * **data**: `data.config` names the store, species and split column; the store's annotations
-#   keep each construct's source row, fold and sequence digest;
+# * **data**: `inputs.json` next to `run.yaml` records the upstream repository, commit, path,
+#   license and SHA-256 of the downloaded table and the SHA-256 of the tables built from it;
+#   `data.config` names the store, species and split column; the store's annotations keep each
+#   construct's source row, fold and sequence digest;
 # * **pretrained weights**: the `checkpoint` entry of `model.config` as declared (captured above
 #   as `PRETRAINED`, since the run points the entry at the selected checkpoint) and the Hub file's
 #   content hash logged above;
@@ -464,6 +489,7 @@ plt.show()
 #   them, so `Model.from_checkpoint` can report `training_config` and `provenance` later.
 # %%
 provenance = {
+    "source_table": f"{inputs['source']['url']} (sha256 {inputs['source']['sha256']})",
     "data": dict(data.config),
     "pretrained_checkpoint": PRETRAINED,
     "best_checkpoint": str(result.best_checkpoint),
