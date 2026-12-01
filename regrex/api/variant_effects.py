@@ -77,6 +77,7 @@ def score_variants(
     batch_size: int = 32,
     reduce_bins: Literal["sum", "mean"] = "sum",
     bins: tuple[int, int] | None = None,
+    variant_flank_bins: int | None = None,
     max_variants: int | None = None,
 ) -> VariantEffects:
     """Predict biallelic SNP effects from a VCF/BCF or ``VariantData``.
@@ -95,6 +96,10 @@ def score_variants(
     selected track: each prediction gets its own column in
     ``VariantEffects.to_dataframe``.
 
+    ``bins`` reduces over a fixed range of output bins; ``variant_flank_bins``
+    reduces over the bin that holds each variant and that many bins on each
+    side, which keeps a local effect from being diluted by a long output.
+
     Records the loaders cannot score (indels, unknown chromosomes, a REF allele
     that disagrees with the FASTA) are left out; ``VariantEffects.skipped``
     counts them by reason. ``VariantEffects.log2_fold_change`` gives the ratio
@@ -102,7 +107,14 @@ def score_variants(
     """
     module, variants = _scoring_inputs("score_variants", model, variants, fasta, max_variants)
     return predict_variant_effects(
-        module, variants, tracks=tracks, species=species, batch_size=batch_size, reduce_bins=reduce_bins, bins=bins
+        module,
+        variants,
+        tracks=tracks,
+        species=species,
+        batch_size=batch_size,
+        reduce_bins=reduce_bins,
+        bins=bins,
+        variant_flank_bins=variant_flank_bins,
     )
 
 

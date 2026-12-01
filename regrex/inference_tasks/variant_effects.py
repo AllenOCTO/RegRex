@@ -64,6 +64,7 @@ def run_variant_effects(
         batch_size=batch_size,
         bins=ve_cfg.get("bins"),
         reduce_bins=ve_cfg.get("reduce_bins", "sum"),
+        variant_flank_bins=ve_cfg.get("variant_flank_bins"),
     )
     if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
