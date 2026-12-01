@@ -27,16 +27,15 @@
 # ## Setup
 #
 # This tutorial reads the Zarr store written by the
-# [dataset-building tutorial](../build_zarr_peak_regression/). To run it on its own,
-# sync the prepared store from S3 instead of building it:
-#
-# ```bash
-# aws s3 sync s3://regrex-data/tutorial/M1-human-zemke-zarr/ ./zarr/M1/human/M1_human/
-# ```
+# [dataset-building tutorial](../build_zarr_peak_regression/). The setup below downloads
+# the prepared archive (about 503 MB), verifies its checksum, and extracts it into
+# a local cache for reuse on subsequent runs.
 
 # %%
 from pathlib import Path
 from pprint import pformat
+
+import pooch
 
 import regrex as rr
 import regrex.experiments as rexp
@@ -44,8 +43,14 @@ from regrex.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-# This is the exact output path used by the dataset-building tutorial.
-zarr_root = Path("zarr/M1/human/M1_human")
+cache_dir = pooch.os_cache("regrex") / "tutorial-m1-human-zemke-zarr-v1"
+extracted = pooch.retrieve(
+    "https://regrex-data.s3.amazonaws.com/tutorial/M1-human-zemke-zarr/v1/M1_human.zarr.tar.gz",
+    known_hash="sha256:709fbbfcac924ef64b107b8ebfbd04d34fca482e1257c3d275d34afb59404cf1",
+    path=cache_dir,
+    processor=pooch.Untar(extract_dir="extracted"),
+)
+zarr_root = cache_dir / "extracted" / "M1_human"
 output_dir = Path("model-zoo/M1_human_DCNN")
 
 # %% [markdown]
