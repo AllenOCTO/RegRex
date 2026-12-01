@@ -97,8 +97,8 @@ tutorials:
 
   - name: model_interpretation
     group: Interpretation
-    minimum_figures: 1
-    title: Model interpretation
+    minimum_figures: 2
+    title: Enhancer cell types across Enformer layers
     execution: gpu
     gpu_count: 1
 
