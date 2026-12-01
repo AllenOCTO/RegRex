@@ -16,6 +16,29 @@
 
 ## Install
 
+### From GitHub into your own project
+
+In an existing uv project, add the development version from GitHub with notebook support:
+
+```bash
+uv add "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@dev"
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks
+```
+
+For a new analysis project, first run `uv init my-analysis` and `cd my-analysis`.
+For reproducible work, replace `dev` in the GitHub URL with a full commit SHA.
+
+The equivalent pip installation into an activated environment is:
+
+```bash
+pip install "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@dev"
+regrex-tutorials --output-dir tutorials/notebooks
+jupyter lab tutorials/notebooks
+```
+
+### From a source checkout
+
 ```bash
 # Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -26,6 +49,33 @@ git clone git@github.com:AllenOCTO/RegRex.git
 cd RegRex
 uv sync
 ```
+
+For notebooks in a checkout:
+
+```bash
+uv sync --extra notebooks
+uv run regrex-tutorials --output-dir tutorials/notebooks
+uv run jupyter lab tutorials/notebooks
+```
+
+### Exporting tutorial notebooks
+
+`regrex-tutorials` converts the tutorial sources bundled with the installed version
+into editable `.ipynb` files. It works outside a source checkout and requires no
+network access or GPU to export. Installation itself does not create notebooks.
+
+The default destination is `tutorials/notebooks/`, relative to your current
+directory. Set `--output-dir` to any writable directory. Existing tutorial files
+are refused before export starts; choose a different directory to keep your edits,
+or pass `--overwrite` to explicitly discard them. Unrelated files are never deleted.
+
+Export does **not** execute code, download models or data, start training, or upload
+anything. Notebooks retain their CPU/GPU requirements and warnings about unavailable
+data or manual external actions. Read each tutorial's prerequisites before running.
+The AlphaGenome lentiMPRA tutorial also requires a writable RegRex checkout for its
+data-preparation script; export and run that notebook inside the checkout.
+Generated notebooks are ignored by Git in the RegRex checkout; add `*.ipynb` to
+your own project's `.gitignore` if you want the same behavior there.
 
 !!! tip "Prefer a container?"
     A general-purpose GPU Docker image is provided at the project root — see [Docker](../infrastructure/docker.md).
@@ -141,6 +191,9 @@ defaults available automatically.
 ## Dependency groups
 
 Dependencies are organized into groups so you only install what you need:
+
+The `notebooks` **extra** above works with GitHub package installs.
+The groups below are for working inside a source checkout; they are not pip extras.
 
 | Group | Command | What it adds |
 |-------|---------|-------------|

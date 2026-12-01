@@ -50,7 +50,7 @@ htmlcov/
 # Jupyter
 .ipynb_checkpoints/
 *.ipynb_checkpoints/
-/tutorials/*.ipynb
+*.ipynb
 /docs/generated/tutorials/
 
 # IDEs
