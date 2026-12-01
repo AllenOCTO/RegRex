@@ -89,13 +89,19 @@ def test_load_manifest_rejects_non_string_environment_values(tmp_path: Path) -> 
         tutorial_docs.load_manifest(manifest)
 
 
-def test_prepare_tutorials_adds_source_status_and_hash(tmp_path: Path) -> None:
+def test_prepare_tutorials_reports_source_only_pages_outside_the_notebook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     manifest = _write_tutorial(tmp_path)
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
 
     [output] = tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated")
 
     notebook = nbformat.read(output, as_version=4)
-    assert "has not been executed" in notebook.cells[0].source
+    assert notebook.cells[0].source == "# Example"
+    assert "Tutorial example has no executed outputs: Needs CPU execution" in caplog.text
+    assert "| `example` | cpu | Needs CPU execution |" in summary.read_text()
     assert notebook.metadata["regrex_tutorial"]["source"] == "example.py"
     assert len(notebook.metadata["regrex_tutorial"]["source_sha256"]) == 64
     assert notebook.metadata["regrex_tutorial"]["environment"] == {}
@@ -110,8 +116,8 @@ def test_prepare_tutorials_preserves_mkdocs_relative_links(tmp_path: Path) -> No
     [output] = tutorial_docs.prepare_tutorials(manifest, tmp_path / "generated")
 
     notebook = nbformat.read(output, as_version=4)
-    assert "[Guide](../../../guides/training/)" in notebook.cells[1].source
-    assert "[Tutorial](../example/)" in notebook.cells[1].source
+    assert "[Guide](../../../guides/training/)" in notebook.cells[0].source
+    assert "[Tutorial](../example/)" in notebook.cells[0].source
 
 
 @pytest.mark.slow

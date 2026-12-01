@@ -32,15 +32,6 @@ FIGURE_MIME_TYPES = {
 }
 
 
-def _status_cell(spec: TutorialSpec) -> nbformat.NotebookNode:
-    if spec.execution in {"blocked", "manual"}:
-        detail = spec.reason
-    else:
-        detail = f"Requires {spec.execution.upper()} execution; review the prerequisites before running."
-    text = f"> **Tutorial execution status:** This notebook has not been executed. {detail}"
-    return nbformat.v4.new_markdown_cell(text)
-
-
 def _validate_executed_notebook(spec: TutorialSpec, notebook_path: Path) -> nbformat.NotebookNode:
     notebook = nbformat.read(notebook_path, as_version=4)
     metadata = notebook.metadata.get(GENERATED_METADATA_KEY, {})
@@ -98,19 +89,39 @@ def prepare_tutorials(manifest_path: Path, output_dir: Path, executed_dir: Path 
             stale_path.unlink()
 
     outputs: list[Path] = []
+    source_only: list[TutorialSpec] = []
     for spec in specs:
         executed_path = executed_dir / f"{spec.name}.ipynb" if executed_dir else None
         if executed_path and executed_path.is_file():
             notebook = _validate_executed_notebook(spec, executed_path)
         else:
             notebook = _source_notebook(spec)
-            notebook.cells.insert(0, _status_cell(spec))
+            source_only.append(spec)
 
         output_path = output_dir / f"{spec.name}.ipynb"
         nbformat.write(notebook, output_path)
         outputs.append(output_path)
         logger.info("Prepared tutorial %s", spec.name)
+    _report_source_only(source_only)
     return outputs
+
+
+def _report_source_only(specs: list[TutorialSpec]) -> None:
+    """Warn about pages built without outputs and list them in the GitHub step summary."""
+    if not specs:
+        return
+    rows = []
+    for spec in specs:
+        reason = spec.reason or f"Needs {spec.execution.upper()} execution"
+        logger.warning("Tutorial %s has no executed outputs: %s", spec.name, reason)
+        rows.append(f"| `{spec.name}` | {spec.execution} | {reason} |")
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary_path:
+        with Path(summary_path).open("a", encoding="utf-8") as summary:
+            summary.write(
+                f"### {len(specs)} tutorial pages built without outputs\n\n"
+                "| Tutorial | Execution | Reason |\n| --- | --- | --- |\n" + "\n".join(rows) + "\n"
+            )
 
 
 def execute_tutorials(
