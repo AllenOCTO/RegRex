@@ -167,7 +167,8 @@ def _load_sequence(
         if the region was recentered to fit the model input length. Both tensors are
         ``(1, input_length)``. A FASTA window inside the chromosome is real genome
         throughout, so its mask is all content. A window that overhangs a chromosome end is
-        not shifted: the missing flank is padding, marked as fill in the mask. A pre-encoded
+        not shifted: the missing flank is padding, marked as fill in the mask, and the target and
+        PhyloP tracks read over the same window count it as zero signal. A pre-encoded
         sequence keeps the mask its container recorded.
 
     Raises:

@@ -14,6 +14,10 @@ import pyBigWig
 import pyranges as pr
 
 from regrex.data.preparation.bigwig_signal import bigwig_bins_intervals
+from regrex.utils.crop_geometry import clip_window_to_chromosome
+from regrex.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 
 def load_genes_from_gtf(gtf_file: str, chrom: str, start: int, end: int) -> list:
@@ -147,16 +151,24 @@ def load_enhancers_from_tsv(tsv_file: str, chrom: str, start: int, end: int, cel
 def extract_bigwig_values(bigwig_file: str, chrom: str, start: int, end: int, n_bins: int, bin_size: int) -> np.ndarray:
     """Extract binned values from a BigWig file.
 
+    A window that overhangs a chromosome end is not shifted: the signal is read from the part
+    inside the chromosome and binned in the window's own coordinate frame, with the bases
+    beyond the end counted as zero, like any base the file does not cover.
+
     Args:
         bigwig_file: Path to BigWig file
         chrom: Chromosome name
-        start: Start position (0-based)
-        end: End position (0-based, exclusive)
+        start: Start position (0-based); negative when the window starts before the chromosome
+        end: End position (0-based, exclusive); may exceed the chromosome length
         n_bins: Number of bins
         bin_size: Size of each bin in bp
 
     Returns:
         Array of shape (n_bins,) with binned values
+
+    Raises:
+        ValueError: The window lies entirely outside the chromosome, or an overhanging window
+            is not `n_bins * bin_size` long.
 
     Examples:
         >>> values = extract_bigwig_values("track.bw", "chr1", 1000000, 1001280, 10, 128)
@@ -165,12 +177,53 @@ def extract_bigwig_values(bigwig_file: str, chrom: str, start: int, end: int, n_
     """
     bw = pyBigWig.open(str(bigwig_file))
     try:
+        chroms = bw.chroms()
+        alt = chrom[3:] if chrom.startswith("chr") else f"chr{chrom}"
+        chrom_length = chroms.get(chrom, chroms.get(alt))
+        if chrom_length is not None and start < end and (start < 0 or end > chrom_length):
+            return _overhanging_bigwig_values(bw, chrom, start, end, n_bins, bin_size, chrom_length, chroms)
         values = bigwig_bins_intervals(
-            bw=bw, chrom=chrom, start=start, end=end, T=n_bins, agg_name="mean", require_chrom=False
+            bw=bw, chrom=chrom, start=start, end=end, T=n_bins, agg_name="mean", require_chrom=False, chroms=chroms
         )
         return values
     finally:
         bw.close()
+
+
+def _overhanging_bigwig_values(
+    bw: pyBigWig.pyBigWig,
+    chrom: str,
+    start: int,
+    end: int,
+    n_bins: int,
+    bin_size: int,
+    chrom_length: int,
+    chroms: dict[str, int],
+) -> np.ndarray:
+    """Mean signal per bin of a window `[start, end)` that overhangs a chromosome end.
+
+    The part inside the chromosome is read per base and placed at its offset in the window,
+    so a bin that straddles the end averages its real bases with zeros over the full bin width.
+    """
+    if end - start != n_bins * bin_size:
+        msg = f"Window {chrom}:{start}-{end} is {end - start} bp, not n_bins * bin_size = {n_bins * bin_size} bp."
+        logger.error(msg)
+        raise ValueError(msg)
+    try:
+        clipped_start, clipped_end, left_pad, _ = clip_window_to_chromosome(start, end, chrom_length)
+    except ValueError as exc:
+        msg = (
+            f"Window {chrom}:{start}-{end} lies outside the chromosome: {chrom} is {chrom_length} bp in the bigWig. "
+            f"Choose coordinates between 0 and {chrom_length}."
+        )
+        logger.error(msg)
+        raise ValueError(msg) from exc
+    clipped_length = clipped_end - clipped_start
+    per_base = np.zeros(end - start, dtype=np.float32)
+    per_base[left_pad : left_pad + clipped_length] = bigwig_bins_intervals(
+        bw=bw, chrom=chrom, start=clipped_start, end=clipped_end, T=clipped_length, agg_name="mean", chroms=chroms
+    )
+    return per_base.reshape(n_bins, bin_size).mean(axis=1)
 
 
 def extract_cell_type_from_bigwig(bigwig_path: str) -> str:

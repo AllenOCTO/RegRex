@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 import torch
@@ -1496,6 +1497,100 @@ class TestRunGenomicRegion:
             _load_sequence(
                 OmegaConf.create({"fasta_file": str(fasta)}), "chr1", 200, 200 + SEQ_LEN, conv_model, empty, 0, "cpu"
             )
+
+    def test_genomic_region_overhanging_window_loads_target_and_phylop_signal(
+        self, conv_model, tmp_path: Path, monkeypatch
+    ):
+        """Regression: a window past a chromosome end must still read its target and PhyloP tracks.
+
+        The signal is binned in the unshifted window's frame, with zeros beyond the chromosome.
+        """
+        import pyBigWig
+        from omegaconf import OmegaConf
+
+        import regrex.interpretation as interpretation
+
+        chrom_length = 100
+        fasta_path = tmp_path / "ref.fa"
+        fasta_path.write_text(">chr1\n" + ("ACGT" * 25)[:chrom_length] + "\n")
+
+        def write_bigwig(name: str, values: list[float]) -> Path:
+            path = tmp_path / name
+            bw = pyBigWig.open(str(path), "w")
+            bw.addHeader([("chr1", chrom_length)])
+            bw.addEntries("chr1", 0, values=values, span=1, step=1)
+            bw.close()
+            return path
+
+        target_signal = [float(i + 1) for i in range(chrom_length)]
+        phylop_signal = [float(i % 7) for i in range(chrom_length)]
+        target_bw = write_bigwig("target.bw", target_signal)
+        phylop_bw = write_bigwig("phylop.bw", phylop_signal)
+
+        plotted: dict = {}
+        plot = interpretation.plot_genomic_region
+
+        def recording_plot(**kwargs):
+            plotted.update(kwargs)
+            return plot(**kwargs)
+
+        monkeypatch.setattr(interpretation, "plot_genomic_region", recording_plot)
+
+        cfg = OmegaConf.create(
+            {
+                "species": None,
+                "model": {"bin_size": conv_model.bin_size},
+                "data": {"file_path": None, "separator": "\t", "max_sequences": None},
+                "method": {
+                    "name": "genomic_region",
+                    "n_regions": 1,
+                    "target_track": 0,
+                    "compute_attributions": False,
+                    "n_shuffles": 2,
+                    "random_state": 42,
+                    "chromosome_column": "chromosome",
+                    "start_column": "start",
+                    "end_column": "end",
+                    "chromosome": "chr1",
+                    "start": 66,  # 34 bp interval, recentred to the window [51, 115): 15 bp past the end
+                    "end": chrom_length,
+                    "fasta_file": str(fasta_path),
+                    "bigwig_file": str(target_bw),
+                    "cell_type_name": "test",
+                    "gtf_file": None,
+                    "enhancer_file": None,
+                    "phylop_file": str(phylop_bw),
+                    "visualization": {
+                        "output_file": "genomic_region_plot.png",
+                        "dpi": 100,
+                        "figsize_width": 10,
+                        "figsize_per_track": 1.5,
+                        "show_target": True,
+                        "show_prediction": True,
+                        "show_attribution": False,
+                        "show_genes": False,
+                        "show_phylop": True,
+                        "show_enhancers": False,
+                        "gene_track": {"show_gene_names": True, "font_size": 8, "max_gene_name_length": 20},
+                        "attribution_track": {"plot_type": "line", "color": "purple"},
+                    },
+                },
+            }
+        )
+
+        run_genomic_region(conv_model, _load_seq_data(cfg, conv_model), cfg, tmp_path)
+
+        assert (plotted["start"], plotted["end"]) == (51, 51 + SEQ_LEN), "the window must not shift"
+        bin_size = conv_model.bin_size
+
+        def expected(signal: list[float]) -> np.ndarray:
+            per_base = np.zeros(SEQ_LEN, dtype=np.float32)
+            per_base[: chrom_length - 51] = signal[51:]
+            return per_base.reshape(-1, bin_size).mean(axis=1)
+
+        np.testing.assert_allclose(plotted["targets_full"], expected(target_signal))
+        np.testing.assert_allclose(plotted["phylop_scores"], expected(phylop_signal))
+        assert (tmp_path / "genomic_region_plot.png").exists()
 
     def test_genomic_region_auto_centres_oversized_region(self, conv_model, tmp_path: Path):
         """Regression: a TSV region larger than input_length should be auto-centred, not error."""
