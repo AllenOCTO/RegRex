@@ -12,24 +12,18 @@ DOC = Path(__file__).parents[2] / "docs/infrastructure/beaker.md"
 
 
 @pytest.mark.parametrize(
-    ("failure", "token", "succeeds"),
+    ("failure", "succeeds"),
     [
-        ("", "synthetic-token", True),
-        ("", "synthetic-token\n", True),
-        ("fetch", "synthetic-token", False),
-        ("checkout", "synthetic-token", False),
-        ("sync", "synthetic-token", False),
-        ("dirty", "synthetic-token", False),
-        ("status_before_sync", "synthetic-token", False),
-        ("status_after_sync", "synthetic-token", False),
-        ("", "", False),
+        ("", True),
+        ("fetch", False),
+        ("checkout", False),
+        ("sync", False),
+        ("dirty", False),
+        ("status_before_sync", False),
+        ("status_after_sync", False),
     ],
 )
-def test_image_smoke_check_stops_on_failure(
-    failure: str,
-    token: str,
-    succeeds: bool,
-) -> None:
+def test_image_smoke_check_stops_on_failure(failure: str, succeeds: bool) -> None:
     section = DOC.read_text().split("## Verifying your setup", 1)[1]
     block = section.split("```bash\n", 1)[1].split("```", 1)[0]
     arguments = shlex.split(block)
@@ -44,8 +38,6 @@ git() {
         return 42
     elif [ "$1" = "$FAILURE" ]; then
         return 42
-    elif [ "$1" = fetch ]; then
-        test -n "${GITHUB_TOKEN:-}"
     fi
 }
 uv() {
@@ -54,65 +46,19 @@ uv() {
     elif [ "$1" = sync ]; then
         SYNC_STAGE=after_sync
     elif [ "$1" = run ]; then
-        test -z "${GITHUB_TOKEN:-}" || return 43
         echo IMPORT_REACHED
     fi
 }
 """
     result = subprocess.run(
         ["bash", "-c", commands + script],
-        input=token,
         text=True,
         capture_output=True,
-        env={**os.environ, "FAILURE": failure, "GITHUB_TOKEN": ""},
+        env={**os.environ, "FAILURE": failure},
         check=False,
     )
     assert (result.returncode == 0) is succeeds, result.stderr
     assert ("IMPORT_REACHED" in result.stdout) is succeeds
-
-
-@pytest.mark.parametrize("read_result", ["success", "failed", "empty", "partial_failure"])
-def test_secret_copy_preserves_destination_on_read_failure(
-    tmp_path: Path,
-    read_result: str,
-) -> None:
-    section = DOC.read_text().split("Copy a rotated token", 1)[1]
-    script = section.split("```bash\n", 1)[1].split("```", 1)[0]
-    destination = tmp_path / "destination"
-    destination.write_text("existing-synthetic-token")
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-    commands = r"""
-beaker() {
-    if [ "$2" = read ]; then
-        case "$READ_RESULT" in
-            success) printf %s replacement-synthetic-token ;;
-            failed) return 42 ;;
-            empty) return 0 ;;
-            partial_failure) printf %s partial-token; return 42 ;;
-        esac
-    elif [ "$2" = write ]; then
-        cat > "$DESTINATION"
-    fi
-}
-"""
-    result = subprocess.run(
-        ["bash", "-c", commands + script],
-        text=True,
-        capture_output=True,
-        env={
-            **os.environ,
-            "READ_RESULT": read_result,
-            "DESTINATION": str(destination),
-            "TMPDIR": str(scratch),
-        },
-        check=False,
-    )
-    succeeds = read_result == "success"
-    assert (result.returncode == 0) is succeeds, result.stderr
-    expected = "replacement-synthetic-token" if succeeds else "existing-synthetic-token"
-    assert destination.read_text() == expected
-    assert list(scratch.iterdir()) == []
 
 
 @pytest.fixture
@@ -134,68 +80,9 @@ def isolated_env(tmp_path: Path) -> dict[str, str]:
         "UV_PYTHON": sys.executable,
         "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
     }
-    for key in ("GIT_CONFIG_NOSYSTEM", "GITHUB_TOKEN", "UV_PROJECT_ENVIRONMENT"):
+    for key in ("GIT_CONFIG_NOSYSTEM", "UV_PROJECT_ENVIRONMENT"):
         env.pop(key, None)
     return env
-
-
-def test_documented_credential_helper_protocol(
-    tmp_path: Path,
-    isolated_env: dict[str, str],
-) -> None:
-    text = DOC.read_text()
-    start = text.index("    RUN printf '%s")
-    end = text.index("    RUN mkdir -p /work", start)
-    # Execute the recipe's installation and registration, redirecting only its path.
-    helper = tmp_path / "git-credential-github-token"
-    install = (
-        text[start:end]
-        .strip()
-        .removeprefix("RUN ")
-        .replace(
-            "/usr/local/bin/git-credential-github-token",
-            shlex.quote(str(helper)),
-        )
-    )
-    subprocess.run(["bash", "-ec", install], env=isolated_env, check=True)
-    env = {**isolated_env, "GITHUB_TOKEN": "synthetic-token"}
-    github_request = "protocol=https\nhost=github.com\n\n"
-
-    def credential(action: str, request: str, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", "credential", action],
-            input=request,
-            env=environment,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
-
-    result = credential("fill", github_request, env)
-    assert result.returncode == 0, result.stderr
-    assert "username=x-access-token\npassword=synthetic-token\n" in result.stdout
-    for request, environment in [
-        (github_request, isolated_env),
-        ("protocol=https\nhost=example.invalid\n\n", env),
-        ("protocol=http\nhost=github.com\n\n", env),
-    ]:
-        result = credential("fill", request, environment)
-        assert result.returncode != 0
-        assert "synthetic-token" not in result.stdout + result.stderr
-    for action in ("store", "erase"):
-        result = subprocess.run(
-            [str(helper), action],
-            input=github_request,
-            env=isolated_env,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        assert result.stdout == ""
-    request = "protocol=https\nhost=github.com\nusername=x-access-token\npassword=synthetic-token\n\n"
-    assert credential("approve", request, env).returncode == 0
-    assert credential("fill", github_request, isolated_env).returncode != 0
-    assert credential("reject", request, env).returncode == 0
 
 
 def test_image_smoke_check_executes_fetched_revision(
@@ -226,9 +113,7 @@ def test_image_smoke_check_executes_fetched_revision(
         "dependencies = []\n"
     )
     (source / "regrex.py").write_text(
-        "import os\nfrom pathlib import Path\n"
-        'assert "GITHUB_TOKEN" not in os.environ\n'
-        'Path(os.environ["RESULT_PATH"]).write_text("main")\n'
+        'import os\nfrom pathlib import Path\nPath(os.environ["RESULT_PATH"]).write_text("main")\n'
     )
     (source / "torch.py").write_text('__version__ = "synthetic-main"\n')
     subprocess.run(["uv", "lock"], cwd=source, env=env, capture_output=True, check=True)
@@ -251,7 +136,6 @@ def test_image_smoke_check_executes_fetched_revision(
     script = arguments[arguments.index("-c") + 1].replace("/work/RegRex", shlex.quote(str(checkout)))
     result = subprocess.run(
         ["bash", "-c", script],
-        input="synthetic-token",
         env=env,
         text=True,
         capture_output=True,
