@@ -2,8 +2,8 @@
 #
 # Infrastructure-agnostic: build it from a checkout of this repo and run it
 # anywhere Docker and an NVIDIA runtime are available. It is NOT tied to any
-# specific compute platform -- for the OCTO/Beaker images (private-repo clone;
-# no credential stored in the image) see docs/infrastructure/beaker.md.
+# specific compute platform -- for the OCTO/Beaker images see
+# docs/infrastructure/beaker.md.
 #
 # Build:
 #   docker build -t regrex:latest .

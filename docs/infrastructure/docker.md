@@ -7,8 +7,8 @@ cloud VM.
 
 !!! info "Which image do I want?"
     This image is platform-independent and needs no credentials to build. For the
-    OCTO/Beaker images (internal base image, temporary build and runtime
-    GitHub authentication), see [Beaker](beaker.md).
+    OCTO/Beaker images (internal base image, repo cloned from GitHub), see
+    [Beaker](beaker.md).
 
 ## Prerequisites
 
