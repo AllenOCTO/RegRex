@@ -23,7 +23,7 @@ A modular framework for regulatory genomics: train and evaluate sequence-to-func
 Requires [uv](https://docs.astral.sh/uv/). Install with `curl -LsSf https://astral.sh/uv/install.sh | sh`.
 
 ```bash
-git clone git@github.com:AllenOCTO/RegRex.git
+git clone https://github.com/AllenOCTO/RegRex.git
 cd RegRex
 uv sync
 ```
@@ -33,6 +33,11 @@ To open editable tutorial notebooks:
 ```bash
 uv sync --extra notebooks
 uv run regrex-tutorials --output-dir tutorials/notebooks
+```
+
+You can then open the exported notebooks in VS Code or launch them with Jupyter Lab:
+
+```bash
 uv run jupyter lab tutorials/notebooks
 ```
 
