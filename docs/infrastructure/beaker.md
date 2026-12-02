@@ -21,7 +21,7 @@ We maintain three Docker images, all built on `ai1-fab/cuda12.8-dev-ubuntu22.04-
 | `rr-experiment-flash-attn` | Experiments with flash-attn | Yes (`rr-experiment` plus `flash-attn`) | Borzoi runs with `use_flash_attention=true` |
 
 !!! note
-    `rr-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `rr-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`. The image contains no GitHub credential; inject `RR_GITHUB_TOKEN` into a task as `GITHUB_TOKEN` when fetching another commit.
+    `rr-session` is intentionally minimal — install your Python environment via `uv sync` inside the container and keep it persistent across sessions in your home directory. `rr-experiment` ships with the repo and dependencies pre-installed at `/work/RegRex`. The repository is public, so tasks fetch other commits without a GitHub credential.
 
 **Default configuration:**
 
@@ -87,9 +87,8 @@ image = "kasia/rr-experiment"
 clusters = ["ai1/octo.ai-aws-g6e"]
 ```
 
-**3. Wire up secrets** (must be pre-created in your Beaker workspace):
-
-To create a secret, run:
+**3. Wire up the W&B secret** (must be pre-created in your Beaker workspace). Secrets
+are per workspace, so write it to each workspace you submit to:
 
 ```bash
 # save your WandB API key in a text file, then:
@@ -98,24 +97,6 @@ beaker secret write <SECRET_NAME> --workspace <WORKSPACE_NAME> < wandb_key.txt
 
 ```python
 wandb_secret = BeakerEnvVar(name="WANDB_API_KEY", secret="<WANDB_SECRET_NAME>")
-github_secret = BeakerEnvVar(name="GITHUB_TOKEN", secret="RR_GITHUB_TOKEN")
-```
-
-Copy a rotated token between workspaces through a private temporary file. Require
-a successful, non-empty read before invoking the destination writer, so a failed
-read cannot replace the existing secret. Pass the token through standard input,
-not as a command argument:
-
-```bash
-(
-  set -euo pipefail
-  umask 077
-  token_file=$(mktemp)
-  trap 'rm -f "$token_file"' EXIT
-  beaker secret read RR_GITHUB_TOKEN --workspace SOURCE_WORKSPACE > "$token_file"
-  test -s "$token_file"
-  beaker secret write RR_GITHUB_TOKEN --workspace DESTINATION_WORKSPACE < "$token_file"
-)
 ```
 
 **4. Write the setup script** that runs before your command. Replace `COMMIT_SHA`
@@ -130,7 +111,6 @@ export HYDRA_FULL_ERROR=1
 export HYDRA_OUTPUT_DIR=/output
 
 git fetch origin dev
-unset GITHUB_TOKEN
 git checkout --detach COMMIT_SHA
 uv sync --frozen
 
@@ -138,7 +118,7 @@ echo "Commit: $(git rev-parse HEAD)"
 """
 ```
 
-After the authenticated fetch, use ordinary Git checkout commands:
+After the fetch, use ordinary Git checkout commands:
 
 ```bash
 # Reproducible experiment: run one exact revision.
@@ -165,7 +145,7 @@ task = BeakerTaskSpec.new(
     priority=BeakerJobPriority.normal,
     command=["bash", "-c"],
     arguments=[setup_script + command],
-    env_vars=[wandb_secret, github_secret],
+    env_vars=[wandb_secret],
     resources={"gpuCount": 1},
     result_path="/output",
     preemptible=False,
@@ -252,7 +232,7 @@ uv run --with 'beaker-py>=2.6,<3' python scripts/submit_beaker_workload.py gpu-t
     beaker workspace set-budget <WORKSPACE_NAME> <BUDGET_NAME>
     ```
 
-Both images are built from the Dockerfiles embedded below. Because they are OCTO-specific, they are kept here rather than in the repository — copy each block into a local `Dockerfile.session` / `Dockerfile.experiment` to build.
+The images are built from the Dockerfiles embedded below. Because they are OCTO-specific, they are kept here rather than in the repository — copy each block into a local `Dockerfile.session` / `Dockerfile.experiment` to build.
 
 First, pull the base CUDA image:
 
@@ -311,10 +291,8 @@ beaker image create \
 
 **Experiment image (`rr-experiment`):**
 
-The experiment image uses a [BuildKit secret](https://docs.docker.com/build/building/secrets/) to clone the private repository. It
-contains a credential helper that reads `GITHUB_TOKEN` from the environment, but
-contains no token. The clone URL and Git configuration remain credential free;
-tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
+The experiment image clones the public repository's `main` branch over HTTPS; neither
+the build nor the image needs a GitHub credential.
 
 ??? note "Dockerfile.experiment"
     ```dockerfile
@@ -341,22 +319,8 @@ tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
     RUN ln -fs /usr/share/zoneinfo/$TZ /etc/localtime && \
       dpkg-reconfigure --frontend noninteractive tzdata
 
-    RUN printf '%s\n' \
-          '#!/bin/sh' \
-          'if [ "$1" = get ]; then' \
-          '  : "${GITHUB_TOKEN:?GITHUB_TOKEN is required for GitHub access}"' \
-          '  printf "%s\n" username=x-access-token "password=$GITHUB_TOKEN"' \
-          'fi' \
-          > /usr/local/bin/git-credential-github-token && \
-        chmod 0755 /usr/local/bin/git-credential-github-token && \
-        git config --system credential.https://github.com.helper \
-          /usr/local/bin/git-credential-github-token
-
-    RUN mkdir -p /work
-
-    RUN --mount=type=secret,id=github_token \
-      GITHUB_TOKEN="$(cat /run/secrets/github_token)" \
-        git clone https://github.com/AllenOCTO/RegRex.git /work/RegRex
+    RUN mkdir -p /work && \
+      git clone https://github.com/AllenOCTO/RegRex.git /work/RegRex
 
     RUN cd /work/RegRex && \
       uv sync --frozen && \
@@ -370,11 +334,11 @@ tasks inject `RR_GITHUB_TOKEN` as `GITHUB_TOKEN` when they fetch at runtime.
     is pristine, so it is better to find out at build time than when a job's
     `git checkout` aborts halfway through a run.
 
+The clone is cached with its layer, so pass `--no-cache` to pick up the current `main`:
+
 ```bash
-beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
-  docker build -f Dockerfile.experiment \
-    --secret id=github_token,src=/dev/stdin \
-    --tag rr-experiment-candidate:cuda12.8-dev-ubuntu22.04-notorch .
+docker build -f Dockerfile.experiment --no-cache \
+  --tag rr-experiment-candidate:cuda12.8-dev-ubuntu22.04-notorch .
 
 beaker image create \
   --name rr-experiment-candidate \
@@ -393,22 +357,6 @@ beaker image rename <USERNAME>/rr-experiment-candidate rr-experiment
 # Run a real workload with the promoted image before this step.
 beaker image delete <USERNAME>/rr-experiment-legacy-<YYYYMMDD>
 ```
-
-For the first migration from an image with an embedded PAT, test the rollback
-startup before promotion. Run the legacy image at its installed revision: omit
-`git fetch`, `git checkout`, and `uv sync` from the setup script, and launch the
-workload with `uv run --no-sync` so its existing environment is used. Record
-`git rev-parse HEAD` and keep the embedded PAT revoked. Injecting `GITHUB_TOKEN`
-does not enable private fetches in that image because its credential helper does
-not read the environment. If rollback needs another revision or dependencies,
-prepare and test a known-good revision with the new credential-free image recipe
-instead.
-
-!!! warning
-    Rebuilding does not remove credentials from existing images or build caches.
-    When migrating from an image with an embedded PAT, replace it with a new
-    read-only token in `RR_GITHUB_TOKEN` and revoke the embedded token. A legacy
-    image retained for rollback must not retain a usable credential.
 
 ### Flash-attn experiment image
 
@@ -501,7 +449,6 @@ export HYDRA_FULL_ERROR=1
 export HYDRA_OUTPUT_DIR=/output
 
 git fetch origin dev
-unset GITHUB_TOKEN
 git checkout --detach COMMIT_SHA
 uv sync --frozen --inexact --extra flash-attn
 
@@ -539,17 +486,12 @@ Walk through [Compose and submit, step by step](#compose-and-submit-step-by-step
 After rebuilding an image and before pushing it to Beaker, check that the working tree stays pristine across a branch switch — an experiment image is only useful if jobs can `git checkout` the branch they are meant to run:
 
 ```bash
-beaker secret read RR_GITHUB_TOKEN --workspace <WORKSPACE_NAME> | \
-  docker run --rm -i --entrypoint /bin/bash <IMAGE_TAG> -c '
+docker run --rm --entrypoint /bin/bash <IMAGE_TAG> -c '
   set -euo pipefail
-  GITHUB_TOKEN="$(cat)"
-  : "${GITHUB_TOKEN:?No GitHub token received on standard input}"
-  export GITHUB_TOKEN
   cd /work/RegRex
   worktree_status=$(git status --porcelain)
   test -z "$worktree_status"
   git fetch origin dev
-  unset GITHUB_TOKEN
   git checkout -B dev origin/dev
   uv sync --frozen
   worktree_status=$(git status --porcelain)

@@ -5,7 +5,7 @@
     curl -LsSf https://astral.sh/uv/install.sh | sh
     git clone https://github.com/AllenOCTO/RegRex.git
     cd RegRex
-    uv sync
+    uv sync --extra notebooks
     ```
 
 ## Prerequisites
@@ -23,8 +23,9 @@ In an existing uv project, add the latest release from GitHub with notebook supp
 ```bash
 uv add "regrex-bio[notebooks] @ git+https://github.com/AllenOCTO/RegRex.git@main"
 uv run regrex-tutorials --output-dir tutorials/notebooks
-uv run jupyter lab tutorials/notebooks
 ```
+
+You can either run tutorials in VS Code, or launch them with Jupyter Lab: `uv run jupyter lab tutorials/notebooks`.
 
 For a new analysis project, first run `uv init my-analysis` and `cd my-analysis`.
 For reproducible work, replace `main` in the GitHub URL with a release tag or a full commit SHA.
@@ -55,6 +56,11 @@ For notebooks in a checkout:
 ```bash
 uv sync --extra notebooks
 uv run regrex-tutorials --output-dir tutorials/notebooks
+```
+
+To launch the notebooks with Jupyter Lab, run:
+
+```bash
 uv run jupyter lab tutorials/notebooks
 ```
 
