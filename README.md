@@ -62,7 +62,7 @@ model = load_model("enformer-pretrained")
 |---|---|---|
 | `enformer-pretrained` | Enformer | Pretrained from [DeepMind](https://doi.org/10.1038/s41592-021-01252-x), 5313 human + 1643 mouse tracks |
 | `borzoi-pretrained` | Borzoi | Pretrained replicate 0 from [Calico](https://doi.org/10.1038/s41588-024-02053-6), 7611 human tracks (no trained mouse head) |
-| `alphagenome-pretrained` | AlphaGenome | Pretrained from [DeepMind](https://doi.org/10.1038/s41586-025-09956-y), all-folds weights ported to PyTorch |
+| `alphagenome-pretrained` | AlphaGenome | Pretrained from [Google DeepMind (Avsec et al., 2026)](https://doi.org/10.1038/s41586-025-10014-0), 5930 human + 1128 mouse tracks across 11 modalities; all-folds [weights](https://huggingface.co/gtca/alphagenome_pytorch) converted by the [genomicsxai PyTorch port](https://github.com/genomicsxai/alphagenome-pytorch) |
 | `BG-human-enformer` | Enformer | Retrained on human Basal Ganglia data (🔒 private) |
 | `BG-human-dilatedCNN` | DilatedCNN | Trained on human Basal Ganglia data ([paper](https://doi.org/10.64898/2025.12.15.694496)) |
 | `BG-macaque-dilatedCNN` | DilatedCNN | Trained on macaque Basal Ganglia data ([paper](https://doi.org/10.64898/2025.12.15.694496)) |
