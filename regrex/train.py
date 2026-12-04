@@ -140,6 +140,39 @@ class FitOutcome:
     metadata: RunMetadata  # the run metadata block every written checkpoint carries
 
 
+def _preserves_data_targets(checkpoint_target_names: Any, data_target_names: Any) -> bool:
+    """Return whether checkpoint targets keep the data's ordered targets for every training species."""
+    if isinstance(data_target_names, Mapping):
+        return isinstance(checkpoint_target_names, Mapping) and all(
+            checkpoint_target_names.get(species) == list(names) for species, names in data_target_names.items()
+        )
+    return checkpoint_target_names == list(data_target_names)
+
+
+def _warm_started_resume_hparams(ckpt_path: str | Path, species: Any, data_target_names: Any) -> dict | None:
+    """Return a resume checkpoint's hyper-parameters when it came from a warm start with extra species heads.
+
+    A warm start keeps every species head of its source checkpoint while training on a subset, so the saved
+    ``target_names`` cover more species than the saved (training) ``species``. Resuming must rebuild that
+    architecture rather than one sized to the data. Any other checkpoint returns ``None`` and is restored
+    (and validated) as usual.
+    """
+    run_species = [species] if isinstance(species, str) else list(species)
+    saved = torch.load(ckpt_path, map_location="cpu", weights_only=False, mmap=True).get("hyper_parameters", {})
+    saved_names = saved.get("target_names")
+    if (
+        list(saved.get("species") or []) != run_species
+        or not isinstance(saved_names, Mapping)
+        or set(saved_names) <= set(run_species)
+        or not saved.get("model_config")
+        or "_target_" not in saved["model_config"]
+    ):
+        return None
+    if not _preserves_data_targets(saved_names, data_target_names):
+        return None
+    return saved
+
+
 def fit(
     cfg: DictConfig,
     *,
@@ -278,13 +311,7 @@ def fit(
                 raise ValueError(msg)
             network = source.model
             checkpoint_target_names = network.target_names
-            if isinstance(data_target_names, Mapping):
-                matches_data = isinstance(checkpoint_target_names, Mapping) and all(
-                    checkpoint_target_names.get(species) == list(names) for species, names in data_target_names.items()
-                )
-            else:
-                matches_data = checkpoint_target_names == list(data_target_names)
-            if not matches_data:
+            if not _preserves_data_targets(checkpoint_target_names, data_target_names):
                 msg = "Warm-start checkpoint must preserve the data's ordered targets for every training species."
                 logger.error(msg)
                 raise ValueError(msg)
@@ -292,6 +319,13 @@ def fit(
             cfg = DictConfig(OmegaConf.to_container(cfg, resolve=False))
             cfg.model = model_config
             del source
+        elif ckpt_path is not None and not is_finetuning and network is None:
+            saved = _warm_started_resume_hparams(ckpt_path, cfg.data.species, data_target_names)
+            if saved is not None:
+                model_config = saved["model_config"]
+                target_names = saved["target_names"]
+                cfg = DictConfig(OmegaConf.to_container(cfg, resolve=False))
+                cfg.model = model_config
 
         model = BaseLightningModule(
             mode=cfg.mode,
