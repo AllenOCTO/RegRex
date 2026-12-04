@@ -237,3 +237,46 @@ def test_warm_start_rejects_incompatible_model_weights(phase1, tmp_path, monkeyp
     cfg = _tiny_run(store, output, monkeypatch, species=["human"], extra=[f"+warm_start_from={checkpoint}"])
     with pytest.raises(RuntimeError, match=error):
         fit(cfg, run_dir=output)
+
+
+def test_resume_of_warm_started_run_keeps_unused_species_heads(phase1, tmp_path, monkeypatch):
+    store, first_path, expected = phase1
+    second_dir = tmp_path / "phase2"
+    extra = ["learning_rate=0.001", "trainer.max_epochs=3", "trainer.limit_train_batches=1"]
+    stopped = fit(
+        _tiny_run(
+            store,
+            second_dir,
+            monkeypatch,
+            species=["human"],
+            extra=[f"+warm_start_from={first_path}", "trainer.max_steps=1", *extra],
+        ),
+        run_dir=second_dir,
+    )
+    assert stopped.trainer.global_step == 1
+    stopped_path = Path(stopped.trainer.checkpoint_callback.last_model_path)
+
+    resumed_dir = tmp_path / "phase2_resumed"
+    cfg = _tiny_run(
+        store,
+        resumed_dir,
+        monkeypatch,
+        species=["human"],
+        extra=[f"+resume_from_checkpoint={stopped_path}", "trainer.max_steps=3", *extra],
+    )
+    resumed = fit(cfg, run_dir=resumed_dir)
+    assert resumed.trainer.global_step > stopped.trainer.global_step
+    assert resumed.module.model.target_names == TRACKS
+    parameters = dict(resumed.module.model.named_parameters())
+    mouse = [name for name in parameters if ".mouse." in name]
+    assert mouse
+    for name in mouse:
+        torch.testing.assert_close(parameters[name], expected[name], rtol=0, atol=0)
+
+
+def test_resume_rejects_dropping_a_trained_species(phase1, tmp_path, monkeypatch):
+    store, source, _ = phase1
+    output = tmp_path / "resumed"
+    cfg = _tiny_run(store, output, monkeypatch, species=["human"], extra=[f"+resume_from_checkpoint={source}"])
+    with pytest.raises(ValueError, match="target"):
+        fit(cfg, run_dir=output)
