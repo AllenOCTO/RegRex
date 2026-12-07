@@ -17,7 +17,7 @@ mode: ${data.mode}
 name: finetune_alphagenome_${mode}
 
 # 1. Pretrained AlphaGenome trunk: conf/checkpoint/alphagenome_all_folds.yaml
-#    Mouse data: finetuning.pretrained_model.organism_index=1
+#    Mouse data: finetuning.pretrained_model.organism=mouse
 # 2. New modality head: conf/head/alphagenome.yaml (modality/resolution must match 1.)
 # 3. Freezing: head only, from conf/training/finetune.yaml. For partial unfreezing, e.g.
 #    fine-tune embedders + head (transformer stays frozen):

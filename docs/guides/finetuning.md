@@ -109,7 +109,7 @@ Key `finetuning` options in `conf/config_finetune_alphagenome.yaml`:
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `finetuning.pretrained_model.filename` | Safetensors file to load | `model_all_folds.safetensors` |
-| `finetuning.pretrained_model.organism_index` | Organism the trunk runs as: `0` human, `1` mouse | `0` |
+| `finetuning.pretrained_model.organism` | Organism the trunk runs as: `human` or `mouse` | `human` |
 | `finetuning.pretrained_model.primary_modality` | Assay modality for head init | `atac` |
 | `finetuning.pretrained_model.primary_resolution` | Output resolution (1 or 128 bp) | `128` |
 | `finetuning.pretrained_model.prediction_space` | Wrapper output space; see [training](training.md#alphagenome) | `experimental` |
@@ -121,13 +121,13 @@ build the Zarr from the mm10 FASTA; `data.species` names the species stored in y
 
 ```bash
 uv run regrex-train --config-name config_finetune_alphagenome \
-    finetuning.pretrained_model.organism_index=1 \
+    finetuning.pretrained_model.organism=mouse \
     data.species=mouse \
     data.zarr_root=/path/to/mouse_data.zarr \
     name=finetuned_alphagenome_mouse
 ```
 
-The log line `AlphaGenomeWrapper loaded: ... organism_index=1` confirms the selection.
+The log line `AlphaGenomeWrapper loaded: ... organism=mouse` confirms the selection.
 
 If the run stops with CUDA out of memory, set `data.batch_size=1` (the config default is 2).
 

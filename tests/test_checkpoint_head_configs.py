@@ -106,15 +106,13 @@ def test_alphagenome_finetune_selects_the_organism_trunk() -> None:
     from hydra.errors import ConfigCompositionException
     from hydra.utils import instantiate
 
-    from regrex.models.alphagenome import ALPHAGENOME_ORGANISM_HUMAN, ALPHAGENOME_ORGANISM_MOUSE
-
     default = _compose("config_finetune_alphagenome")
-    assert default.finetuning.pretrained_model.organism_index == ALPHAGENOME_ORGANISM_HUMAN
+    assert default.finetuning.pretrained_model.organism == "human"
 
     cfg = _compose(
         "config_finetune_alphagenome",
         [
-            f"finetuning.pretrained_model.organism_index={ALPHAGENOME_ORGANISM_MOUSE}",
+            "finetuning.pretrained_model.organism=mouse",
             "finetuning.pretrained_model.model_name=/local/model_all_folds.safetensors",
         ],
     )
@@ -122,10 +120,10 @@ def test_alphagenome_finetune_selects_the_organism_trunk() -> None:
         alphagenome_cls.from_pretrained.return_value = MagicMock(heads={"atac": MagicMock()})
         model = instantiate(cfg.finetuning.pretrained_model)
     alphagenome_cls.from_pretrained.assert_called_once_with("/local/model_all_folds.safetensors")
-    assert model.organism_index == ALPHAGENOME_ORGANISM_MOUSE
+    assert model.organism == "mouse"
 
     with pytest.raises(ConfigCompositionException):
-        _compose("config_finetune_alphagenome", ["finetuning.pretrained_model.organism=1"])
+        _compose("config_finetune_alphagenome", ["finetuning.pretrained_model.organsim=mouse"])
 
 
 # caller -> (backbone class, head class) the composed head block selects.

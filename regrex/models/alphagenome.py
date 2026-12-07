@@ -52,9 +52,20 @@ ALPHAGENOME_HF_FILES: tuple[str, ...] = (
 )
 ALPHAGENOME_HF_DEFAULT_FILE: str = "model_all_folds.safetensors"
 
-# AlphaGenome organism indices
-ALPHAGENOME_ORGANISM_HUMAN: int = 0
-ALPHAGENOME_ORGANISM_MOUSE: int = 1
+AlphaGenomeOrganism = Literal["human", "mouse"]
+# Organism names in the order of AlphaGenome's organism embedding (human = 0, mouse = 1).
+ALPHAGENOME_ORGANISMS: tuple[AlphaGenomeOrganism, ...] = ("human", "mouse")
+ALPHAGENOME_DEFAULT_ORGANISM: AlphaGenomeOrganism = "human"
+
+
+def _organism_index(organism: str) -> int:
+    """Return AlphaGenome's organism-embedding index for *organism*."""
+    if organism not in ALPHAGENOME_ORGANISMS:
+        msg = f"Unknown AlphaGenome organism {organism!r}; choose one of {list(ALPHAGENOME_ORGANISMS)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return ALPHAGENOME_ORGANISMS.index(organism)
+
 
 AlphaGenomePredictionSpace = Literal["experimental", "model"]
 ALPHAGENOME_DEFAULT_PREDICTION_SPACE: AlphaGenomePredictionSpace = "experimental"
@@ -80,8 +91,8 @@ class AlphaGenomeWrapper(BaseModel):
 
     Parameters
     ----------
-    organism_index
-        Organism to run (0 = human, 1 = mouse).
+    organism
+        Organism to run: `"human"` or `"mouse"`.
     primary_modality
         Modality whose output is returned from `forward` and `forward_onehot`.
         Must be one of the heads registered in the model
@@ -122,7 +133,7 @@ class AlphaGenomeWrapper(BaseModel):
 
     def __init__(
         self,
-        organism_index: int = ALPHAGENOME_ORGANISM_HUMAN,
+        organism: AlphaGenomeOrganism = ALPHAGENOME_DEFAULT_ORGANISM,
         primary_modality: str = "atac",
         primary_resolution: int = ALPHAGENOME_DEFAULT_BIN_SIZE,
         input_length: int = ALPHAGENOME_DEFAULT_INPUT_LENGTH,
@@ -135,7 +146,7 @@ class AlphaGenomeWrapper(BaseModel):
         """Initialize AlphaGenome wrapper.
 
         Args:
-            organism_index: Organism to run (0 = human, 1 = mouse).
+            organism: Organism to run: `"human"` or `"mouse"`.
             primary_modality: Modality returned from `forward` / `forward_onehot`.
             primary_resolution: Resolution in bp to extract (1 or 128).
             input_length: Input sequence length in base pairs.
@@ -149,7 +160,8 @@ class AlphaGenomeWrapper(BaseModel):
         """
         super().__init__()
 
-        self.organism_index = organism_index
+        self.organism = organism
+        self._organism_index = _organism_index(organism)
         self._primary_modality = primary_modality
         self._primary_resolution = primary_resolution
         self._input_length = input_length
@@ -174,7 +186,7 @@ class AlphaGenomeWrapper(BaseModel):
 
     def _get_organism_tensor(self, batch_size: int, device: torch.device) -> torch.Tensor:
         """Create a batch-sized organism index tensor."""
-        return torch.full((batch_size,), self.organism_index, dtype=torch.long, device=device)
+        return torch.full((batch_size,), self._organism_index, dtype=torch.long, device=device)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
@@ -407,7 +419,7 @@ class AlphaGenomeWrapper(BaseModel):
     def from_pretrained(
         cls,
         weights_path: str | Path | None = None,
-        organism_index: int = ALPHAGENOME_ORGANISM_HUMAN,
+        organism: AlphaGenomeOrganism = ALPHAGENOME_DEFAULT_ORGANISM,
         primary_modality: str = "atac",
         primary_resolution: int = ALPHAGENOME_DEFAULT_BIN_SIZE,
         input_length: int = ALPHAGENOME_DEFAULT_INPUT_LENGTH,
@@ -419,7 +431,6 @@ class AlphaGenomeWrapper(BaseModel):
         cache_dir: str | Path | None = None,
         token: str | None = None,
         prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
-        **kwargs,
     ) -> "AlphaGenomeWrapper":
         """
         Load a pretrained AlphaGenome model.
@@ -431,7 +442,7 @@ class AlphaGenomeWrapper(BaseModel):
         Args:
             weights_path: Path to a local `.pt` / `.safetensors` weights
                 file.  If `None`, the file is downloaded from HuggingFace Hub.
-            organism_index: Organism to run (0 = human, 1 = mouse).
+            organism: Organism to run: `"human"` or `"mouse"`.
             primary_modality: Modality returned from `forward`.
             primary_resolution: Resolution in bp returned from `forward` (1 or 128).
             input_length: Input sequence length in base pairs.
@@ -453,7 +464,6 @@ class AlphaGenomeWrapper(BaseModel):
                 If `None`, the Hub's default credentials apply.
             prediction_space: Output space for both forward paths. `"experimental"`
                 matches measured signal; `"model"` requires scaled targets.
-            **kwargs: Additional kwargs (ignored, for interface compatibility).
 
         Returns:
             AlphaGenomeWrapper with loaded pretrained weights.
@@ -476,9 +486,7 @@ class AlphaGenomeWrapper(BaseModel):
             ...     primary_modality="atac",
             ... )
         """
-        if kwargs:
-            logger.debug(f"Ignoring unused kwargs for AlphaGenome: {list(kwargs.keys())}")
-
+        organism_index = _organism_index(organism)  # validate before downloading weights
         if weights_path is None:
             from huggingface_hub import hf_hub_download
 
@@ -503,7 +511,8 @@ class AlphaGenomeWrapper(BaseModel):
         nn.Module.__init__(wrapper)
 
         wrapper.model = pretrained
-        wrapper.organism_index = organism_index
+        wrapper.organism = organism
+        wrapper._organism_index = organism_index
         wrapper._primary_modality = primary_modality
         wrapper._primary_resolution = primary_resolution
         wrapper._input_length = input_length
@@ -514,13 +523,13 @@ class AlphaGenomeWrapper(BaseModel):
 
         logger.info(
             f"AlphaGenomeWrapper loaded: modality={primary_modality}, "
-            f"resolution={primary_resolution}bp, organism_index={organism_index}"
+            f"resolution={primary_resolution}bp, organism={organism}"
         )
         return wrapper
 
 
 def create_alphagenome(
-    organism_index: int = ALPHAGENOME_ORGANISM_HUMAN,
+    organism: AlphaGenomeOrganism = ALPHAGENOME_DEFAULT_ORGANISM,
     primary_modality: str = "atac",
     primary_resolution: int = ALPHAGENOME_DEFAULT_BIN_SIZE,
     input_length: int = ALPHAGENOME_DEFAULT_INPUT_LENGTH,
@@ -532,7 +541,6 @@ def create_alphagenome(
     target_names: Any = None,
     species_list: Any = None,
     prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
-    **kwargs,
 ) -> AlphaGenomeWrapper:
     """
     Factory function for creating an `AlphaGenomeWrapper` from a Hydra config.
@@ -540,7 +548,7 @@ def create_alphagenome(
     This is the `_target_` for `conf/model/alphagenome.yaml`.
 
     Args:
-        organism_index: Organism to run (0 = human, 1 = mouse).
+        organism: Organism to run: `"human"` or `"mouse"`.
         primary_modality: Modality returned from `forward`.
         primary_resolution: Resolution in bp returned from `forward` (1 or 128).
         input_length: Input sequence length in base pairs.
@@ -551,16 +559,12 @@ def create_alphagenome(
         target_names: Injected by Lightning module at runtime; unused here.
         species_list: Injected by Lightning module at runtime; unused here.
         prediction_space: Output space for both forward paths.
-        **kwargs: Forwarded to `AlphaGenomeWrapper` (ignored, for compatibility).
 
     Returns:
         AlphaGenomeWrapper instance.
     """
-    if kwargs:
-        logger.debug(f"Ignoring unused kwargs in create_alphagenome: {list(kwargs.keys())}")
-
     wrapper = AlphaGenomeWrapper(
-        organism_index=organism_index,
+        organism=organism,
         primary_modality=primary_modality,
         primary_resolution=primary_resolution,
         input_length=input_length,
@@ -595,10 +599,12 @@ def load_alphagenome_pretrained(
     primary_modality: str = "atac",
     input_length: int = 131_072,
     primary_resolution: int = ALPHAGENOME_DEFAULT_BIN_SIZE,
-    organism_index: int = ALPHAGENOME_ORGANISM_HUMAN,
+    organism: AlphaGenomeOrganism = ALPHAGENOME_DEFAULT_ORGANISM,
     track_metadata_path: str | Path | None = None,
     prediction_space: AlphaGenomePredictionSpace = ALPHAGENOME_DEFAULT_PREDICTION_SPACE,
-    **kwargs,
+    # ignored kwargs injected by BaseLightningModule / Hydra
+    target_names: Any = None,
+    species_list: Any = None,
 ) -> AlphaGenomeWrapper:
     """Load pretrained AlphaGenome weights and populate `target_names` from track metadata.
 
@@ -619,13 +625,14 @@ def load_alphagenome_pretrained(
             `"chip_histone"`, `"chip_tf"`, `"cage"`, `"rna_seq"`).
         input_length: Sequence window size in bp fed to the model.
         primary_resolution: Output bin size in bp (128 by default).
-        organism_index: 0 = human, 1 = mouse.
+        organism: Organism to run: `"human"` or `"mouse"`.
         track_metadata_path: Optional explicit path to the
             `track_metadata_human.parquet` file shipped with
             `alphagenome_pytorch`.  When `None` the file is located
             automatically via `importlib.resources`.
         prediction_space: Output space for both forward paths.
-        **kwargs: Ignored (Hydra compatibility).
+        target_names: Injected by Lightning module at runtime; unused (names come from the track metadata).
+        species_list: Injected by Lightning module at runtime; unused here.
 
     Returns:
         `AlphaGenomeWrapper` with `target_names` populated for the
@@ -645,7 +652,7 @@ def load_alphagenome_pretrained(
         input_length=input_length,
         bin_size=bin_size,
         output_bins=output_bins,
-        organism_index=organism_index,
+        organism=organism,
         prediction_space=prediction_space,
     )
 

@@ -25,8 +25,7 @@ from regrex.models.alphagenome import (
     ALPHAGENOME_HF_DEFAULT_FILE,
     ALPHAGENOME_HF_FILES,
     ALPHAGENOME_HF_REPO,
-    ALPHAGENOME_ORGANISM_HUMAN,
-    ALPHAGENOME_ORGANISM_MOUSE,
+    ALPHAGENOME_ORGANISMS,
     ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH,
     AlphaGenomeWrapper,
     create_alphagenome,
@@ -104,8 +103,7 @@ class TestModelProperties:
         assert ALPHAGENOME_DEFAULT_INPUT_LENGTH == 1_048_576
         assert ALPHAGENOME_DEFAULT_BIN_SIZE == 128
         assert ALPHAGENOME_DEFAULT_OUTPUT_BINS == 1_048_576 // 128
-        assert ALPHAGENOME_ORGANISM_HUMAN == 0
-        assert ALPHAGENOME_ORGANISM_MOUSE == 1
+        assert ALPHAGENOME_ORGANISMS == ("human", "mouse")  # AlphaGenome's organism-embedding order
         assert ALPHAGENOME_VARIANT_SCORING_INPUT_LENGTH == 131_072
         assert ALPHAGENOME_HF_REPO == "gtca/alphagenome_pytorch"
         assert ALPHAGENOME_HF_DEFAULT_FILE == "model_all_folds.safetensors"
@@ -245,8 +243,8 @@ class TestForwardPass:
         assert calls[0]["heads"] == ("dnase",)
         assert calls[0]["resolutions"] == (128,)
 
-    def test_organism_index_passed_to_model(self, mock_alphagenome_cls):
-        """forward() should send the configured organism_index to the model."""
+    def test_organism_passed_to_model(self, mock_alphagenome_cls):
+        """forward() should send the configured organism's embedding index to the model."""
         _, mock_instance = mock_alphagenome_cls
 
         received_org_idx = []
@@ -258,14 +256,14 @@ class TestForwardPass:
         mock_instance.side_effect = _capture
 
         wrapper = AlphaGenomeWrapper(
-            organism_index=ALPHAGENOME_ORGANISM_MOUSE,
+            organism="mouse",
             input_length=_TEST_INPUT,
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
         wrapper.forward(torch.randn(2, _TEST_INPUT, NUM_BASES))
 
-        assert received_org_idx[0] == [ALPHAGENOME_ORGANISM_MOUSE, ALPHAGENOME_ORGANISM_MOUSE]
+        assert received_org_idx[0] == [1, 1]
 
     @pytest.mark.parametrize(
         ("prediction_space", "expected_space", "expected_flag", "expected_offset"),
@@ -354,19 +352,30 @@ class TestFromPretrained:
         assert wrapper.primary_resolution == 128
         assert wrapper.input_length == _TEST_INPUT
 
-    def test_from_pretrained_organism_index(self, tmp_path, mock_alphagenome_cls):
+    def test_from_pretrained_organism(self, tmp_path, mock_alphagenome_cls):
         mock_cls, _ = mock_alphagenome_cls
         fake_weights = tmp_path / "alphagenome.pt"
         fake_weights.touch()
 
         wrapper = AlphaGenomeWrapper.from_pretrained(
             weights_path=str(fake_weights),
-            organism_index=ALPHAGENOME_ORGANISM_MOUSE,
+            organism="mouse",
             input_length=_TEST_INPUT,
             bin_size=_BIN_SIZE,
             output_bins=_TEST_BINS,
         )
-        assert wrapper.organism_index == ALPHAGENOME_ORGANISM_MOUSE
+        assert wrapper.organism == "mouse"
+
+    def test_from_pretrained_rejects_unknown_organism_before_loading(self, tmp_path, mock_alphagenome_cls):
+        mock_cls, _ = mock_alphagenome_cls
+        with pytest.raises(ValueError, match="choose one of \\['human', 'mouse'\\]"):
+            AlphaGenomeWrapper.from_pretrained(weights_path=str(tmp_path / "alphagenome.pt"), organism="Mus_musculus")
+        mock_cls.from_pretrained.assert_not_called()
+
+    def test_from_pretrained_rejects_unknown_arguments(self, tmp_path, mock_alphagenome_cls):
+        """A misspelled argument must fail instead of silently loading the default organism."""
+        with pytest.raises(TypeError, match="organsim"):
+            AlphaGenomeWrapper.from_pretrained(weights_path=str(tmp_path / "alphagenome.pt"), organsim="mouse")
 
 
 class TestCreateFactory:
@@ -602,13 +611,13 @@ class TestLoadAlphagenomePretrained:
         )
         assert wrapper.primary_modality == "dnase"
 
-    def test_organism_index_set(self, fake_weights, mock_alphagenome_cls):
+    def test_organism_set(self, fake_weights, mock_alphagenome_cls):
         wrapper = load_alphagenome_pretrained(
             weights_path=str(fake_weights),
-            organism_index=ALPHAGENOME_ORGANISM_MOUSE,
+            organism="mouse",
             input_length=_TEST_INPUT,
         )
-        assert wrapper.organism_index == ALPHAGENOME_ORGANISM_MOUSE
+        assert wrapper.organism == "mouse"
 
     def test_target_names_populated_from_parquet(self, fake_weights, mock_alphagenome_cls, tmp_path):
         """target_names are read from a track_metadata parquet and filtered by modality."""
@@ -678,11 +687,18 @@ class TestLoadAlphagenomePretrained:
         )
         assert wrapper.target_names == []
 
-    def test_ignores_extra_kwargs(self, fake_weights, mock_alphagenome_cls):
-        """Extra kwargs from Hydra should be silently ignored."""
+    def test_accepts_injected_kwargs_and_rejects_unknown(self, fake_weights, mock_alphagenome_cls):
+        """The Lightning module's injected arguments are accepted; anything else fails loudly."""
         wrapper = load_alphagenome_pretrained(
             weights_path=str(fake_weights),
             input_length=_TEST_INPUT,
-            some_hydra_injected_kwarg="ignored",
+            target_names=["a"],
+            species_list=["human"],
         )
         assert isinstance(wrapper, AlphaGenomeWrapper)
+        with pytest.raises(TypeError, match="some_hydra_injected_kwarg"):
+            load_alphagenome_pretrained(
+                weights_path=str(fake_weights),
+                input_length=_TEST_INPUT,
+                some_hydra_injected_kwarg="rejected",
+            )

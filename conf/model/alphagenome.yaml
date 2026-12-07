@@ -13,8 +13,8 @@ bin_size: 128          # Base pairs per output bin (matches primary_resolution)
 output_bins: 8192      # 1048576 // 128 = 8192 bins at 128 bp resolution
 
 # AlphaGenome-specific settings
-# Organism: 0 = human, 1 = mouse
-organism_index: 0
+# Organism: human | mouse
+organism: human
 # Modality output returned from forward(): atac | dnase | rna_seq | procap | cage | chip_tf | chip_histone
 primary_modality: atac
 # Resolution in bp returned from forward(): 1 | 128
