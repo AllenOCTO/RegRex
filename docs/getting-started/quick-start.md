@@ -165,7 +165,7 @@ Output directory pattern depends on the entry point:
 | Pretrained Enformer | `model=enformer_pretrained` | 196,608 bp | 896 bins × 5,313 tracks |
 | Borzoi | `model=borzoi` | 524,288 bp | 6,144 bins × N tracks |
 | Pretrained Borzoi | `model=borzoi_pretrained` | 524,288 bp | 6,144 bins × 7,611 (human) tracks; replicate 0 has no trained mouse head |
-| AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × the tracks of one organism and one modality (`organism_index: 0`, human; `primary_modality: atac` by default), not all 5,930 human tracks at once |
+| AlphaGenome | `model=alphagenome` | 1,048,576 bp | 8,192 bins × the tracks of one organism and one modality (`organism: human`; `primary_modality: atac` by default), not all 5,930 human tracks at once |
 
 !!! info "Model names cheat sheet"
     The same model appears under three naming forms. Use the form that matches where you type it:

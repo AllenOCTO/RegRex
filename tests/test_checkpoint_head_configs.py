@@ -1,6 +1,7 @@
 """Checkpoint and head descriptors compose into the legacy finetuning keys."""
 
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 from hydra import compose, initialize_config_dir
@@ -98,6 +99,31 @@ def test_group_override_replaces_only_its_block() -> None:
     )
     assert _plain(cfg.finetuning.adapter) == {"_target_": "regrex.models.head_adapters.BorzoiAdapter"}
     assert cfg.finetuning.freezing == default.finetuning.freezing
+
+
+def test_alphagenome_finetune_selects_the_organism_trunk() -> None:
+    """The organism override reaches the loaded trunk, and a misspelled key fails composition."""
+    from hydra.errors import ConfigCompositionException
+    from hydra.utils import instantiate
+
+    default = _compose("config_finetune_alphagenome")
+    assert default.finetuning.pretrained_model.organism == "human"
+
+    cfg = _compose(
+        "config_finetune_alphagenome",
+        [
+            "finetuning.pretrained_model.organism=mouse",
+            "finetuning.pretrained_model.model_name=/local/model_all_folds.safetensors",
+        ],
+    )
+    with patch("regrex.models.alphagenome.AlphaGenome") as alphagenome_cls:
+        alphagenome_cls.from_pretrained.return_value = MagicMock(heads={"atac": MagicMock()})
+        model = instantiate(cfg.finetuning.pretrained_model)
+    alphagenome_cls.from_pretrained.assert_called_once_with("/local/model_all_folds.safetensors")
+    assert model.organism == "mouse"
+
+    with pytest.raises(ConfigCompositionException):
+        _compose("config_finetune_alphagenome", ["finetuning.pretrained_model.organsim=mouse"])
 
 
 # caller -> (backbone class, head class) the composed head block selects.
