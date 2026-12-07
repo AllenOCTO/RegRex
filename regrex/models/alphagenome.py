@@ -512,7 +512,7 @@ class AlphaGenomeWrapper(BaseModel):
         wrapper._target_names = []
         wrapper._set_prediction_space(prediction_space)
 
-        logger.debug(
+        logger.info(
             f"AlphaGenomeWrapper loaded: modality={primary_modality}, "
             f"resolution={primary_resolution}bp, organism_index={organism_index}"
         )
