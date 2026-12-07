@@ -129,6 +129,8 @@ uv run regrex-train --config-name config_finetune_alphagenome \
 
 The log line `AlphaGenomeWrapper loaded: ... organism_index=1` confirms the selection.
 
+If the run stops with CUDA out of memory, set `data.batch_size=1` (the config default is 2).
+
 To finetune with a different modality (e.g. RNA-seq):
 
 ```bash
