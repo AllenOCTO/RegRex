@@ -2,7 +2,7 @@
 VariantData: paired WT/ALT sequence container for variant effect prediction.
 
 Supports VCF/BCF/GVCF (via pysam) and GWAS Catalog TSV input formats.
-Each record is a biallelic SNP; indels and multi-allelic sites are skipped.
+Each accepted allele is a SNP; VCF sites with multiple ALT alleles are expanded.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ SKIPPED_UNKNOWN_CHROMOSOME = "unknown_chromosome"  # the chromosome is not in th
 SKIPPED_REFERENCE_MISMATCH = "reference_mismatch"  # the stated REF allele is not the FASTA base
 SKIPPED_WINDOW_ERROR = "window_error"  # the window around the variant could not be read
 SKIPPED_UNPARSED = "unparsed"  # a table row without a usable chromosome, position or variant ID
-SKIPPED_DUPLICATE = "duplicate"  # a table row repeating an earlier variant
+SKIPPED_DUPLICATE = "duplicate"  # a repeat of an earlier accepted allele
 
 
 # ---------------------------------------------------------------------------
@@ -110,6 +110,28 @@ def _parse_variant_id_fields(variant_id: str) -> tuple[str, int, str, str] | Non
 
 def _is_snp_alleles(ref: str, alt: str) -> bool:
     return len(ref) == 1 and len(alt) == 1 and ref in "ACGT" and alt in "ACGT"
+
+
+def _accept_variant(
+    chrom: str,
+    pos: int,
+    declared_ref: str | None,
+    fasta_ref: str,
+    alt: str,
+    seen: set[tuple[str, int, str]],
+    skipped: Counter[str],
+) -> bool:
+    """Keep the first occurrence of each ALT at a locus after checking the declared REF."""
+    if declared_ref is not None and declared_ref != fasta_ref:
+        logger.warning("Skipping %s:%d — REF=%s does not match FASTA base=%s", chrom, pos, declared_ref, fasta_ref)
+        skipped[SKIPPED_REFERENCE_MISMATCH] += 1
+        return False
+    key = (chrom, pos, alt)
+    if key in seen:
+        skipped[SKIPPED_DUPLICATE] += 1
+        return False
+    seen.add(key)
+    return True
 
 
 def variant_window(pos_1based: int, chrom_length: int, input_length: int) -> tuple[int, int]:
@@ -462,7 +484,8 @@ class VariantData(BaseSequenceData):
     ) -> VariantData:
         """Load biallelic SNPs from a VCF, VCF.gz, BCF, or GVCF file.
 
-        Multi-allelic sites are expanded to one record per ALT allele.
+        Multi-allelic sites are expanded to one record per ALT allele. A declared REF
+        must match the FASTA. Only the first accepted occurrence of each allele is kept.
         Indels, symbolic alleles (`<NON_REF>`, `<*>`, etc.), and
         records on chromosomes absent from the FASTA are skipped with a
         warning summary at the end.
@@ -476,7 +499,7 @@ class VariantData(BaseSequenceData):
         input_length
             Model input length; sequence windows are centred on each variant.
         max_variants
-            Maximum number of SNPs to load (`None` = all).
+            Maximum number of unique SNPs to load (`None` = all).
 
         Returns
         -------
@@ -496,6 +519,7 @@ class VariantData(BaseSequenceData):
         meta_rows: list[dict] = []
 
         skipped: Counter[str] = Counter()
+        seen: set[tuple[str, int, str]] = set()
         n_loaded = 0
 
         with pysam.VariantFile(str(vcf_path)) as vcf:
@@ -515,7 +539,7 @@ class VariantData(BaseSequenceData):
                     ref = record.ref
 
                     # Skip indels and symbolic alleles
-                    if len(ref) != 1 or len(alt) != 1 or alt.upper() not in "ACGT":
+                    if not _is_snp_alleles(ref.upper(), alt.upper()):
                         skipped[SKIPPED_NOT_SNP] += 1
                         continue
 
@@ -531,21 +555,13 @@ class VariantData(BaseSequenceData):
                         wt_t, alt_t, ref_base = _build_wt_alt_tensors(
                             fasta, chrom, pos_1based, alt.upper(), input_length
                         )
-                        if ref.upper() != ref_base.upper():
-                            logger.warning(
-                                "Skipping %s:%d — VCF REF=%s does not match FASTA base=%s",
-                                chrom,
-                                pos_1based,
-                                ref,
-                                ref_base,
-                            )
-                            skipped[SKIPPED_REFERENCE_MISMATCH] += 1
-                            continue
                     except (KeyError, IndexError, ValueError) as exc:
                         logger.warning("Skipping %s:%d — %s", chrom, pos_1based, exc)
                         skipped[SKIPPED_WINDOW_ERROR] += 1
                         continue
 
+                    if not _accept_variant(chrom, pos_1based, ref.upper(), ref_base, alt.upper(), seen, skipped):
+                        continue
                     wt_list.append(wt_t)
                     alt_list.append(alt_t)
                     meta_rows.append(
@@ -601,7 +617,10 @@ class VariantData(BaseSequenceData):
 
         All original file columns are carried through into `metadata_df`
         so that downstream outputs can include GWAS annotation columns.
-        `ref` and `alt` columns (derived from the FASTA) are added;
+        The loader skips a declared REF that disagrees with the FASTA, and keeps
+        the first accepted allele per chromosome, position and ALT. GWAS rows
+        without a declared REF use the FASTA reference. Normalized `ref` and `alt`
+        columns are added;
         they overwrite any existing columns with those names.
 
         Parameters
@@ -628,7 +647,7 @@ class VariantData(BaseSequenceData):
             When provided, *chr_col*, *pos_col*, and *allele_col* are
             ignored.
         max_variants
-            Cap on number of rows processed (`None` = all).
+            Maximum number of unique SNPs to load (`None` = all).
 
         Returns
         -------
@@ -638,8 +657,6 @@ class VariantData(BaseSequenceData):
 
         tsv_path = Path(tsv_path)
         df = pd.read_csv(tsv_path, sep=sep)
-        if max_variants is not None:
-            df = df.head(int(max_variants))
         logger.info("Loaded %d rows from %s", len(df), tsv_path)
 
         if variant_col is not None:
@@ -653,7 +670,6 @@ class VariantData(BaseSequenceData):
                 raise ValueError(
                     f"Required column {variant_col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
                 )
-            dedup_cols = [variant_col]
         else:
             for col in [chr_col, pos_col, allele_col]:
                 if col not in df.columns:
@@ -666,14 +682,6 @@ class VariantData(BaseSequenceData):
                     raise ValueError(
                         f"Required column {col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
                     )
-            dedup_cols = [chr_col, pos_col, allele_col]
-
-        # Deduplicate — keep first occurrence
-        n_before = len(df)
-        df = df.drop_duplicates(subset=dedup_cols, keep="first").reset_index(drop=True)
-        n_dup = n_before - len(df)
-        if n_dup > 0:
-            logger.info("Removed %d duplicate variants; %d unique remain", n_dup, len(df))
 
         fasta = Fasta(str(fasta_path))
         fasta_keys = set(fasta.keys())
@@ -681,9 +689,12 @@ class VariantData(BaseSequenceData):
         wt_list: list[torch.Tensor] = []
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
-        skipped: Counter[str] = Counter({SKIPPED_DUPLICATE: n_dup})
+        skipped: Counter[str] = Counter()
+        seen: set[tuple[str, int, str]] = set()
 
         for _, row in tqdm(df.iterrows(), total=len(df), desc="Loading TSV variants", leave=False):
+            if max_variants is not None and len(wt_list) >= max_variants:
+                break
             if variant_col is not None:
                 parsed = _parse_variant_id_fields(str(row[variant_col]))
                 if parsed is None:
@@ -729,15 +740,8 @@ class VariantData(BaseSequenceData):
                 skipped[SKIPPED_WINDOW_ERROR] += 1
                 continue
 
-            if ref_from_col is not None and ref_from_col != ref_base:
-                logger.warning(
-                    "Ref mismatch at %s:%d — variant_col says %r, FASTA says %r; using FASTA ref",
-                    chrom,
-                    pos,
-                    ref_from_col,
-                    ref_base,
-                )
-
+            if not _accept_variant(chrom, pos, ref_from_col, ref_base, alt_allele, seen, skipped):
+                continue
             wt_list.append(wt_t)
             alt_list.append(alt_t)
 
