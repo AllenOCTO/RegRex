@@ -176,10 +176,21 @@ def test_variant_profiles_requires_a_model_and_names_the_next_action():
 
 
 @pytest.mark.parametrize("limit", [2, None])
-def test_vcf_and_variant_table_retain_the_same_alleles_and_skip_counts(tmp_path, limit):
+def test_vcf_and_variant_table_retain_the_same_alleles_and_skip_counts(tmp_path, limit, mocker):
+    from regrex.data.inputs import variant_data
+
+    build_window = mocker.spy(variant_data, "_build_wt_alt_tensors")
     fasta = tmp_path / "toy.fa"
     fasta.write_text(">chrToy\n" + "ACGT" * 16 + "\n")
-    panel = [(16, "A", "G"), (16, "T", "TG"), (16, "T", "G"), (16, "T", "G"), (16, "T", "C"), (20, "T", "A")]
+    panel = [
+        (16, "A", "G"),
+        (16, "T", "TG"),
+        (16, "T", "G"),
+        (16, "A", "G"),
+        (16, "T", "G"),
+        (16, "T", "C"),
+        (20, "T", "A"),
+    ]
     vcf = tmp_path / "toy.vcf"
     vcf.write_text(
         "##fileformat=VCFv4.2\n##contig=<ID=chrToy,length=64>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
@@ -189,11 +200,14 @@ def test_vcf_and_variant_table_retain_the_same_alleles_and_skip_counts(tmp_path,
     table.write_text("variant\n" + "".join(f"chrToy:{pos}:{ref}:{alt}\n" for pos, ref, alt in panel))
 
     from_vcf = VariantData.from_vcf(vcf, fasta, input_length=8, max_variants=limit)
+    assert build_window.call_count == len(from_vcf)
+    build_window.reset_mock()
     from_table = VariantData.from_tsv(table, fasta, input_length=8, variant_col="variant", max_variants=limit)
 
+    assert build_window.call_count == len(from_table)
     expected = [(16, "T", "G"), (16, "T", "C"), (20, "T", "A")][:limit]
     for variants in (from_vcf, from_table):
         assert list(variants.metadata_df[["pos", "ref", "alt"]].itertuples(index=False, name=None)) == expected
-        assert variants.skipped == {"reference_mismatch": 1, "not_a_snp": 1, "duplicate": 1}
+        assert variants.skipped == {"reference_mismatch": 2, "not_a_snp": 1, "duplicate": 1}
     torch.testing.assert_close(from_vcf.wt_sequences, from_table.wt_sequences)
     torch.testing.assert_close(from_vcf.alt_sequences, from_table.alt_sequences)

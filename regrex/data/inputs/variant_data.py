@@ -112,26 +112,27 @@ def _is_snp_alleles(ref: str, alt: str) -> bool:
     return len(ref) == 1 and len(alt) == 1 and ref in "ACGT" and alt in "ACGT"
 
 
-def _accept_variant(
-    chrom: str,
-    pos: int,
+def _skip_variant(
+    fasta,
+    key: tuple[str, int, str],
     declared_ref: str | None,
-    fasta_ref: str,
-    alt: str,
     seen: set[tuple[str, int, str]],
     skipped: Counter[str],
 ) -> bool:
-    """Keep the first occurrence of each ALT at a locus after checking the declared REF."""
-    if declared_ref is not None and declared_ref != fasta_ref:
-        logger.warning("Skipping %s:%d — REF=%s does not match FASTA base=%s", chrom, pos, declared_ref, fasta_ref)
-        skipped[SKIPPED_REFERENCE_MISMATCH] += 1
-        return False
-    key = (chrom, pos, alt)
+    """Check a declared REF and prior acceptance before fetching a sequence window."""
+    chrom, pos, _ = key
+    if declared_ref is not None:
+        fasta_ref = str(fasta[chrom][pos - 1]).upper()
+        if not fasta_ref:
+            raise IndexError(f"Position {pos} is outside {chrom}.")
+        if declared_ref != fasta_ref:
+            logger.warning("Skipping %s:%d — REF=%s does not match FASTA base=%s", chrom, pos, declared_ref, fasta_ref)
+            skipped[SKIPPED_REFERENCE_MISMATCH] += 1
+            return True
     if key in seen:
         skipped[SKIPPED_DUPLICATE] += 1
-        return False
-    seen.add(key)
-    return True
+        return True
+    return False
 
 
 def variant_window(pos_1based: int, chrom_length: int, input_length: int) -> tuple[int, int]:
@@ -551,7 +552,10 @@ class VariantData(BaseSequenceData):
                     # pysam VariantRecord.pos is 1-based (same as VCF POS field)
                     pos_1based = record.pos
 
+                    key = (chrom, pos_1based, alt.upper())
                     try:
+                        if _skip_variant(fasta, key, ref.upper(), seen, skipped):
+                            continue
                         wt_t, alt_t, ref_base = _build_wt_alt_tensors(
                             fasta, chrom, pos_1based, alt.upper(), input_length
                         )
@@ -560,8 +564,7 @@ class VariantData(BaseSequenceData):
                         skipped[SKIPPED_WINDOW_ERROR] += 1
                         continue
 
-                    if not _accept_variant(chrom, pos_1based, ref.upper(), ref_base, alt.upper(), seen, skipped):
-                        continue
+                    seen.add(key)
                     wt_list.append(wt_t)
                     alt_list.append(alt_t)
                     meta_rows.append(
@@ -733,15 +736,17 @@ class VariantData(BaseSequenceData):
                     skipped[SKIPPED_NOT_SNP] += 1
                     continue
 
+            key = (chrom, pos, alt_allele)
             try:
+                if _skip_variant(fasta, key, ref_from_col, seen, skipped):
+                    continue
                 wt_t, alt_t, ref_base = _build_wt_alt_tensors(fasta, chrom, pos, alt_allele, input_length)
             except (KeyError, IndexError, ValueError) as exc:
                 logger.warning("Skipping %s:%d — %s", chrom, pos, exc)
                 skipped[SKIPPED_WINDOW_ERROR] += 1
                 continue
 
-            if not _accept_variant(chrom, pos, ref_from_col, ref_base, alt_allele, seen, skipped):
-                continue
+            seen.add(key)
             wt_list.append(wt_t)
             alt_list.append(alt_t)
 
