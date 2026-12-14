@@ -68,20 +68,27 @@ class VariantEffects:
         log-scale outputs, are compared with ``delta`` instead.
 
         Raises:
-            ValueError: If ``pseudocount`` is negative, or a REF or ALT prediction is not
-                positive after adding it.
+            ValueError: If ``pseudocount`` is negative or non-finite, or a REF or ALT
+                prediction is not finite and positive after adding it.
         """
         if pseudocount < 0:
             msg = f"pseudocount must not be negative; got {pseudocount}."
             logger.error(msg)
             raise ValueError(msg)
+        if not np.isfinite(pseudocount):
+            msg = f"pseudocount must be finite; got {pseudocount}."
+            logger.error(msg)
+            raise ValueError(msg)
         reference = self.reference.astype(np.float64) + pseudocount
         alternate = self.alternate.astype(np.float64) + pseudocount
-        not_positive = int(((reference <= 0) | (alternate <= 0)).sum())
+        not_positive = int(
+            ((~np.isfinite(reference)) | (~np.isfinite(alternate)) | (reference <= 0) | (alternate <= 0)).sum()
+        )
         if not_positive:
             msg = (
                 f"log2 fold change needs positive predictions, but {not_positive} of {reference.size} "
-                f"REF/ALT pairs are not after adding pseudocount={pseudocount:g}. Pass a larger pseudocount, "
+                f"REF/ALT pairs are not finite and positive after adding pseudocount={pseudocount:g}. "
+                "Pass a larger pseudocount, "
                 "or use delta for a model whose outputs can be zero or negative."
             )
             logger.error(msg)

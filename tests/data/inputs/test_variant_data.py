@@ -100,3 +100,15 @@ def test_from_tsv_counts_skipped_rows_by_reason(tmp_path):
 
 def test_variant_data_built_in_memory_has_nothing_skipped():
     assert VariantData.from_sequences(["ACGT"], ["ACGA"]).skipped == {}
+
+
+def test_variant_id_indel_is_counted_as_not_a_snp(tmp_path):
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(">chrToy\n" + "ACGT" * 16 + "\n")
+    table = tmp_path / "variants.tsv"
+    table.write_text("variant\nchrToy:20:T:A\nchrToy:20:T:AT\ninvalid\n")
+
+    variants = VariantData.from_tsv(table, fasta, input_length=8, variant_col="variant")
+
+    assert len(variants) == 1
+    assert variants.skipped == {"not_a_snp": 1, "unparsed": 1}

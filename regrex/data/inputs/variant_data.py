@@ -80,6 +80,17 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     the position is not a positive integer, or either allele is not a
     single ACGT nucleotide.  Only SNPs are accepted.
     """
+    parsed = _parse_variant_id_fields(variant_id)
+    if parsed is None:
+        return None
+    chrom, pos, ref, alt = parsed
+    if not _is_snp_alleles(ref, alt):
+        return None
+    return chrom, pos, ref, alt
+
+
+def _parse_variant_id_fields(variant_id: str) -> tuple[str, int, str, str] | None:
+    """Parse coordinates and allele fields, leaving SNP validation to the caller."""
     if not isinstance(variant_id, str):
         return None
     parts = variant_id.strip().split(":")
@@ -88,10 +99,6 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     chrom, pos_str, ref, alt = parts
     ref = ref.upper().strip()
     alt = alt.upper().strip()
-    if len(ref) != 1 or len(alt) != 1:
-        return None
-    if ref not in "ACGT" or alt not in "ACGT":
-        return None
     try:
         pos = int(pos_str)
     except ValueError:
@@ -99,6 +106,10 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     if pos <= 0:
         return None
     return chrom, pos, ref, alt
+
+
+def _is_snp_alleles(ref: str, alt: str) -> bool:
+    return len(ref) == 1 and len(alt) == 1 and ref in "ACGT" and alt in "ACGT"
 
 
 def variant_window(pos_1based: int, chrom_length: int, input_length: int) -> tuple[int, int]:
@@ -494,6 +505,7 @@ class VariantData(BaseSequenceData):
 
                 alts = record.alts
                 if not alts:
+                    skipped[SKIPPED_NOT_SNP] += 1
                     continue
 
                 for alt in alts:
@@ -673,11 +685,14 @@ class VariantData(BaseSequenceData):
 
         for _, row in tqdm(df.iterrows(), total=len(df), desc="Loading TSV variants", leave=False):
             if variant_col is not None:
-                parsed = _parse_variant_id(str(row[variant_col]))
-                if parsed is None:  # not chrom:pos:ref:alt with single-base alleles
+                parsed = _parse_variant_id_fields(str(row[variant_col]))
+                if parsed is None:
                     skipped[SKIPPED_UNPARSED] += 1
                     continue
                 chrom_raw, pos, ref_from_col, alt_allele = parsed
+                if not _is_snp_alleles(ref_from_col, alt_allele):
+                    skipped[SKIPPED_NOT_SNP] += 1
+                    continue
                 chrom = _normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
                     skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1

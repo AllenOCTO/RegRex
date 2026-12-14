@@ -267,6 +267,9 @@ def test_log2_fold_change_is_the_ratio_of_alt_to_ref():
         ([[0.0, 2.0], [4.0, 1.0]], 0.0, "1 of 4 REF/ALT pairs are not"),
         ([[-1.0, 2.0], [4.0, 1.0]], 0.5, "Pass a larger pseudocount"),
         ([[1.0, 2.0], [4.0, 1.0]], -1.0, "pseudocount must not be negative"),
+        ([[1.0, 2.0], [4.0, 1.0]], np.nan, "pseudocount must be finite"),
+        ([[1.0, 2.0], [4.0, 1.0]], np.inf, "pseudocount must be finite"),
+        ([[np.nan, 2.0], [4.0, 1.0]], 0.0, "not finite and positive"),
     ],
 )
 def test_log2_fold_change_requires_positive_predictions(reference, pseudocount, match):
@@ -278,6 +281,12 @@ def test_log2_fold_change_requires_positive_predictions(reference, pseudocount, 
 def test_a_large_enough_pseudocount_makes_the_fold_change_defined():
     effects = _effects([[-1.0, 0.0], [4.0, 1.0]], [[2.0, 2.0], [1.0, 3.0]])
     np.testing.assert_allclose(effects.log2_fold_change(2.0)[0], [2.0, 1.0], rtol=1e-6)
+
+
+def test_log2_fold_change_rejects_nonfinite_alternate_prediction():
+    effects = _effects([[1.0, 2.0], [4.0, 1.0]], [[np.inf, 2.0], [1.0, 3.0]])
+    with pytest.raises(ValueError, match="not finite and positive"):
+        effects.log2_fold_change()
 
 
 def test_metadata_column_named_like_a_log2_fold_change_is_rejected():
@@ -302,10 +311,11 @@ def test_skipped_records_are_counted_by_reason_and_reported_with_the_effects(tmp
         "chrToy\t32\tkept\tT\tA\t.\tPASS\t.\n"
         "chrToy\t33\tindel\tA\tAT\t.\tPASS\t.\n"
         "chrToy\t34\tdeletion\tCG\tC\t.\tPASS\t.\n"
+        "chrToy\t35\tnoalt\tG\t.\t.\tPASS\t.\n"
         "chrOther\t10\tabsent\tA\tC\t.\tPASS\t.\n"
     )
     variants = VariantData.from_vcf(vcf, fasta, input_length=SEQ_LEN)
-    expected = {"reference_mismatch": 1, "not_a_snp": 2, "unknown_chromosome": 1}
+    expected = {"reference_mismatch": 1, "not_a_snp": 3, "unknown_chromosome": 1}
     assert variants.skipped == expected
     assert variants[[0]].skipped == expected, "a selection keeps the counts of the file it came from"
 
@@ -315,7 +325,7 @@ def test_skipped_records_are_counted_by_reason_and_reported_with_the_effects(tmp
 
     assert effects.variants["variant_id"].tolist() == ["kept"]
     assert effects.skipped == expected
-    assert "4 input record(s) were left out" in caplog.text
+    assert "5 input record(s) were left out" in caplog.text
 
     public = regrex.score_variants(regrex.Model.from_module(model), vcf, fasta=fasta)
     assert public.skipped == expected
