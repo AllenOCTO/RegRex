@@ -388,6 +388,31 @@ def test_variant_flank_bins_reduces_over_each_variants_own_bins(reduce_bins):
         np.testing.assert_allclose(effects.alternate[row], expected_alt.numpy(), rtol=1e-5, atol=1e-7)
 
 
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA device")
+def test_cuda_pairs_infer_the_same_variant_windows_as_cpu_pairs():
+    variants = _variants_at([8, 13, 23])
+    gpu_variants = VariantData(variants.wt_sequences.cuda(), variants.alt_sequences.cuda(), variants.metadata_df)
+    model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1)
+    np.testing.assert_array_equal(variant_bin_windows(model, gpu_variants, 1), variant_bin_windows(model, variants, 1))
+
+
+@pytest.mark.parametrize("reduce_bins", ["sum", "mean"])
+def test_variant_window_excludes_nonfinite_flanks_and_accumulates_in_float32(reduce_bins):
+    class HalfProfile(_ProfileModel):
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            # The three selected bins are finite; their sum exceeds the float16 range.
+            profile = torch.tensor([float("nan"), 30000, 30000, 30000], dtype=torch.float16, device=x.device)
+            return profile.view(1, self.output_bins, 1).expand(x.shape[0], -1, -1)
+
+    model = HalfProfile(seq_len=SEQ_LEN, num_tracks=1)
+    variants = _variants_at([16])
+    profiles = predict_variant_profiles(model, variants)
+    expected = getattr(profiles.reference[:, 1:4], reduce_bins)(axis=1)
+    effects = predict_variant_effects(model, variants, variant_flank_bins=1, reduce_bins=reduce_bins)
+    np.testing.assert_array_equal(effects.reference, expected)
+    np.testing.assert_array_equal(effects.alternate, expected)
+
+
 def test_variant_flank_bins_is_available_from_the_public_api():
     torch.manual_seed(0)
     model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=1).eval()

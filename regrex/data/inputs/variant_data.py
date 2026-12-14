@@ -354,8 +354,8 @@ class VariantData(BaseSequenceData):
         """
         if self._variant_offsets is not None:
             return self._variant_offsets.copy()
-        differs = (self._integer_encoded != self._alt).numpy()  # (N, L)
-        identical = np.flatnonzero(~differs.any(axis=1))
+        differs = (self._integer_encoded != self._alt).to(torch.uint8)  # (N, L)
+        identical = torch.nonzero(differs.amax(dim=1) == 0, as_tuple=True)[0]
         if len(identical):
             msg = (
                 f"{len(identical)} variant(s) have identical REF and ALT windows (first row: {int(identical[0])}), "
@@ -363,9 +363,9 @@ class VariantData(BaseSequenceData):
             )
             logger.error(msg)
             raise ValueError(msg)
-        first = differs.argmax(axis=1)
-        last = differs.shape[1] - 1 - differs[:, ::-1].argmax(axis=1)
-        return ((first + last) // 2).astype(np.int64)
+        first = differs.argmax(dim=1)
+        last = differs.shape[1] - 1 - differs.flip(1).argmax(dim=1)
+        return ((first + last) // 2).cpu().numpy()
 
     @property
     def original_lengths(self) -> list[int]:

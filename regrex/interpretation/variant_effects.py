@@ -379,7 +379,7 @@ def predict_variant_effects(
         rows_windows = torch.from_numpy(windows[rows]).to(output.device)  # (B, 2)
         bin_index = torch.arange(output.shape[1], device=output.device)
         in_window = ((bin_index >= rows_windows[:, :1]) & (bin_index < rows_windows[:, 1:])).unsqueeze(-1)
-        reduced = (output[:, :, track_indices] * in_window).sum(dim=1)  # in_window: (B, output_bins, 1)
+        reduced = output[:, :, track_indices].masked_fill(~in_window, 0).sum(dim=1)
         return reduced / in_window.sum(dim=1) if reduce_bins == "mean" else reduced
 
     reference, alternate = _predict_pairs(
