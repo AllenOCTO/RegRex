@@ -9,7 +9,11 @@ from omegaconf import DictConfig
 
 from regrex.data.inputs.variant_data import variant_window
 from regrex.inference_tasks._common import sanitize_track_name
-from regrex.interpretation.variant_effects import predict_variant_effects, predict_variant_profiles
+from regrex.interpretation.variant_effects import (
+    predict_variant_effects,
+    predict_variant_profiles,
+    resolve_variant_tracks,
+)
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
 
@@ -40,18 +44,7 @@ def run_variant_effects(
     ve_cfg = cfg.variant_effects
     species = cfg.get("species")
 
-    # Validate species for multi-species models
-    if isinstance(model.target_names, dict) and species is None:
-        available = list(model.target_names.keys())
-        msg = (
-            f"Model has multiple species heads {available} but 'species' is not set. "
-            f"Add species={available[0]!r} to your command."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Resolve target indices / names
-    target_indices, target_names = _resolve_targets(ve_cfg, model, species)
+    target_indices, target_names = resolve_variant_tracks(model, ve_cfg.get("target_idx"), species)
 
     # Load variants via VariantData
     variant_data = _load_variant_data(ve_cfg, model.input_length)
@@ -61,11 +54,16 @@ def run_variant_effects(
 
     input_length = model.input_length
     batch_size = ve_cfg.get("batch_size", 32)
-    model.eval()
 
     # The scoring path regrex.score_variants uses too.
     effects = predict_variant_effects(
-        model, variant_data, tracks=target_indices, species=species, batch_size=batch_size
+        model,
+        variant_data,
+        tracks=target_indices,
+        species=species,
+        batch_size=batch_size,
+        bins=ve_cfg.get("bins"),
+        reduce_bins=ve_cfg.get("reduce_bins", "sum"),
     )
     if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
@@ -101,34 +99,6 @@ def run_variant_effects(
     )
 
 
-def _resolve_targets(ve_cfg, model, species):
-    """Resolve target indices and names from config and model."""
-    target_idx_cfg = ve_cfg.get("target_idx", None)
-    if target_idx_cfg is None:
-        target_indices = None
-    elif isinstance(target_idx_cfg, int):
-        target_indices = [target_idx_cfg]
-    else:
-        target_indices = list(target_idx_cfg)
-
-    if isinstance(model.target_names, dict):
-        sp = species
-        if sp not in model.target_names:
-            available = list(model.target_names.keys())
-            logger.error("Species %r not in model target_names. Available: %s", sp, available)
-            raise ValueError(f"Species '{sp}' not in model target_names. Available: {available}")
-        all_target_names = model.target_names[sp]
-    else:
-        all_target_names = model.target_names
-
-    if target_indices is None:
-        target_indices = list(range(len(all_target_names)))
-        logger.info(f"target_idx not specified; using all {len(target_indices)} available targets")
-
-    target_names = [all_target_names[i] for i in target_indices]
-    return target_indices, target_names
-
-
 def _load_variant_data(ve_cfg, input_length):
     """Load variants from VCF or TSV."""
     from regrex.data.inputs.variant_data import VariantData
@@ -149,6 +119,7 @@ def _load_variant_data(ve_cfg, input_length):
             tsv_path=gwas_file,
             fasta_path=ve_cfg.fasta_file,
             input_length=input_length,
+            variant_col=ve_cfg.get("variant_col"),
             sep=ve_cfg.get("separator", "\t"),
             chr_col=ve_cfg.get("chr_col", "CHR_ID"),
             pos_col=ve_cfg.get("pos_col", "CHR_POS"),

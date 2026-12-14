@@ -4,15 +4,18 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
+from omegaconf import OmegaConf
 
 import regrex
 from regrex.data.inputs.variant_data import VariantData
+from regrex.inference_tasks.variant_effects import run_variant_effects
 from regrex.interpretation.variant_effects import (
     VariantEffects,
     VariantProfiles,
     predict_variant_effects,
     predict_variant_profiles,
 )
+from regrex.utils.sequence_encoding import NUC_TO_IDX
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 32
@@ -76,6 +79,56 @@ class _ProfileModel(ConvScalarModel):
     @property
     def output_bins(self) -> int:
         return self.OUTPUT_BINS
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_runner_and_api_reduce_half_precision_profiles_in_float32(tmp_path, dtype):
+    class HalfProfile(_ProfileModel):
+        def forward(self, x):
+            # The one-unit per-bin effect has a mean of one third over the selected bins.
+            output = torch.full((len(x), self.output_bins, 2), 64.0, dtype=dtype, device=x.device)
+            output[:, 2, 1] += (x[:, SEQ_LEN // 2] == NUC_TO_IDX["T"]).to(dtype)
+            return output
+
+    model = HalfProfile(seq_len=SEQ_LEN, num_tracks=2)
+    fasta = tmp_path / "toy.fa"
+    fasta.write_text(">chrToy\n" + "ACGT" * SEQ_LEN + "\n")
+    table = tmp_path / "variants.tsv"
+    table.write_text("variant\nchrToy:64:T:A\n")
+    cfg = OmegaConf.create(
+        {
+            "plot": {"dpi": 50},
+            "variant_effects": {
+                "gwas_file": str(table),
+                "fasta_file": str(fasta),
+                "variant_col": "variant",
+                "bins": [1, 4],
+                "reduce_bins": "mean",
+                "plot_top_n": 0,
+            },
+        }
+    )
+    variants = VariantData.from_tsv(table, fasta, input_length=SEQ_LEN, variant_col="variant")
+    public_model = regrex.Model.from_module(model)
+    with pytest.raises(ValueError, match="Choose tracks"):
+        regrex.score_variants(public_model, variants)
+    with pytest.raises(ValueError, match="Choose tracks"):
+        run_variant_effects(model, cfg, tmp_path)
+
+    cfg.variant_effects.target_idx = "track_1"
+    run_variant_effects(model, cfg, tmp_path)
+    frame = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+    effects = regrex.score_variants(public_model, variants, tracks="track_1", bins=(1, 4), reduce_bins="mean")
+    profiles = regrex.variant_profiles(public_model, variants, tracks="track_1")
+    ref = profiles.reference[:, 1:4, 0].mean(axis=1)
+    alt = profiles.alternate[:, 1:4, 0].mean(axis=1)
+    for column, actual, expected in (
+        ("ref", effects.reference, ref),
+        ("alt", effects.alternate, alt),
+        ("delta", effects.delta, alt - ref),
+    ):
+        np.testing.assert_allclose(actual[:, 0], expected)
+        np.testing.assert_allclose(frame[f"{column}_track_1"], expected)
 
 
 class _MaskProfileModel(_ProfileModel):

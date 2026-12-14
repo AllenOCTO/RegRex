@@ -83,7 +83,7 @@ class VariantProfiles:
         return self.alternate - self.reference
 
 
-def _selected_tracks(
+def resolve_variant_tracks(
     model: BaseModel, tracks: str | int | Sequence[str | int] | None, species: str | None
 ) -> tuple[list[int], list[str]]:
     """Resolve ``tracks`` to distinct indices and distinctly named tracks, in the requested order."""
@@ -171,6 +171,8 @@ def _predict_pairs(
                 logger.error(msg)
                 raise ValueError(msg)
             variant_rows = np.arange(offset, offset + count, dtype=np.int64)
+            if output.dtype in (torch.float16, torch.bfloat16):
+                output = output.float()
             summary = summarise(output, np.concatenate([variant_rows, variant_rows]))
             ref_chunks.append(summary[:count].to(torch.float32).cpu().numpy())
             alt_chunks.append(summary[count:].to(torch.float32).cpu().numpy())
@@ -227,7 +229,7 @@ def predict_variant_effects(
         msg = f"bins must be a nonempty range within [0, {model.output_bins}]."
         logger.error(msg)
         raise ValueError(msg)
-    track_indices, track_names = _selected_tracks(model, tracks, species)
+    track_indices, track_names = resolve_variant_tracks(model, tracks, species)
     taken = sorted(
         {column for name in track_names for column in _prediction_columns(name)} & set(variants.metadata_df.columns)
     )
@@ -286,7 +288,7 @@ def predict_variant_profiles(
             ``batch_size`` is not positive, or the selected tracks are empty, repeated or
             share a name.
     """
-    track_indices, track_names = _selected_tracks(model, tracks, species)
+    track_indices, track_names = resolve_variant_tracks(model, tracks, species)
 
     def select(output: torch.Tensor, rows: npt.NDArray[np.int64]) -> torch.Tensor:
         """Keep the selected tracks of predictions ``(B, output_bins, C)``."""

@@ -14,6 +14,7 @@
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
     uv run regrex-variant-effects \
+        variant_effects.target_idx=0 \
         variant_effects.gwas_file=gwas.tsv \
         variant_effects.fasta_file=hg38.fa
     ```
@@ -203,18 +204,23 @@ fasta="hg38.fa", tracks=["track_name"])`. It returns paired REF and ALT predicti
 and their difference; see the [variant effect tutorial](../generated/tutorials/variant_effect_prediction.ipynb).
 To see where along the output a variant acts, `regrex.variant_profiles(model, variants[rows],
 tracks=["track_name"])` returns REF and ALT in every output bin for the variants you select;
-the command line draws its top-hit plots from the same profiles.
+the command line draws its top-hit plots from the same profiles. Choose tracks explicitly for multi-track
+models with `variant_effects.target_idx`. To average bins 2 and 3, set `variant_effects.bins=[2,4]`
+and `variant_effects.reduce_bins=mean`. For a TSV with a `chrom:pos:ref:alt` column, pass its name
+as `variant_effects.variant_col`.
 
 ```bash
 # From a GWAS Catalog TSV
 uv run regrex-variant-effects \
     model=enformer_pretrained \
+    variant_effects.target_idx=0 \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
 uv run regrex-variant-effects \
     model=enformer_pretrained \
+    variant_effects.target_idx=0 \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
 ```
