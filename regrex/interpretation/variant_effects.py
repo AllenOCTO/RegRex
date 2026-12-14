@@ -110,6 +110,30 @@ def resolve_variant_tracks(
     return track_indices, track_names
 
 
+def _select_prediction_head(
+    output: torch.Tensor | dict[str, torch.Tensor],
+    species: str | None,
+    requires_named_head: bool,
+    expected_shape: tuple[int, int, int],
+) -> torch.Tensor:
+    """Select the requested species and check (B, output_bins, C) before indexing tracks."""
+    if isinstance(output, dict):
+        if species is None or species not in output:
+            msg = f"Requested species {species!r} is missing from model output. Available heads: {list(output)}."
+            logger.error(msg)
+            raise ValueError(msg)
+        output = output[species]
+    elif requires_named_head:
+        msg = f"Cannot select species {species!r} from an unlabeled tensor. Return predictions keyed by species."
+        logger.error(msg)
+        raise ValueError(msg)
+    if output.shape != expected_shape:
+        msg = f"Expected model output {expected_shape} (B, output_bins, C) for species {species!r}; got {tuple(output.shape)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return output
+
+
 def _predict_pairs(
     model: BaseModel,
     variants: VariantData,
@@ -145,6 +169,9 @@ def _predict_pairs(
         msg = "batch_size must be positive."
         logger.error(msg)
         raise ValueError(msg)
+    target_names = model.target_names
+    requires_named_head = isinstance(target_names, dict) and len(target_names) > 1
+    track_count = len(model.track_names_for_species(species))
     device = next(model.parameters()).device
     geometry = variants.metadata()
     ref_chunks: list[npt.NDArray[np.float32]] = []
@@ -164,12 +191,9 @@ def _predict_pairs(
             paired = torch.cat((ref, alt), dim=0).to(device)
             paired_mask = torch.cat((mask, mask), dim=0).to(device)
             output = forward_with_content_mask(model, paired, content_mask=paired_mask)
-            if isinstance(output, dict):
-                output = output[species]
-            if output.ndim != 3 or output.shape[0] != 2 * count:
-                msg = f"Model output must be (B, output_bins, C); got {tuple(output.shape)}."
-                logger.error(msg)
-                raise ValueError(msg)
+            output = _select_prediction_head(
+                output, species, requires_named_head, (len(paired), model.output_bins, track_count)
+            )
             variant_rows = np.arange(offset, offset + count, dtype=np.int64)
             if output.dtype in (torch.float16, torch.bfloat16):
                 output = output.float()
