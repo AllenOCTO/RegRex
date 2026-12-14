@@ -16,8 +16,8 @@ from regrex.interpretation.variant_effects import (
     predict_variant_profiles,
     variant_bin_windows,
 )
-from regrex.utils.sequence_encoding import NUC_TO_IDX
 from regrex.models.base import ModelConstraints
+from regrex.utils.sequence_encoding import NUC_TO_IDX
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 32
