@@ -17,6 +17,7 @@ from regrex.interpretation.variant_effects import (
     variant_bin_windows,
 )
 from regrex.utils.sequence_encoding import NUC_TO_IDX
+from regrex.models.base import ModelConstraints
 from tests.interpretation.conftest import ConvScalarModel
 
 SEQ_LEN = 32
@@ -354,6 +355,17 @@ def test_variant_bin_windows_follow_the_variant_and_clip_at_the_output_edges():
 
     np.testing.assert_array_equal(variant_bin_windows(model, variants, 0), [[0, 1], [1, 2], [3, 4]])
     np.testing.assert_array_equal(variant_bin_windows(model, variants, 1), [[0, 2], [0, 3], [2, 4]])
+
+
+def test_variant_bin_windows_use_the_profile_bin_grid_for_an_odd_crop():
+    class OddCropProfile(_ProfileModel):
+        OUTPUT_BINS = 7
+        constraints = ModelConstraints(output_geometry="profile", bin_size=4)
+
+    model = OddCropProfile(seq_len=SEQ_LEN, num_tracks=1).eval()
+    np.testing.assert_array_equal(variant_bin_windows(model, _variants_at([0, 4, 27]), 0), [[0, 1], [1, 2], [6, 7]])
+    with pytest.raises(ValueError, match=r"outside input positions \[0, 28\)"):
+        variant_bin_windows(model, _variants_at([28]), 0)
 
 
 @pytest.mark.parametrize("reduce_bins", ["sum", "mean"])

@@ -22,7 +22,7 @@ from regrex.data.inputs.variant_data import VariantData
 from regrex.interpretation.utils import eval_mode
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.models.forward import forward_with_content_mask
-from regrex.utils.crop_geometry import center_crop_bounds
+from regrex.utils.crop_geometry import center_crop_bins_to_bp, center_crop_bounds
 from regrex.utils.logger import setup_logger
 from regrex.utils.sequence_utils import content_mask_for_padding
 
@@ -283,7 +283,10 @@ def variant_bin_windows(model: BaseModel, variants: VariantData, flank_bins: int
         )
         logger.error(msg)
         raise ValueError(msg)
-    covered_start, covered_end = center_crop_bounds(model.input_length, model.output_length_bp)
+    if model_output_geometry(model) == "profile":
+        covered_start, covered_end = center_crop_bins_to_bp(model.input_length, model.bin_size, model.output_bins)
+    else:
+        covered_start, covered_end = center_crop_bounds(model.input_length, model.output_length_bp)
     offsets = variants.variant_offsets()  # (N,)
     outside = int(((offsets < covered_start) | (offsets >= covered_end)).sum())
     if outside:
