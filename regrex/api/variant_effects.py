@@ -114,7 +114,7 @@ def variant_profiles(
 
     Example:
         >>> effects = regrex.score_variants(model, variants, tracks="D1_MSN")
-        >>> strongest = np.abs(effects.delta[:, 0]).argsort()[-5:]
+        >>> strongest = np.abs(effects.delta[:, 0]).argsort()[-5:].tolist()
         >>> profiles = regrex.variant_profiles(model, variants[strongest], tracks="D1_MSN")
 
     Where `score_variants` keeps one value per variant and track, this keeps the whole

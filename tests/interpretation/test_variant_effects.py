@@ -78,6 +78,54 @@ class _ProfileModel(ConvScalarModel):
         return self.OUTPUT_BINS
 
 
+class _MaskProfileModel(_ProfileModel):
+    """A profile model whose predictions depend on the biological content mask."""
+
+    consumes_content_mask = True
+
+    def __init__(self) -> None:
+        super().__init__(seq_len=SEQ_LEN, num_tracks=1)
+        self.seen_masks: list[torch.Tensor] = []
+
+    def forward(self, x: torch.Tensor, content_mask: torch.Tensor | None = None) -> torch.Tensor:
+        assert content_mask is not None
+        self.seen_masks.append(content_mask.clone())
+        position = torch.arange(SEQ_LEN, device=x.device, dtype=torch.float32)
+        mask_signal = (content_mask * position).sum(dim=1).reshape(-1, 1, 1)
+        return super().forward(x) + mask_signal
+
+
+def test_padded_variant_scores_and_profiles_use_content_masks_across_batches():
+    torch.manual_seed(0)
+    model = _MaskProfileModel().eval()
+    reference = ["ACGT" * 8, "ACGTN" * 5, "NACGT" * 4]
+    alternate = ["TCGT" + reference[0][4:], "TCGT" + reference[1][4:], "TACGT" + reference[2][5:]]
+    variants = VariantData.from_sequences(reference, alternate, input_length=SEQ_LEN)
+    expected_mask = torch.arange(SEQ_LEN).unsqueeze(0) < torch.tensor([32, 25, 20]).unsqueeze(1)
+
+    profiles = predict_variant_profiles(model, variants, batch_size=2)
+    torch.testing.assert_close(model.seen_masks[0], torch.cat((expected_mask[:2], expected_mask[:2])))
+    torch.testing.assert_close(model.seen_masks[1], expected_mask[2:].repeat(2, 1))
+    assert expected_mask[1, 24] and expected_mask[2, 0]  # biological N remains content
+
+    with torch.no_grad():
+        expected_ref = torch.cat(
+            [model(variants.wt_sequences[row : row + 1], expected_mask[row : row + 1]) for row in range(3)]
+        )
+        expected_alt = torch.cat(
+            [model(variants.alt_sequences[row : row + 1], expected_mask[row : row + 1]) for row in range(3)]
+        )
+    torch.testing.assert_close(torch.from_numpy(profiles.reference), expected_ref)
+    torch.testing.assert_close(torch.from_numpy(profiles.alternate), expected_alt)
+
+    model.seen_masks.clear()
+    effects = predict_variant_effects(model, variants, batch_size=2, reduce_bins="mean")
+    torch.testing.assert_close(model.seen_masks[0], torch.cat((expected_mask[:2], expected_mask[:2])))
+    torch.testing.assert_close(model.seen_masks[1], expected_mask[2:].repeat(2, 1))
+    torch.testing.assert_close(torch.from_numpy(effects.reference), expected_ref.mean(dim=1))
+    torch.testing.assert_close(torch.from_numpy(effects.alternate), expected_alt.mean(dim=1))
+
+
 def test_profiles_hold_every_output_bin_of_the_selected_tracks():
     torch.manual_seed(0)
     model = _ProfileModel(seq_len=SEQ_LEN, num_tracks=3).eval()
