@@ -15,6 +15,8 @@
 #       Remove previews/NAME.
 #   pages_branch.sh wait-build PAGES_DIR COMMIT_SHA
 #       Request a Pages build and wait until a build containing COMMIT_SHA is live.
+#   pages_branch.sh share-preview PAGES_DIR PR_NUMBER PREVIEW_URL HEAD_SHA CHANGED
+#       Wait for the public preview marker before posting its kind and URL on the PR.
 #   pages_branch.sh comment PR_NUMBER BODY
 #       Create or update the single docs-preview comment on a pull request.
 #
@@ -138,6 +140,47 @@ wait_build() {
   die "timed out waiting for a GitHub Pages build containing $expected"
 }
 
+share_preview() {
+  local pages=$1 pr=$2 url=$3 sha=$4 changed=$5 expected served marker_url body attempt
+  [[ "$changed" == "true" || "$changed" == "false" ]] || die "preview changed must be true or false"
+  validate_preview_name "pr-$pr"
+  expected="$(< "$pages/previews/pr-$pr/$MARKER_FILE")"
+  [[ "$expected" == "source $sha" || "$expected" == "executed $sha" ]] \
+    || die "preview pr-$pr has unexpected provenance '$expected' for head $sha"
+
+  # A Pages build of a later gh-pages commit can deliver this preview. The live
+  # marker identifies the actual artifact even when overlapping builds were cancelled.
+  marker_url="${url%/}/$MARKER_FILE"
+  # A workflow-token push needs an explicit build, even if a previous build
+  # of the same revision is already serving this marker.
+  if [[ "$changed" == true ]]; then
+    gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" > /dev/null
+  fi
+  for attempt in {1..60}; do
+    if served="$(curl --fail --silent --show-error --max-time 5 \
+      "$marker_url?head=$sha&poll=$EPOCHSECONDS-$attempt")"; then
+      if [[ "$served" == "$expected" || "$served" == "executed $sha" ]]; then
+        if [[ "$served" == "executed $sha" ]]; then
+          body="**Docs preview** with executed tutorials for \`$sha\`: $url"
+        else
+          body="**Docs preview** (source only, tutorials not executed) for \`$sha\`: $url
+
+Add the \`docs-preview\` label to execute the tutorials on Beaker; the executed site replaces this one at the same URL."
+        fi
+        upsert_comment "$pr" "$body"
+        echo "Docs preview: $url" >> "$GITHUB_STEP_SUMMARY"
+        return 0
+      fi
+    fi
+    if [[ "$attempt" == 1 && "$changed" == false ]]; then
+      # A previous push may have succeeded but its deployment failed.
+      gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" > /dev/null
+    fi
+    sleep 5
+  done
+  die "timed out waiting for '$expected' at $marker_url"
+}
+
 upsert_comment() {
   local pr=$1 body=$2 comment_id
   [[ "$pr" =~ ^[0-9]+$ ]] || die "PR number must be numeric, got '$pr'"
@@ -178,11 +221,15 @@ case "$command" in
     [[ $# -eq 2 ]] || die "usage: wait-build PAGES_DIR COMMIT_SHA"
     wait_build "$1" "$2"
     ;;
+  share-preview)
+    [[ $# -eq 5 ]] || die "usage: share-preview PAGES_DIR PR_NUMBER PREVIEW_URL HEAD_SHA CHANGED"
+    share_preview "$1" "$2" "$3" "$4" "$5"
+    ;;
   comment)
     [[ $# -eq 2 ]] || die "usage: comment PR_NUMBER BODY"
     upsert_comment "$1" "$2"
     ;;
   *)
-    die "unknown command '${command}'; expected push, publish-preview, delete-preview, wait-build or comment"
+    die "unknown command '${command}'; expected push, publish-preview, delete-preview, wait-build, share-preview or comment"
     ;;
 esac

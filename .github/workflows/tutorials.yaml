@@ -127,13 +127,7 @@ jobs:
           scripts/pages_branch.sh publish-preview build/pages "pr-$PR_NUMBER" build/site source "$HEAD_SHA"
 
       - name: Wait for Pages and share preview
-        if: steps.publish.outputs.changed == 'true'
+        if: steps.publish.outcome == 'success'
         env:
-          PAGES_COMMIT: ${{ steps.publish.outputs.commit_sha }}
-        run: |
-          scripts/pages_branch.sh wait-build build/pages "$PAGES_COMMIT"
-          scripts/pages_branch.sh comment "$PR_NUMBER" \
-            "**Docs preview** (source only, tutorials not executed) for \`$HEAD_SHA\`: $PREVIEW_URL
-
-          Add the \`docs-preview\` label to execute the tutorials on Beaker; the executed site replaces this one at the same URL."
-          echo "Docs preview: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+          PREVIEW_CHANGED: ${{ steps.publish.outputs.changed }}
+        run: scripts/pages_branch.sh share-preview build/pages "$PR_NUMBER" "$PREVIEW_URL" "$HEAD_SHA" "$PREVIEW_CHANGED"
