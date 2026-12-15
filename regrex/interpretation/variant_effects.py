@@ -1,0 +1,402 @@
+"""Variant effect prediction: paired reference and alternate predictions for a `BaseModel`.
+
+The scoring path shared by the public Python API (`regrex.score_variants`,
+`regrex.variant_profiles`) and the Hydra `variant_effects` runner. They only convert their
+inputs and hand a model and a `VariantData` to `predict_variant_effects` or
+`predict_variant_profiles`.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Literal
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+import torch
+from tqdm import tqdm
+
+from regrex.data.inputs.variant_data import VariantData
+from regrex.interpretation.utils import eval_mode
+from regrex.models.base import BaseModel
+from regrex.models.forward import forward_with_content_mask
+from regrex.utils.logger import setup_logger
+from regrex.utils.sequence_utils import content_mask_for_padding
+
+logger = setup_logger(__name__)
+
+#: Prefixes of the per-track columns `VariantEffects.to_dataframe` adds: REF, ALT and ALT minus REF.
+_PREDICTION_COLUMN_PREFIXES = ("ref", "alt", "delta")
+#: Prefix of the optional per-track log2 fold change column of `VariantEffects.to_dataframe`.
+_LOG2_FOLD_CHANGE_PREFIX = "log2fc"
+
+
+def _prediction_columns(track: str) -> tuple[str, ...]:
+    """Names of the REF, ALT and delta columns of ``track``, in that order."""
+    return tuple(f"{prefix}_{track}" for prefix in _PREDICTION_COLUMN_PREFIXES)
+
+
+def _log2_fold_change_column(track: str) -> str:
+    return f"{_LOG2_FOLD_CHANGE_PREFIX}_{track}"
+
+
+@dataclass(frozen=True, eq=False)
+class VariantEffects:
+    """Paired predictions in selected track order, all shaped ``(N, C)``.
+
+    ``delta`` is ALT minus REF after the requested output-bin reduction.
+    ``variants`` carries the input metadata in row order. Predictions are in
+    model-output units; they are not measured biological effects.
+    ``skipped`` counts the input records the loader left out, by reason (see
+    `VariantData.skipped`); it is empty when every record was scored.
+    """
+
+    variants: pd.DataFrame
+    tracks: tuple[str, ...]
+    reference: npt.NDArray[np.float32]
+    alternate: npt.NDArray[np.float32]
+    delta: npt.NDArray[np.float32]
+    skipped: Mapping[str, int] = field(default_factory=dict)
+
+    def log2_fold_change(self, pseudocount: float = 0.0) -> npt.NDArray[np.float32]:
+        """Return ``log2((ALT + pseudocount) / (REF + pseudocount))``, shape ``(N, C)``.
+
+        A fold change compares predictions on a ratio scale, so it is defined only where
+        both are positive. Models whose outputs can be zero or negative, such as
+        log-scale outputs, are compared with ``delta`` instead.
+
+        Raises:
+            ValueError: If ``pseudocount`` is negative or non-finite, or a REF or ALT
+                prediction is not finite and positive after adding it.
+        """
+        if pseudocount < 0:
+            msg = f"pseudocount must not be negative; got {pseudocount}."
+            logger.error(msg)
+            raise ValueError(msg)
+        if not np.isfinite(pseudocount):
+            msg = f"pseudocount must be finite; got {pseudocount}."
+            logger.error(msg)
+            raise ValueError(msg)
+        reference = self.reference.astype(np.float64) + pseudocount
+        alternate = self.alternate.astype(np.float64) + pseudocount
+        not_positive = int(
+            ((~np.isfinite(reference)) | (~np.isfinite(alternate)) | (reference <= 0) | (alternate <= 0)).sum()
+        )
+        if not_positive:
+            msg = (
+                f"log2 fold change needs positive predictions, but {not_positive} of {reference.size} "
+                f"REF/ALT pairs are not finite and positive after adding pseudocount={pseudocount:g}. "
+                "Pass a larger pseudocount, "
+                "or use delta for a model whose outputs can be zero or negative."
+            )
+            logger.error(msg)
+            raise ValueError(msg)
+        return np.log2(alternate / reference).astype(np.float32)
+
+    def to_dataframe(self, *, log2_fold_change: bool = False, pseudocount: float = 0.0) -> pd.DataFrame:
+        """Return variant metadata and one REF, ALT and delta column per track.
+
+        With ``log2_fold_change``, a ``log2fc_<track>`` column follows each delta column,
+        computed by `log2_fold_change` with ``pseudocount``.
+        """
+        frame = self.variants.reset_index(drop=True).copy()
+        fold_change = self.log2_fold_change(pseudocount) if log2_fold_change else None
+        for index, track in enumerate(self.tracks):
+            ref_column, alt_column, delta_column = _prediction_columns(track)
+            frame[ref_column] = self.reference[:, index]
+            frame[alt_column] = self.alternate[:, index]
+            frame[delta_column] = self.delta[:, index]
+            if fold_change is not None:
+                frame[_log2_fold_change_column(track)] = fold_change[:, index]
+        return frame
+
+
+@dataclass(frozen=True, eq=False)
+class VariantProfiles:
+    """Paired predictions along the model output, both shaped ``(N, output_bins, C)``.
+
+    ``reference`` and ``alternate`` hold every output bin of the selected tracks, in
+    selected track order, so they show where along the output a variant changes the
+    prediction. ``variants`` carries the input metadata in row order. Predictions are in
+    model-output units; they are not measured biological effects.
+    """
+
+    variants: pd.DataFrame
+    tracks: tuple[str, ...]
+    reference: npt.NDArray[np.float32]
+    alternate: npt.NDArray[np.float32]
+
+    @property
+    def delta(self) -> npt.NDArray[np.float32]:
+        """ALT minus REF in every output bin, shape ``(N, output_bins, C)``."""
+        return self.alternate - self.reference
+
+
+def resolve_variant_tracks(
+    model: BaseModel, tracks: str | int | Sequence[str | int] | None, species: str | None
+) -> tuple[list[int], list[str]]:
+    """Resolve ``tracks`` to distinct indices and distinctly named tracks, in the requested order."""
+    if tracks is None:
+        names = model.track_names_for_species(species)
+        if len(names) != 1:
+            msg = "Choose tracks for a multi-track model."
+            logger.error(msg)
+            raise ValueError(msg)
+        tracks = 0
+    track_indices, track_names = model.resolve_tracks(tracks, species)
+    requested = [tracks] if isinstance(tracks, (str, int)) else tracks
+    requested_names = {track for track in requested if isinstance(track, str)}
+    if requested_names:
+        counts = Counter(model.track_names_for_species(species))
+        ambiguous = sorted(name for name in requested_names if counts[name] > 1)
+        if ambiguous:
+            msg = f"Ambiguous track names {ambiguous} in the selected head. Use the intended channel index."
+            logger.error(msg)
+            raise ValueError(msg)
+    if not track_indices or len(set(track_indices)) != len(track_indices):
+        msg = "tracks must be nonempty and unique."
+        logger.error(msg)
+        raise ValueError(msg)
+    shared_names = sorted({name for name in track_names if track_names.count(name) > 1})
+    if shared_names:
+        msg = (
+            f"Selected tracks share the names {shared_names}, so their predictions cannot be told apart. "
+            "Score tracks with the same name in separate calls, one index each."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+    return track_indices, track_names
+
+
+def _select_prediction_head(
+    output: torch.Tensor | dict[str, torch.Tensor],
+    species: str | None,
+    requires_named_head: bool,
+    expected_shape: tuple[int, int, int],
+) -> torch.Tensor:
+    """Select the requested species and check (B, output_bins, C) before indexing tracks."""
+    if isinstance(output, dict):
+        if species is None or species not in output:
+            msg = f"Requested species {species!r} is missing from model output. Available heads: {list(output)}."
+            logger.error(msg)
+            raise ValueError(msg)
+        output = output[species]
+    elif requires_named_head:
+        msg = f"Cannot select species {species!r} from an unlabeled tensor. Return predictions keyed by species."
+        logger.error(msg)
+        raise ValueError(msg)
+    if output.shape != expected_shape:
+        msg = f"Expected model output {expected_shape} (B, output_bins, C) for species {species!r}; got {tuple(output.shape)}."
+        logger.error(msg)
+        raise ValueError(msg)
+    return output
+
+
+def _predict_pairs(
+    model: BaseModel,
+    variants: VariantData,
+    *,
+    species: str | None,
+    batch_size: int,
+    summarise: Callable[[torch.Tensor, npt.NDArray[np.int64]], torch.Tensor],
+    summary_shape: tuple[int, ...],
+) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.float32]]:
+    """Predict the REF and ALT window of every variant and keep a summary of each prediction.
+
+    The one place the model is run on variants: on its current device, in evaluation mode
+    with every module's mode put back afterwards, without gradients, and with the content
+    mask of padded windows.
+
+    Args:
+        model: The model to score with.
+        variants: Paired REF and ALT windows ``(N, input_length)`` of the model's input length.
+        species: Species whose output is used; required for a multi-species model.
+        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+        summarise: Maps predictions ``(B, output_bins, C)`` for the variants ``rows``
+            ``(B,)`` to the tensor kept for each, ``(B, *summary_shape)``.
+        summary_shape: Shape of one summary, used when there are no variants.
+
+    Returns:
+        The REF and ALT summaries, each ``(N, *summary_shape)``, float32.
+    """
+    if variants.input_length != model.input_length:
+        msg = f"Variant window length {variants.input_length} differs from model input length {model.input_length}."
+        logger.error(msg)
+        raise ValueError(msg)
+    if batch_size <= 0:
+        msg = "batch_size must be positive."
+        logger.error(msg)
+        raise ValueError(msg)
+    target_names = model.target_names
+    requires_named_head = isinstance(target_names, dict) and len(target_names) > 1
+    track_count = len(model.track_names_for_species(species))
+    device = next(model.parameters()).device
+    geometry = variants.metadata()
+    ref_chunks: list[npt.NDArray[np.float32]] = []
+    alt_chunks: list[npt.NDArray[np.float32]] = []
+    offset = 0
+    with (
+        torch.no_grad(),
+        eval_mode(model),
+        tqdm(total=len(variants), desc="Scoring variants", unit="var") as progress,
+    ):
+        for ref, alt, _ in variants.iter_batches(batch_size):
+            count = len(ref)
+            rows = geometry[offset : offset + count]
+            left_pad = np.asarray([row["left_pad"] for row in rows], dtype=np.int64)
+            right_pad = np.asarray([row["right_pad"] for row in rows], dtype=np.int64)
+            mask = torch.from_numpy(content_mask_for_padding(left_pad, right_pad, model.input_length))
+            paired = torch.cat((ref, alt), dim=0).to(device)
+            paired_mask = torch.cat((mask, mask), dim=0).to(device)
+            output = forward_with_content_mask(model, paired, content_mask=paired_mask)
+            output = _select_prediction_head(
+                output, species, requires_named_head, (len(paired), model.output_bins, track_count)
+            )
+            variant_rows = np.arange(offset, offset + count, dtype=np.int64)
+            if output.dtype in (torch.float16, torch.bfloat16):
+                output = output.float()
+            summary = summarise(output, np.concatenate([variant_rows, variant_rows]))
+            ref_chunks.append(summary[:count].to(torch.float32).cpu().numpy())
+            alt_chunks.append(summary[count:].to(torch.float32).cpu().numpy())
+            offset += count
+            progress.update(count)
+    empty = np.empty((0, *summary_shape), dtype=np.float32)
+    reference = np.concatenate(ref_chunks) if ref_chunks else empty
+    alternate = np.concatenate(alt_chunks) if alt_chunks else empty
+    return reference, alternate
+
+
+def predict_variant_effects(
+    model: BaseModel,
+    variants: VariantData,
+    *,
+    tracks: str | int | Sequence[str | int] | None = None,
+    species: str | None = None,
+    batch_size: int = 32,
+    reduce_bins: Literal["sum", "mean"] = "sum",
+    bins: tuple[int, int] | None = None,
+) -> VariantEffects:
+    """Predict REF, ALT and ALT minus REF for every variant, reduced over output bins.
+
+    The model is used on its current device. It is scored in evaluation mode, so dropout
+    and batch statistics do not change the predictions, and every module's training mode
+    is put back afterwards. Padded windows are scored with their content mask.
+
+    Args:
+        model: The model to score with.
+        variants: Paired REF and ALT windows ``(N, input_length)`` of the model's input length.
+        tracks: Track names or indices, returned in this order. May be omitted only for a
+            single-track model. Selected tracks must have distinct names.
+        species: Species whose tracks are scored; required for a multi-species model.
+        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+        reduce_bins: How the output bins are reduced, ``"sum"`` or ``"mean"``.
+        bins: Half-open range ``(first, last)`` of output bins to reduce over; all bins
+            when omitted.
+
+    Returns:
+        The predictions ``(N, C)`` in selected track order, with the variant metadata and
+        the counts of records the loader left out.
+
+    Raises:
+        ValueError: If the window length differs from the model's input length, an option
+            is out of range, the selected tracks are empty, repeated or share a name, or
+            the variant metadata already holds a ``ref_``, ``alt_``, ``delta_`` or
+            ``log2fc_`` column of a selected track (each prediction gets its own column in
+            `VariantEffects.to_dataframe`).
+    """
+    if reduce_bins not in ("sum", "mean"):
+        msg = "reduce_bins must be 'sum' or 'mean'."
+        logger.error(msg)
+        raise ValueError(msg)
+    if bins is not None and (len(bins) != 2 or not 0 <= bins[0] < bins[1] <= model.output_bins):
+        msg = f"bins must be a nonempty range within [0, {model.output_bins}]."
+        logger.error(msg)
+        raise ValueError(msg)
+    track_indices, track_names = resolve_variant_tracks(model, tracks, species)
+    taken = sorted(
+        {column for name in track_names for column in (*_prediction_columns(name), _log2_fold_change_column(name))}
+        & set(variants.metadata_df.columns)
+    )
+    if taken:
+        msg = (
+            f"Variant metadata already has the columns {taken}, which hold the predictions in "
+            "VariantEffects.to_dataframe(). Rename them in metadata_df before scoring."
+        )
+        logger.error(msg)
+        raise ValueError(msg)
+
+    def reduce(output: torch.Tensor, rows: npt.NDArray[np.int64]) -> torch.Tensor:
+        """Reduce predictions ``(B, output_bins, C)`` for variants ``rows`` to ``(B, C)`` over their bins."""
+        selected = output[:, slice(*bins) if bins is not None else slice(None), :][:, :, track_indices]
+        return selected.sum(dim=1) if reduce_bins == "sum" else selected.mean(dim=1)
+
+    reference, alternate = _predict_pairs(
+        model,
+        variants,
+        species=species,
+        batch_size=batch_size,
+        summarise=reduce,
+        summary_shape=(len(track_names),),
+    )
+    skipped = variants.skipped
+    if skipped:
+        logger.warning(
+            "Scored %d variant(s); %d input record(s) were left out while loading, by reason: %s",
+            len(reference),
+            sum(skipped.values()),
+            skipped,
+        )
+    return VariantEffects(
+        variants.metadata_df.copy(), tuple(track_names), reference, alternate, alternate - reference, skipped
+    )
+
+
+def predict_variant_profiles(
+    model: BaseModel,
+    variants: VariantData,
+    *,
+    tracks: str | int | Sequence[str | int] | None = None,
+    species: str | None = None,
+    batch_size: int = 32,
+) -> VariantProfiles:
+    """Predict REF and ALT in every output bin for every variant.
+
+    Use it to see where along the output a variant changes the prediction, for a handful
+    of variants: the result holds ``output_bins`` values per variant and track, where
+    `predict_variant_effects` keeps one. The model is run exactly as there.
+
+    Args:
+        model: The model to score with.
+        variants: Paired REF and ALT windows ``(N, input_length)`` of the model's input length.
+        tracks: Track names or indices, returned in this order. May be omitted only for a
+            single-track model. Selected tracks must have distinct names.
+        species: Species whose tracks are scored; required for a multi-species model.
+        batch_size: Variants per forward pass; each pass holds the REF and ALT windows.
+
+    Returns:
+        The predictions ``(N, output_bins, C)`` in selected track order, with the variant
+        metadata.
+
+    Raises:
+        ValueError: If the window length differs from the model's input length,
+            ``batch_size`` is not positive, or the selected tracks are empty, repeated or
+            share a name.
+    """
+    track_indices, track_names = resolve_variant_tracks(model, tracks, species)
+
+    def select(output: torch.Tensor, rows: npt.NDArray[np.int64]) -> torch.Tensor:
+        """Keep the selected tracks of predictions ``(B, output_bins, C)``."""
+        return output[:, :, track_indices]
+
+    reference, alternate = _predict_pairs(
+        model,
+        variants,
+        species=species,
+        batch_size=batch_size,
+        summarise=select,
+        summary_shape=(model.output_bins, len(track_names)),
+    )
+    return VariantProfiles(variants.metadata_df.copy(), tuple(track_names), reference, alternate)

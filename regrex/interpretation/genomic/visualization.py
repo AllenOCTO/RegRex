@@ -644,6 +644,8 @@ def plot_variant_effect(
     dpi: int = 300,
     plot_start: int | None = None,
     plot_end: int | None = None,
+    *,
+    input_length: int | None = None,
 ) -> plt.Figure:
     """Create a multi-panel variant effect plot with WT and ALT prediction tracks.
 
@@ -665,7 +667,10 @@ def plot_variant_effect(
     chrom
         Chromosome name (for x-axis label).
     window_start, window_end
-        Genomic coordinates of the sequence window (0-based, half-open).
+        Genomic coordinates of the biological sequence (0-based, half-open).
+    input_length
+        Model input length, including right padding on short contigs. Defaults to the genomic span.
+        Output bins are located on this grid and clipped to their overlap with the contig.
     var_pos
         Variant position (0-based, within the window).
     ref_base
@@ -701,27 +706,46 @@ def plot_variant_effect(
     -------
     matplotlib.figure.Figure
     """
-    delta_bins = alt_bins - wt_bins
     n_bins = len(wt_bins)
     # The output bins cover the centre of the input window, cropped on the bin grid as models such
     # as Enformer crop their binned output.
-    if n_bins * bin_size > window_end - window_start:
+    content_length = window_end - window_start
+    if input_length is None:
+        input_length = content_length
+    if not 0 < content_length <= input_length:
+        msg = f"Expected a genomic span in [1, {input_length}] bp, got {content_length} bp."
+        logger.error(msg)
+        raise ValueError(msg)
+    if n_bins * bin_size > input_length:
         msg = (
-            f"{n_bins} output bins of {bin_size} bp do not fit in the {window_end - window_start:,} bp window "
+            f"{n_bins} output bins of {bin_size} bp do not fit in the {input_length:,} bp model input "
             f"{chrom}:{window_start}-{window_end}; pass the model's output bin size and the input window it predicted from."
         )
         logger.error(msg)
         raise ValueError(msg)
-    crop_start, _ = center_crop_bins_to_bp(window_end - window_start, bin_size, n_bins)
-    bin_centers = window_start + crop_start + (np.arange(n_bins) + 0.5) * bin_size
+    crop_start, _ = center_crop_bins_to_bp(input_length, bin_size, n_bins)
+    bin_starts = window_start + crop_start + np.arange(n_bins) * bin_size
+    if content_length < input_length:
+        # Draw the genomic part of each bin at its actual extent. The centre of a partial
+        # bin can lie in padding, and fully padded bins have no genomic coordinates.
+        visible = bin_starts < window_end
+        left = bin_starts[visible]
+        prediction_x = np.column_stack((left, np.minimum(left + bin_size, window_end))).ravel()
+        wt_bins = np.repeat(wt_bins[visible], 2)
+        alt_bins = np.repeat(alt_bins[visible], 2)
+    else:
+        prediction_x = bin_starts + bin_size / 2
+    delta_bins = alt_bins - wt_bins
     var_genomic = window_start + var_pos  # genomic coordinate of variant
     _model_bin_size = model_bin_size if model_bin_size is not None else bin_size
 
-    # Y-axis label positioning (horizontal labels on left side)
-
     # Determine x-axis display range: custom region or full window
-    display_start = plot_start if plot_start is not None else window_start
-    display_end = plot_end if plot_end is not None else window_end
+    display_start = max(window_start, plot_start) if plot_start is not None else window_start
+    display_end = min(window_end, plot_end) if plot_end is not None else window_end
+    if display_end <= display_start:
+        msg = f"Plot range must overlap the genomic window {chrom}:{window_start}-{window_end}."
+        logger.error(msg)
+        raise ValueError(msg)
 
     # Build track list
     tracks: list[str] = ["wt", "alt", "delta"]
@@ -746,27 +770,29 @@ def plot_variant_effect(
     if n_tracks == 1:
         axes = [axes]
 
-    y_max = max(np.max(np.abs(wt_bins)), np.max(np.abs(alt_bins)), 1e-9) * 1.15
+    y_max = max(np.max(np.abs(wt_bins), initial=0), np.max(np.abs(alt_bins), initial=0), 1e-9) * 1.15
 
     legend_entries: list[Artist] = []
     for ax_i, track_name in enumerate(tracks):
         ax = axes[ax_i]
 
         if track_name == "wt":
-            ax.fill_between(bin_centers, 0, wt_bins, color=SIGNAL_COLORS["reference"], alpha=0.75, linewidth=0)
-            ax.plot(bin_centers, wt_bins, color=SIGNAL_COLORS["reference"], linewidth=0.6)
+            if not len(wt_bins):
+                ax.text(0.5, 0.5, "Output bins fall outside the contig", ha="center", transform=ax.transAxes)
+            ax.fill_between(prediction_x, 0, wt_bins, color=SIGNAL_COLORS["reference"], alpha=0.75, linewidth=0)
+            ax.plot(prediction_x, wt_bins, color=SIGNAL_COLORS["reference"], linewidth=0.6)
             ax.set_ylabel(f"WT (ref {ref_base})", rotation=0, ha="right", va="center")
             ax.set_ylim(0, y_max)
 
         elif track_name == "alt":
-            ax.fill_between(bin_centers, 0, alt_bins, color=SIGNAL_COLORS["alternative"], alpha=0.75, linewidth=0)
-            ax.plot(bin_centers, alt_bins, color=SIGNAL_COLORS["alternative"], linewidth=0.6)
+            ax.fill_between(prediction_x, 0, alt_bins, color=SIGNAL_COLORS["alternative"], alpha=0.75, linewidth=0)
+            ax.plot(prediction_x, alt_bins, color=SIGNAL_COLORS["alternative"], linewidth=0.6)
             ax.set_ylabel(f"ALT ({alt_allele})", rotation=0, ha="right", va="center")
             ax.set_ylim(0, y_max)
 
         elif track_name == "delta":
             ax.fill_between(
-                bin_centers,
+                prediction_x,
                 delta_bins,
                 0,
                 where=delta_bins >= 0,
@@ -776,7 +802,7 @@ def plot_variant_effect(
                 label="ALT > WT",
             )
             ax.fill_between(
-                bin_centers,
+                prediction_x,
                 delta_bins,
                 0,
                 where=delta_bins < 0,

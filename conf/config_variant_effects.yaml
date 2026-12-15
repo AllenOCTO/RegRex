@@ -21,14 +21,20 @@ variant_effects:
   vcf_file: null                         # path to VCF/BCF/GVCF (set vcf_file OR gwas_file)
   gwas_file: null                        # path to GWAS Catalog TSV (set vcf_file OR gwas_file)
   fasta_file: ???                        # reference genome FASTA (required)
-  target_idx: null                       # track index (int), list of ints, or null for all
+  reference_assembly: null               # optional FASTA assembly label written to targets.txt
+  target_idx: null                       # track index/name or list; required for multi-track models
+  bins: null                             # [first, last) output bins; null uses all bins
+  reduce_bins: sum                       # sum or mean over selected bins
   batch_size: 8
   max_variants: null                     # cap number of variants (null = all)
   output_file: variant_effects.tsv
+  log2_fold_change: false                # also write log2fc_<track> = log2((ALT + pseudocount) / (REF + pseudocount))
+  pseudocount: 0.0                       # added to REF and ALT for log2_fold_change; predictions must then be positive
   plot_top_n: 10
   mapped_gene_col: MAPPED_GENE
   separator: "\t"
   # Column names — defaults match GWAS Catalog format
+  variant_col: null                      # optional column of chromosome:position:REF:ALT identifiers
   chr_col: CHR_ID
   pos_col: CHR_POS
   allele_col: "STRONGEST SNP-RISK ALLELE"

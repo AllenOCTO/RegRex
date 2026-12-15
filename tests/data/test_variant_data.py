@@ -424,9 +424,10 @@ class TestFromTsvVariantCol:
         return path
 
     def test_loads_valid_snps(self, variant_tsv, fasta_path):
-        # "bad_row" is unparseable; chr1:300:A:A is ref==alt (but still a valid SNP format, gets loaded)
+        # The second and fourth records declare a REF that differs from the FASTA.
         vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")
-        assert len(vd) >= 2
+        assert vd.metadata_df["pos"].tolist() == [100]
+        assert vd.skipped == {"reference_mismatch": 2, "unparsed": 1}
 
     def test_sequence_shape(self, variant_tsv, fasta_path):
         vd = VariantData.from_tsv(variant_tsv, fasta_path, INPUT_LENGTH, variant_col="variant")

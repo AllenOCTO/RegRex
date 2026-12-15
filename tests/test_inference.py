@@ -7,8 +7,9 @@ import pandas as pd
 import pytest
 import torch
 
+import regrex
 from regrex.data.inputs.sequence_data import SequenceData
-from regrex.data.inputs.variant_data import _normalise_chrom
+from regrex.data.inputs.variant_data import VariantData, _normalise_chrom
 from regrex.data.inputs.variant_data import _parse_gwas_allele as _parse_risk_allele
 from regrex.inference import _load_seq_data, load_sequences_from_fasta, load_sequences_from_tabular
 from regrex.inference_tasks import (
@@ -2125,6 +2126,39 @@ class TestRunVariantEffects:
         pngs = list(tmp_path.glob("variant_effects_top1_*.png"))
         assert len(pngs) >= 1
 
+    def test_short_contig_scalar_plot_aligns_with_conservation(self, conv_model, tmp_path, monkeypatch):
+        import pyBigWig
+
+        from regrex.interpretation.genomic import visualization
+        from regrex.models.base import ModelConstraints
+
+        monkeypatch.setattr(conv_model, "constraints", ModelConstraints("scalar"), raising=False)
+        fasta = tmp_path / "short.fa"
+        _write_fasta(fasta, {"chr1": "ACGTA"})
+        variants = tmp_path / "short.tsv"
+        _make_gwas_df(CHR_POS=[4]).to_csv(variants, sep="\t", index=False)
+        track = tmp_path / "phylop.bw"
+        with pyBigWig.open(str(track), "w") as bw:
+            bw.addHeader([("chr1", 5)])
+            bw.addEntries("chr1", 0, values=[0.0, 1.0, 2.0, 3.0, 4.0], span=1, step=1)
+
+        figures = []
+        plot = visualization.plot_variant_effect
+
+        def capture(**kwargs):
+            fig = plot(**kwargs)
+            figures.append(fig)
+            return fig
+
+        monkeypatch.setattr(visualization, "plot_variant_effect", capture)
+        cfg = self._make_cfg(tmp_path, fasta, variants, **{"variant_effects.phylop_file": str(track)})
+        run_variant_effects(conv_model, cfg, tmp_path)
+        wt, _, _, conservation = figures[0].axes
+        np.testing.assert_array_equal(wt.lines[0].get_xdata(), [0, 5])
+        np.testing.assert_array_equal(wt.lines[1].get_xdata(), [3, 3])  # 1-based position 4
+        np.testing.assert_array_equal(conservation.lines[0].get_xdata(), np.arange(5) + 0.5)
+        np.testing.assert_array_equal(conservation.lines[0].get_ydata(), np.arange(5))
+
     @pytest.mark.parametrize("geometry", ["scalar", "profile"])
     def test_top_hit_plot_bins_follow_the_declared_geometry(
         self, conv_model, tmp_path, fasta_path, gwas_tsv, monkeypatch, geometry
@@ -2142,6 +2176,27 @@ class TestRunVariantEffects:
             window = kw["window_end"] - kw["window_start"]
             assert kw["bin_size"] == (window if geometry == "scalar" else conv_model.bin_size)
 
+    def test_top_hit_plot_draws_the_profiles_of_the_public_api(
+        self, conv_model, tmp_path, fasta_path, gwas_tsv, monkeypatch
+    ):
+        """The plotted REF and ALT profiles come from the scoring path, not a second forward loop."""
+        from regrex.interpretation.genomic import visualization
+
+        calls = []
+        plot = visualization.plot_variant_effect
+        monkeypatch.setattr(visualization, "plot_variant_effect", lambda **kw: calls.append(kw) or plot(**kw))
+        run_variant_effects(conv_model, self._make_cfg(tmp_path, fasta_path, gwas_tsv), tmp_path)
+
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        profiles = regrex.variant_profiles(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        assert len(calls) == 1
+        np.testing.assert_allclose(calls[0]["wt_bins"], profiles.reference[0, :, 0], rtol=1e-5, atol=1e-7)
+        np.testing.assert_allclose(calls[0]["alt_bins"], profiles.alternate[0, :, 0], rtol=1e-5, atol=1e-7)
+        offset = calls[0]["var_pos"]
+        assert variants.wt_sequences[0, offset] != variants.alt_sequences[0, offset], (
+            "the marked position is the variant"
+        )
+
     def test_output_has_delta_column(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
         run_variant_effects(conv_model, cfg, tmp_path)
@@ -2157,6 +2212,37 @@ class TestRunVariantEffects:
         assert "ref" in df.columns
         assert "alt" in df.columns
         assert df["alt"].iloc[0] == "C"
+
+    def test_matches_public_api(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """The runner's TSV carries the same paired predictions as regrex.score_variants."""
+        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv)
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        effects = regrex.score_variants(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        assert len(df) == len(effects.variants) == 1
+        for column, expected in (("ref", effects.reference), ("alt", effects.alternate), ("delta", effects.delta)):
+            np.testing.assert_allclose(df[f"{column}_track_0"].to_numpy(), expected[:, 0], rtol=1e-5)
+
+    def test_log2_fold_change_column_matches_public_api(self, conv_model, tmp_path, fasta_path, gwas_tsv):
+        """`log2_fold_change` adds the column the Python result computes; it is absent by default."""
+        pseudocount = 100.0  # larger than any prediction of the toy model, so every ratio is defined
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_tsv,
+            **{"variant_effects.log2_fold_change": True, "variant_effects.pseudocount": pseudocount},
+        )
+        run_variant_effects(conv_model, cfg, tmp_path)
+        df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
+        variants = VariantData.from_tsv(gwas_tsv, fasta_path, input_length=SEQ_LEN)
+        effects = regrex.score_variants(regrex.Model.from_module(conv_model), variants, tracks=[0])
+        np.testing.assert_allclose(
+            df["log2fc_track_0"].to_numpy(), effects.log2_fold_change(pseudocount)[:, 0], rtol=1e-4, atol=1e-7
+        )
+
+        run_variant_effects(conv_model, self._make_cfg(tmp_path, fasta_path, gwas_tsv), tmp_path)
+        assert "log2fc_track_0" not in pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t").columns
 
     def test_identity_mutation_gives_zero_delta(self, conv_model, tmp_path, fasta_path, tmp_path_factory):
         """When the risk allele equals the reference base, delta must be 0."""
@@ -2196,13 +2282,22 @@ class TestRunVariantEffects:
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
         assert len(df) == 1
 
-    def test_multiple_target_indices(self, conv_model, tmp_path, fasta_path, gwas_tsv):
-        """Requesting multiple target tracks produces one delta column per track."""
-        cfg = self._make_cfg(tmp_path, fasta_path, gwas_tsv, **{"variant_effects.target_idx": [0, 1]})
+    @pytest.mark.parametrize("assembly", [None, "GRCm39"])
+    def test_multiple_target_indices(self, conv_model, tmp_path, fasta_path, gwas_tsv, assembly):
+        """Both exports retain the requested track order and the configured reference assembly."""
+        cfg = self._make_cfg(
+            tmp_path,
+            fasta_path,
+            gwas_tsv,
+            **{"variant_effects.target_idx": [2, 0], "variant_effects.reference_assembly": assembly},
+        )
         run_variant_effects(conv_model, cfg, tmp_path)
         df = pd.read_csv(tmp_path / "variant_effects.tsv", sep="\t")
-        assert "delta_track_0" in df.columns
-        assert "delta_track_1" in df.columns
+        assert df.filter(regex=r"^delta_").columns.tolist() == ["delta_track_2", "delta_track_0"]
+        targets = pd.read_csv(tmp_path / "targets.txt", sep="\t", keep_default_na=False)
+        assert targets["index"].tolist() == [2, 0]
+        assert targets["identifier"].tolist() == ["track_2", "track_0"]
+        assert targets["genome"].tolist() == [assembly or ""] * 2
 
     def test_passthrough_of_gwas_columns(self, conv_model, tmp_path, fasta_path, gwas_tsv):
         """All original GWAS columns plus target_idx and target_name must be present in the output."""

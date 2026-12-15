@@ -105,6 +105,33 @@ def test_variant_effect_bins_follow_the_model_bin_grid() -> None:
     visualization.plt.close(fig)
 
 
+@pytest.mark.parametrize(
+    ("content_length", "expected_x", "expected_y"),
+    [(37, [20, 30, 30, 37], [1, 1, 2, 2]), (9, [], [])],
+)
+def test_variant_effect_draws_only_profile_bins_overlapping_the_contig(content_length, expected_x, expected_y):
+    # The 80 bp model crops eight 10 bp bins to four: the first retained interval is [20, 30).
+    fig = visualization.plot_variant_effect(
+        chrom="chrShort",
+        window_start=0,
+        window_end=content_length,
+        input_length=80,
+        var_pos=4,
+        ref_base="A",
+        alt_allele="G",
+        wt_bins=np.array([1, 2, 300, 400]),
+        alt_bins=np.zeros(4),
+        bin_size=10,
+        plot_end=80,
+    )
+    wt = fig.axes[0]
+    np.testing.assert_array_equal(wt.lines[0].get_xdata(), expected_x)
+    np.testing.assert_array_equal(wt.lines[0].get_ydata(), expected_y)
+    assert wt.get_xlim() == (0, content_length)
+    assert wt.get_ylim()[1] < 3
+    visualization.plt.close(fig)
+
+
 def test_variant_effect_rejects_bins_wider_than_the_window() -> None:
     with pytest.raises(ValueError, match="do not fit"):
         _variant_figure(window_end=1030)

@@ -5,11 +5,15 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import torch
 from omegaconf import DictConfig
-from tqdm import tqdm
 
+from regrex.data.inputs.variant_data import variant_window
 from regrex.inference_tasks._common import sanitize_track_name
+from regrex.interpretation.variant_effects import (
+    predict_variant_effects,
+    predict_variant_profiles,
+    resolve_variant_tracks,
+)
 from regrex.models.base import BaseModel, model_output_geometry
 from regrex.utils.logger import setup_logger
 
@@ -37,23 +41,10 @@ def run_variant_effects(
     """
     from pyfaidx import Fasta
 
-    from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
-
     ve_cfg = cfg.variant_effects
     species = cfg.get("species")
 
-    # Validate species for multi-species models
-    if isinstance(model.target_names, dict) and species is None:
-        available = list(model.target_names.keys())
-        msg = (
-            f"Model has multiple species heads {available} but 'species' is not set. "
-            f"Add species={available[0]!r} to your command."
-        )
-        logger.error(msg)
-        raise ValueError(msg)
-
-    # Resolve target indices / names
-    target_indices, target_names = _resolve_targets(ve_cfg, model, species)
+    target_indices, target_names = resolve_variant_tracks(model, ve_cfg.get("target_idx"), species)
 
     # Load variants via VariantData
     variant_data = _load_variant_data(ve_cfg, model.input_length)
@@ -63,22 +54,30 @@ def run_variant_effects(
 
     input_length = model.input_length
     batch_size = ve_cfg.get("batch_size", 32)
-    device = str(next(model.parameters()).device)
-    model.eval()
 
-    # GPU inference
-    results = _run_inference(model, variant_data, target_indices, target_names, batch_size, device, species)
-
-    if not results:
+    # The scoring path regrex.score_variants uses too.
+    effects = predict_variant_effects(
+        model,
+        variant_data,
+        tracks=target_indices,
+        species=species,
+        batch_size=batch_size,
+        bins=ve_cfg.get("bins"),
+        reduce_bins=ve_cfg.get("reduce_bins", "sum"),
+    )
+    if len(effects.variants) == 0:
         logger.warning("No variants were successfully processed")
         return
-
-    result_df = pd.DataFrame(results)
+    result_df = effects.to_dataframe(
+        log2_fold_change=ve_cfg.get("log2_fold_change", False), pseudocount=ve_cfg.get("pseudocount", 0.0)
+    )
+    result_df["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
+    result_df["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
     output_file = output_dir / ve_cfg.get("output_file", "variant_effects.tsv")
     result_df.to_csv(output_file, sep="\t", index=False)
     logger.info(f"Saved variant effects to {output_file}")
 
-    _save_targets_metadata(target_names, output_file.parent)
+    _save_targets_metadata(target_indices, target_names, output_file.parent, ve_cfg.get("reference_assembly"))
 
     # Multi-track prioritization
     dpi = cfg.plot.dpi
@@ -88,47 +87,18 @@ def run_variant_effects(
     # Per-target plots
     _generate_plots(
         result_df,
+        variant_data,
         target_indices,
         target_names,
         ve_cfg,
         model,
         cfg,
         output_dir,
-        device,
         species,
+        batch_size,
         input_length,
-        seq_to_indices,
-        PADDING_INDEX,
         Fasta,
     )
-
-
-def _resolve_targets(ve_cfg, model, species):
-    """Resolve target indices and names from config and model."""
-    target_idx_cfg = ve_cfg.get("target_idx", None)
-    if target_idx_cfg is None:
-        target_indices = None
-    elif isinstance(target_idx_cfg, int):
-        target_indices = [target_idx_cfg]
-    else:
-        target_indices = list(target_idx_cfg)
-
-    if isinstance(model.target_names, dict):
-        sp = species
-        if sp not in model.target_names:
-            available = list(model.target_names.keys())
-            logger.error("Species %r not in model target_names. Available: %s", sp, available)
-            raise ValueError(f"Species '{sp}' not in model target_names. Available: {available}")
-        all_target_names = model.target_names[sp]
-    else:
-        all_target_names = model.target_names
-
-    if target_indices is None:
-        target_indices = list(range(len(all_target_names)))
-        logger.info(f"target_idx not specified; using all {len(target_indices)} available targets")
-
-    target_names = [all_target_names[i] for i in target_indices]
-    return target_indices, target_names
 
 
 def _load_variant_data(ve_cfg, input_length):
@@ -151,6 +121,7 @@ def _load_variant_data(ve_cfg, input_length):
             tsv_path=gwas_file,
             fasta_path=ve_cfg.fasta_file,
             input_length=input_length,
+            variant_col=ve_cfg.get("variant_col"),
             sep=ve_cfg.get("separator", "\t"),
             chr_col=ve_cfg.get("chr_col", "CHR_ID"),
             pos_col=ve_cfg.get("pos_col", "CHR_POS"),
@@ -162,44 +133,14 @@ def _load_variant_data(ve_cfg, input_length):
         raise ValueError("variant_effects requires either 'vcf_file' or 'gwas_file' to be set")
 
 
-def _run_inference(model, variant_data, target_indices, target_names, batch_size, device, species):
-    """Run GPU inference on all variant pairs."""
-    results: list[dict] = []
-    pbar = tqdm(total=len(variant_data), desc="GPU processing", unit="var")
-
-    for wt_batch_t, alt_batch_t, meta_batch in variant_data.iter_batches(batch_size):
-        n = len(wt_batch_t)
-        all_seqs = torch.cat([wt_batch_t, alt_batch_t], dim=0).to(device)  # (2n, L)
-        with torch.no_grad():
-            out = model(all_seqs)
-            if isinstance(out, dict):
-                out = out[species]
-        out_summed = out.sum(dim=1)  # (2n, tracks)
-        wt_out = out_summed[:n]
-        alt_out = out_summed[n:]
-        delta = (alt_out - wt_out).cpu().numpy()  # (n, tracks)
-
-        for row_dict, delta_row in zip(meta_batch.to_dict("records"), delta, strict=True):
-            record = dict(row_dict)
-            record["target_idx"] = target_indices[0] if len(target_indices) == 1 else str(target_indices)
-            record["target_name"] = target_names[0] if len(target_names) == 1 else ",".join(target_names)
-            for ti, tname in zip(target_indices, target_names, strict=True):
-                record[f"delta_{tname}"] = float(delta_row[ti])
-            results.append(record)
-
-        pbar.update(n)
-
-    pbar.close()
-    logger.info(f"Processed {len(results)} variants")
-    return results
-
-
-def _save_targets_metadata(target_names, output_dir):
-    """Save targets metadata TSV."""
+def _save_targets_metadata(
+    target_indices: list[int], target_names: list[str], output_dir: Path, reference_assembly: str | None
+) -> None:
+    """Write model track indices in export order and the declared FASTA assembly, if known."""
     targets_df = pd.DataFrame(
         {
-            "index": range(len(target_names)),
-            "genome": "hg38",
+            "index": target_indices,
+            "genome": reference_assembly,
             "identifier": target_names,
             "description": target_names,
         }
@@ -432,17 +373,16 @@ def _plot_track_distribution(
 
 def _generate_plots(
     result_df,
+    variant_data,
     target_indices,
     target_names,
     ve_cfg,
     model,
     cfg,
     output_dir,
-    device,
     species,
+    batch_size,
     input_length,
-    seq_to_indices,
-    PADDING_INDEX,
     Fasta,
 ) -> None:
     """Generate distribution histograms and top-N hit plots."""
@@ -457,16 +397,6 @@ def _generate_plots(
     )
 
     fasta = Fasta(ve_cfg.fasta_file)
-
-    def _encode(seq_str: str) -> torch.Tensor:
-        arr = seq_to_indices(seq_str).astype(np.int64)
-        t = torch.from_numpy(arr)
-        n = len(t)
-        if n < input_length:
-            t = torch.cat([t, torch.full((input_length - n,), PADDING_INDEX, dtype=t.dtype)])
-        elif n > input_length:
-            t = t[:input_length]
-        return t
 
     plot_top_n = ve_cfg.get("plot_top_n", 10)
     mapped_gene_col = ve_cfg.get("mapped_gene_col", "MAPPED_GENE")
@@ -486,6 +416,7 @@ def _generate_plots(
         if plot_top_n > 0:
             _plot_top_hits(
                 result_df,
+                variant_data,
                 delta_col,
                 tname,
                 safe_tname,
@@ -495,12 +426,11 @@ def _generate_plots(
                 model,
                 cfg,
                 output_dir,
-                device,
                 species,
+                batch_size,
                 input_length,
                 model_bin_size,
                 fasta,
-                _encode,
                 plot_top_n,
                 mapped_gene_col,
                 load_genes_from_gtf,
@@ -532,6 +462,7 @@ def _plot_histogram(result_df, delta_col, tname, safe_tname, output_dir, *, dpi:
 
 def _plot_top_hits(
     result_df,
+    variant_data,
     delta_col,
     tname,
     safe_tname,
@@ -541,12 +472,11 @@ def _plot_top_hits(
     model,
     cfg,
     output_dir,
-    device,
     species,
+    batch_size,
     input_length,
     model_bin_size,
     fasta,
-    encode_fn,
     plot_top_n,
     mapped_gene_col,
     load_genes_from_gtf,
@@ -560,7 +490,17 @@ def _plot_top_hits(
     top_rows = result_df.reindex(result_df[delta_col].abs().nlargest(plot_top_n).index)
     logger.info(f"Generating top-{plot_top_n} hit plots for {tname}")
 
-    for rank, (_, hit) in enumerate(top_rows.iterrows(), start=1):
+    # result_df rows are the variants in order, so its index selects them. One call predicts
+    # every plotted variant through the scoring path the deltas came from.
+    profiles = predict_variant_profiles(
+        model,
+        variant_data[top_rows.index.to_list()],
+        tracks=[target_indices[target_names.index(tname)]],
+        species=species,
+        batch_size=batch_size,
+    )
+
+    for position, (rank, (_, hit)) in enumerate(enumerate(top_rows.iterrows(), start=1)):
         chrom = str(hit["chrom"])
         try:
             pos = int(hit["pos"])
@@ -569,39 +509,25 @@ def _plot_top_hits(
         alt_allele = str(hit["alt"])
         ref_base = str(hit["ref"])
 
-        pos_0 = pos - 1
-        half = input_length // 2
-        chrom_len = len(fasta[chrom])
-        window_start = max(0, pos_0 - half)
-        window_end = window_start + input_length
-        if window_end > chrom_len:
-            window_end = chrom_len
-            window_start = max(0, window_end - input_length)
-        window_start = int(window_start)
-        window_end = int(window_end)
-        wt_str = str(fasta[chrom][window_start:window_end]).upper()
-        var_in_window = pos_0 - window_start
-        alt_str = wt_str[:var_in_window] + alt_allele + wt_str[var_in_window + 1 :]
+        # The window the loader built for this variant, for the annotations and the x axis.
+        window_start, window_end = variant_window(pos, len(fasta[chrom]), input_length)
+        var_in_window = pos - 1 - window_start
+        wt_bins = profiles.reference[position, :, 0]  # (output_bins,)
+        alt_bins = profiles.alternate[position, :, 0]
 
-        wt_t = encode_fn(wt_str).unsqueeze(0).to(device)
-        alt_t = encode_fn(alt_str).unsqueeze(0).to(device)
-
-        with torch.no_grad():
-            both_out = model(torch.cat([wt_t, alt_t]))
-            if isinstance(both_out, dict):
-                both_out = both_out[species]
-        ti = target_indices[target_names.index(tname)]
-        wt_bins = both_out[0, :, ti].cpu().numpy()
-        alt_bins = both_out[1, :, ti].cpu().numpy()
-
-        n_input_bins = input_length // model_bin_size
+        content_length = window_end - window_start
+        # Read conservation on real bases when the model window extends beyond a short contig.
+        annotation_bin_size = 1 if content_length < input_length else model_bin_size
+        n_input_bins = content_length // annotation_bin_size
         # A pooled scalar output summarises the whole input, so its one bin spans the window.
         track_bin_size = input_length if output_geometry == "scalar" else model_bin_size
 
         # Genomic annotations
         genes = load_genes_from_gtf(ve_cfg.gtf_file, chrom, window_start, window_end) if ve_cfg.get("gtf_file") else []
         phylop_scores = (
-            extract_bigwig_values(ve_cfg.phylop_file, chrom, window_start, window_end, n_input_bins, model_bin_size)
+            extract_bigwig_values(
+                ve_cfg.phylop_file, chrom, window_start, window_end, n_input_bins, annotation_bin_size
+            )
             if ve_cfg.get("phylop_file")
             else None
         )
@@ -648,7 +574,8 @@ def _plot_top_hits(
             wt_bins=wt_bins,
             alt_bins=alt_bins,
             bin_size=track_bin_size,
-            model_bin_size=model_bin_size,
+            input_length=input_length,
+            model_bin_size=annotation_bin_size,
             title=plot_title,
             genes=genes or None,
             phylop_scores=phylop_scores,
