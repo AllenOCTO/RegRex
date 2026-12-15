@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import subprocess
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
@@ -170,3 +172,65 @@ def test_invalid_preview_arguments_are_rejected(
     assert result.returncode != 0
     assert message in result.stderr
     assert _git(origin, "rev-parse", "gh-pages") == before
+
+
+@pytest.mark.parametrize(
+    ("kind", "changed", "markers", "expected_kind", "requests_build"),
+    [
+        ("source", False, [None, f"source {SHA_B}", f"source {SHA_A}"], "source", True),
+        ("executed", True, [f"source {SHA_A}", f"executed {SHA_A}"], "executed", True),
+        ("source", False, [f"executed {SHA_A}"], "executed", False),
+        ("source", True, [f"source {SHA_A}"], "source", True),
+    ],
+)
+def test_share_preview_waits_for_deployed_provenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    changed: bool,
+    markers: list[str | None],
+    expected_kind: str,
+    requests_build: bool,
+) -> None:
+    preview = tmp_path / "pages" / "previews" / "pr-7"
+    preview.mkdir(parents=True)
+    (preview / ".preview-build").write_text(f"{kind} {SHA_A}\n")
+    # Verify that a retry still requests a build for a stale site and only
+    # posts a comment after the preview serves the requested revision.
+    paths: list[str] = []
+
+    class MarkerHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            marker = markers[len(paths)]
+            paths.append(self.path)
+            self.send_response(404 if marker is None else 200)
+            self.end_headers()
+            if marker is not None:
+                self.wfile.write(marker.encode())
+
+    for command, script in {"sleep": ":", "gh": 'echo "$*" >> gh-calls'}.items():
+        executable = tmp_path / command
+        executable.write_text(f"#!/bin/sh\n{script}\n")
+        executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+
+    with HTTPServer(("127.0.0.1", 0), MarkerHandler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}/previews/pr-7/"
+        try:
+            result, _ = _run(tmp_path, "share-preview", "pages", "7", url, SHA_A, str(changed).lower())
+        finally:
+            server.shutdown()
+            thread.join()
+
+    assert result.returncode == 0, result.stderr
+    assert len(paths) == len(markers)
+    assert all(path.startswith("/previews/pr-7/.preview-build?") for path in paths)
+    calls = (tmp_path / "gh-calls").read_text()
+    assert calls.count("--method POST repos/owner/repo/pages/builds") == int(requests_build)
+    assert calls.count("--method POST repos/owner/repo/issues/7/comments") == 1
+    expected_label = "with executed tutorials" if expected_kind == "executed" else "source only"
+    assert expected_label in calls and SHA_A in calls and url in calls
