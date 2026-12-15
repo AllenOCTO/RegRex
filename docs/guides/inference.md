@@ -14,6 +14,7 @@
 
     # Variant effect prediction: GWAS/VCF + reference FASTA
     uv run regrex-variant-effects \
+        variant_effects.target_idx=0 \
         variant_effects.gwas_file=gwas.tsv \
         variant_effects.fasta_file=hg38.fa
     ```
@@ -198,16 +199,47 @@ Pin specific devices with `method.devices=[cuda:0,cuda:1]`.
 
 ### Variant effect prediction (SAD)
 
+For in-memory Python results, use `regrex.score_variants(model, "variants.vcf",
+fasta="hg38.fa", tracks=["track_name"])`. It returns paired REF and ALT predictions
+and their difference; see the [variant effect tutorial](../generated/tutorials/variant_effect_prediction.ipynb).
+To see where along the output a variant acts, `regrex.variant_profiles(model, variants[rows],
+tracks=["track_name"])` returns REF and ALT in every output bin for the variants you select;
+the command line draws its top-hit plots from the same profiles. Choose tracks explicitly for multi-track
+models with `variant_effects.target_idx`. To average bins 2 and 3, set `variant_effects.bins=[2,4]`
+and `variant_effects.reduce_bins=mean`. For a TSV with a `chrom:pos:ref:alt` column, pass its name
+as `variant_effects.variant_col`.
+
+By default, both interfaces sum all output bins. A single-track model selects its only track.
+For multi-species models, Python requires an explicit `species`; the CLI preset defaults to
+`species=human`. The Python batch size defaults to 32 variants and the CLI preset uses 8. On the command line,
+`targets.txt` lists the selected model indices and names in the same order as the prediction
+columns. Set `variant_effects.reference_assembly` to the assembly of your input FASTA
+(for example, `GRCm39`) to record it in the `genome` column. The column is blank by default.
+
+Both routes report the same two extras:
+
+- **Log2 fold change.** `effects.log2_fold_change(pseudocount=...)` in Python, or
+  `variant_effects.log2_fold_change=true` (with `variant_effects.pseudocount`) on the command
+  line, which adds a `log2fc_<track>` column. It needs positive predictions; for a model whose
+  outputs can be zero or negative, compare with the difference instead.
+- **Skipped records.** Indels, records on a chromosome the FASTA lacks, and records whose REF
+  allele disagrees with the FASTA are not scored. `effects.skipped` (and `VariantData.skipped`)
+  counts them by reason. With `max_variants`, counting stops after the requested number of
+  unique accepted alleles. If the input has no scoreable alleles, Python returns zero rows
+  with the recorded skip counts. The CLI logs a warning and writes no prediction table or plots.
+
 ```bash
 # From a GWAS Catalog TSV
 uv run regrex-variant-effects \
     model=enformer_pretrained \
+    variant_effects.target_idx=0 \
     variant_effects.gwas_file=/path/to/gwas.tsv \
     variant_effects.fasta_file=/path/to/hg38.fa
 
 # From a VCF/BCF
 uv run regrex-variant-effects \
     model=enformer_pretrained \
+    variant_effects.target_idx=0 \
     variant_effects.vcf_file=/path/to/variants.vcf \
     variant_effects.fasta_file=/path/to/hg38.fa
 ```

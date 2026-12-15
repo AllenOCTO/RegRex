@@ -2,12 +2,13 @@
 VariantData: paired WT/ALT sequence container for variant effect prediction.
 
 Supports VCF/BCF/GVCF (via pysam) and GWAS Catalog TSV input formats.
-Each record is a biallelic SNP; indels and multi-allelic sites are skipped.
+Each accepted allele is a SNP; VCF sites with multiple ALT alleles are expanded.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -17,9 +18,17 @@ from tqdm import tqdm
 
 from regrex.data.inputs.base import BaseSequenceData
 from regrex.utils.logger import setup_logger
-from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices
+from regrex.utils.sequence_encoding import PADDING_INDEX, seq_to_indices, validate_dna_sequence
 
 logger = setup_logger(__name__)
+
+#: Reasons a loader leaves a record out, the keys of `VariantData.skipped`.
+SKIPPED_NOT_SNP = "not_a_snp"  # an indel, a symbolic allele or an allele that is not one of A/C/G/T
+SKIPPED_UNKNOWN_CHROMOSOME = "unknown_chromosome"  # the chromosome is not in the reference FASTA
+SKIPPED_REFERENCE_MISMATCH = "reference_mismatch"  # the stated REF allele is not the FASTA base
+SKIPPED_WINDOW_ERROR = "window_error"  # the window around the variant could not be read
+SKIPPED_UNPARSED = "unparsed"  # a table row without a usable chromosome, position or variant ID
+SKIPPED_DUPLICATE = "duplicate"  # a repeat of an earlier accepted allele
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +80,17 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     the position is not a positive integer, or either allele is not a
     single ACGT nucleotide.  Only SNPs are accepted.
     """
+    parsed = _parse_variant_id_fields(variant_id)
+    if parsed is None:
+        return None
+    chrom, pos, ref, alt = parsed
+    if not _is_snp_alleles(ref, alt):
+        return None
+    return chrom, pos, ref, alt
+
+
+def _parse_variant_id_fields(variant_id: str) -> tuple[str, int, str, str] | None:
+    """Parse coordinates and allele fields, leaving SNP validation to the caller."""
     if not isinstance(variant_id, str):
         return None
     parts = variant_id.strip().split(":")
@@ -79,10 +99,6 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     chrom, pos_str, ref, alt = parts
     ref = ref.upper().strip()
     alt = alt.upper().strip()
-    if len(ref) != 1 or len(alt) != 1:
-        return None
-    if ref not in "ACGT" or alt not in "ACGT":
-        return None
     try:
         pos = int(pos_str)
     except ValueError:
@@ -90,6 +106,50 @@ def _parse_variant_id(variant_id: str) -> tuple[str, int, str, str] | None:
     if pos <= 0:
         return None
     return chrom, pos, ref, alt
+
+
+def _is_snp_alleles(ref: str, alt: str) -> bool:
+    return len(ref) == 1 and len(alt) == 1 and ref in "ACGT" and alt in "ACGT"
+
+
+def _skip_variant(
+    fasta,
+    key: tuple[str, int, str],
+    declared_ref: str | None,
+    seen: set[tuple[str, int, str]],
+    skipped: Counter[str],
+) -> bool:
+    """Check a declared REF and prior acceptance before fetching a sequence window."""
+    chrom, pos, _ = key
+    if declared_ref is not None:
+        fasta_ref = str(fasta[chrom][pos - 1]).upper()
+        if not fasta_ref:
+            raise IndexError(f"Position {pos} is outside {chrom}.")
+        if declared_ref != fasta_ref:
+            logger.warning("Skipping %s:%d — REF=%s does not match FASTA base=%s", chrom, pos, declared_ref, fasta_ref)
+            skipped[SKIPPED_REFERENCE_MISMATCH] += 1
+            return True
+    if key in seen:
+        skipped[SKIPPED_DUPLICATE] += 1
+        return True
+    return False
+
+
+def variant_window(pos_1based: int, chrom_length: int, input_length: int) -> tuple[int, int]:
+    """Half-open genomic bounds ``[start, end)`` of the window a loader builds around a variant.
+
+    The window is centred on the variant and shifted to stay inside the chromosome, so the
+    variant sits at ``pos_1based - 1 - start``, which is ``input_length // 2`` away from a
+    chromosome end. On a chromosome shorter than ``input_length`` the window is the whole
+    chromosome.
+    """
+    pos_0 = pos_1based - 1
+    window_start = max(0, pos_0 - input_length // 2)
+    window_end = window_start + input_length
+    if window_end > chrom_length:
+        window_end = chrom_length
+        window_start = max(0, window_end - input_length)
+    return int(window_start), int(window_end)
 
 
 def _build_wt_alt_tensors(
@@ -124,15 +184,7 @@ def _build_wt_alt_tensors(
         Reference base read from the FASTA at this position.
     """
     pos_0 = pos_1based - 1
-    chrom_len = len(fasta[chrom])
-    half = input_length // 2
-    window_start = max(0, pos_0 - half)
-    window_end = window_start + input_length
-    if window_end > chrom_len:
-        window_end = chrom_len
-        window_start = max(0, window_end - input_length)
-    window_start = int(window_start)
-    window_end = int(window_end)
+    window_start, window_end = variant_window(pos_1based, len(fasta[chrom]), input_length)
 
     wt_str = str(fasta[chrom][window_start:window_end]).upper()
     var_in_window = pos_0 - window_start
@@ -210,6 +262,7 @@ class VariantData(BaseSequenceData):
         input_length: int | None = None,
         bin_size: int = 1,
         device: torch.device = torch.device("cpu"),
+        skipped: Mapping[str, int] | None = None,
     ) -> None:
         if wt_sequences.shape != alt_sequences.shape:
             logger.error(
@@ -238,6 +291,7 @@ class VariantData(BaseSequenceData):
         self._input_length = int(input_length)
         self._bin_size = int(bin_size)
         self._model_device = device
+        self._skipped = {reason: int(count) for reason, count in (skipped or {}).items() if count}
 
     def __len__(self) -> int:
         return int(self._integer_encoded.shape[0])
@@ -261,6 +315,15 @@ class VariantData(BaseSequenceData):
     def metadata_df(self) -> pd.DataFrame:
         """Variant metadata DataFrame with `N` rows."""
         return self._metadata_df
+
+    @property
+    def skipped(self) -> dict[str, int]:
+        """How many input records the loader left out, by reason; empty when none were.
+
+        The reasons are the ``SKIPPED_*`` constants of this module. The counts describe the
+        file the data was loaded from, so a selection of the variants keeps them.
+        """
+        return dict(self._skipped)
 
     @property
     def original_lengths(self) -> list[int]:
@@ -307,6 +370,7 @@ class VariantData(BaseSequenceData):
             input_length=self._input_length,
             bin_size=self._bin_size,
             device=self._model_device,
+            skipped=self._skipped,
         )
 
     def iter_batches(self, batch_size: int) -> Iterator[tuple[torch.Tensor, torch.Tensor, pd.DataFrame]]:
@@ -336,6 +400,78 @@ class VariantData(BaseSequenceData):
             )
 
     # ------------------------------------------------------------------
+    # Factory: paired DNA strings (no reference genome)
+    # ------------------------------------------------------------------
+
+    @classmethod
+    def from_sequences(
+        cls,
+        wt_sequences: Sequence[str],
+        alt_sequences: Sequence[str],
+        metadata_df: pd.DataFrame | None = None,
+        input_length: int | None = None,
+        bin_size: int = 1,
+    ) -> VariantData:
+        """Build paired windows from reference and alternate DNA strings.
+
+        Use this when the windows already exist, for example from an MPRA
+        design, so no reference genome is needed. Each pair must have equal
+        length; windows shorter than ``input_length`` are right-padded with
+        :data:`~regrex.utils.sequence_encoding.PADDING_INDEX`. ``input_length``
+        defaults to the longest window. ``metadata_df`` supplies one row per
+        pair and defaults to an empty frame. Pass one pair as two one-item
+        lists: a bare string is rejected, because it would be read as one
+        single-base window per character.
+        """
+        if isinstance(wt_sequences, str) or isinstance(alt_sequences, str):
+            msg = (
+                "wt_sequences and alt_sequences must be sequences of DNA strings, not one string. "
+                "Wrap a single pair in lists: from_sequences([wt], [alt])."
+            )
+            logger.error(msg)
+            raise TypeError(msg)
+        if len(wt_sequences) != len(alt_sequences):
+            msg = f"Got {len(wt_sequences)} wt_sequences but {len(alt_sequences)} alt_sequences."
+            logger.error(msg)
+            raise ValueError(msg)
+        for index, (wt, alt) in enumerate(zip(wt_sequences, alt_sequences, strict=True)):
+            if len(wt) != len(alt):
+                msg = f"Pair {index}: wt length {len(wt)} != alt length {len(alt)}."
+                logger.error(msg)
+                raise ValueError(msg)
+            if not (validate_dna_sequence(wt) and validate_dna_sequence(alt)):
+                msg = f"Pair {index}: sequences must contain only A, C, G, T or N."
+                logger.error(msg)
+                raise ValueError(msg)
+        lengths = [len(wt) for wt in wt_sequences]
+        if input_length is None:
+            if not lengths:
+                msg = "input_length is required when no sequences are given."
+                logger.error(msg)
+                raise ValueError(msg)
+            input_length = max(lengths)
+        if lengths and max(lengths) > input_length:
+            msg = f"Longest window {max(lengths)} exceeds input_length {input_length}."
+            logger.error(msg)
+            raise ValueError(msg)
+
+        def encode(strings: Sequence[str]) -> torch.Tensor:
+            encoded = torch.full((len(strings), input_length), PADDING_INDEX, dtype=torch.int64)
+            for row, seq in enumerate(strings):
+                encoded[row, : len(seq)] = torch.from_numpy(seq_to_indices(seq.upper()).astype(np.int64))
+            return encoded
+
+        if metadata_df is None:
+            metadata_df = pd.DataFrame(index=range(len(wt_sequences)))
+        return cls(
+            wt_sequences=encode(wt_sequences),
+            alt_sequences=encode(alt_sequences),
+            metadata_df=metadata_df,
+            input_length=input_length,
+            bin_size=bin_size,
+        )
+
+    # ------------------------------------------------------------------
     # Factory: VCF / GVCF
     # ------------------------------------------------------------------
 
@@ -349,7 +485,8 @@ class VariantData(BaseSequenceData):
     ) -> VariantData:
         """Load biallelic SNPs from a VCF, VCF.gz, BCF, or GVCF file.
 
-        Multi-allelic sites are expanded to one record per ALT allele.
+        Multi-allelic sites are expanded to one record per ALT allele. A declared REF
+        must match the FASTA. Only the first accepted occurrence of each allele is kept.
         Indels, symbolic alleles (`<NON_REF>`, `<*>`, etc.), and
         records on chromosomes absent from the FASTA are skipped with a
         warning summary at the end.
@@ -363,7 +500,7 @@ class VariantData(BaseSequenceData):
         input_length
             Model input length; sequence windows are centred on each variant.
         max_variants
-            Maximum number of SNPs to load (`None` = all).
+            Maximum number of unique SNPs to load (`None` = all).
 
         Returns
         -------
@@ -382,9 +519,8 @@ class VariantData(BaseSequenceData):
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
 
-        n_skipped_indel = 0
-        n_skipped_chrom = 0
-        n_skipped_error = 0
+        skipped: Counter[str] = Counter()
+        seen: set[tuple[str, int, str]] = set()
         n_loaded = 0
 
         with pysam.VariantFile(str(vcf_path)) as vcf:
@@ -394,6 +530,7 @@ class VariantData(BaseSequenceData):
 
                 alts = record.alts
                 if not alts:
+                    skipped[SKIPPED_NOT_SNP] += 1
                     continue
 
                 for alt in alts:
@@ -403,37 +540,31 @@ class VariantData(BaseSequenceData):
                     ref = record.ref
 
                     # Skip indels and symbolic alleles
-                    if len(ref) != 1 or len(alt) != 1 or alt.upper() not in "ACGT":
-                        n_skipped_indel += 1
+                    if not _is_snp_alleles(ref.upper(), alt.upper()):
+                        skipped[SKIPPED_NOT_SNP] += 1
                         continue
 
                     chrom = _normalise_chrom(record.chrom, fasta_keys)
                     if chrom is None:
-                        n_skipped_chrom += 1
+                        skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1
                         continue
 
                     # pysam VariantRecord.pos is 1-based (same as VCF POS field)
                     pos_1based = record.pos
 
+                    key = (chrom, pos_1based, alt.upper())
                     try:
+                        if _skip_variant(fasta, key, ref.upper(), seen, skipped):
+                            continue
                         wt_t, alt_t, ref_base = _build_wt_alt_tensors(
                             fasta, chrom, pos_1based, alt.upper(), input_length
                         )
-                        if ref.upper() != ref_base.upper():
-                            logger.warning(
-                                "Skipping %s:%d — VCF REF=%s does not match FASTA base=%s",
-                                chrom,
-                                pos_1based,
-                                ref,
-                                ref_base,
-                            )
-                            n_skipped_error += 1
-                            continue
                     except (KeyError, IndexError, ValueError) as exc:
                         logger.warning("Skipping %s:%d — %s", chrom, pos_1based, exc)
-                        n_skipped_error += 1
+                        skipped[SKIPPED_WINDOW_ERROR] += 1
                         continue
 
+                    seen.add(key)
                     wt_list.append(wt_t)
                     alt_list.append(alt_t)
                     meta_rows.append(
@@ -447,24 +578,25 @@ class VariantData(BaseSequenceData):
                     )
                     n_loaded += 1
 
-        logger.info(
-            "Loaded %d SNPs from VCF (%d indels/symbolic skipped, %d unknown chrom, %d errors)",
-            n_loaded,
-            n_skipped_indel,
-            n_skipped_chrom,
-            n_skipped_error,
-        )
+        logger.info("Loaded %d SNPs from VCF; skipped by reason: %s", n_loaded, dict(skipped) or "none")
 
         if n_loaded == 0:
             logger.warning("No valid SNPs found in %s — returning empty VariantData", vcf_path)
             empty = torch.empty((0, input_length), dtype=torch.int64)
-            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame(), input_length=input_length)
+            return cls(
+                wt_sequences=empty,
+                alt_sequences=empty,
+                metadata_df=pd.DataFrame(),
+                input_length=input_length,
+                skipped=skipped,
+            )
 
         return cls(
             wt_sequences=torch.stack(wt_list),
             alt_sequences=torch.stack(alt_list),
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
+            skipped=skipped,
         )
 
     # ------------------------------------------------------------------
@@ -488,7 +620,10 @@ class VariantData(BaseSequenceData):
 
         All original file columns are carried through into `metadata_df`
         so that downstream outputs can include GWAS annotation columns.
-        `ref` and `alt` columns (derived from the FASTA) are added;
+        The loader skips a declared REF that disagrees with the FASTA, and keeps
+        the first accepted allele per chromosome, position and ALT. GWAS rows
+        without a declared REF use the FASTA reference. Normalized `ref` and `alt`
+        columns are added;
         they overwrite any existing columns with those names.
 
         Parameters
@@ -515,7 +650,7 @@ class VariantData(BaseSequenceData):
             When provided, *chr_col*, *pos_col*, and *allele_col* are
             ignored.
         max_variants
-            Cap on number of rows processed (`None` = all).
+            Maximum number of unique SNPs to load (`None` = all).
 
         Returns
         -------
@@ -525,8 +660,6 @@ class VariantData(BaseSequenceData):
 
         tsv_path = Path(tsv_path)
         df = pd.read_csv(tsv_path, sep=sep)
-        if max_variants is not None:
-            df = df.head(int(max_variants))
         logger.info("Loaded %d rows from %s", len(df), tsv_path)
 
         if variant_col is not None:
@@ -540,7 +673,6 @@ class VariantData(BaseSequenceData):
                 raise ValueError(
                     f"Required column {variant_col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
                 )
-            dedup_cols = [variant_col]
         else:
             for col in [chr_col, pos_col, allele_col]:
                 if col not in df.columns:
@@ -553,14 +685,6 @@ class VariantData(BaseSequenceData):
                     raise ValueError(
                         f"Required column {col!r} not found in {tsv_path}. Available columns: {list(df.columns)}"
                     )
-            dedup_cols = [chr_col, pos_col, allele_col]
-
-        # Deduplicate — keep first occurrence
-        n_before = len(df)
-        df = df.drop_duplicates(subset=dedup_cols, keep="first").reset_index(drop=True)
-        n_dup = n_before - len(df)
-        if n_dup > 0:
-            logger.info("Removed %d duplicate variants; %d unique remain", n_dup, len(df))
 
         fasta = Fasta(str(fasta_path))
         fasta_keys = set(fasta.keys())
@@ -568,60 +692,61 @@ class VariantData(BaseSequenceData):
         wt_list: list[torch.Tensor] = []
         alt_list: list[torch.Tensor] = []
         meta_rows: list[dict] = []
-        n_skipped = 0
+        skipped: Counter[str] = Counter()
+        seen: set[tuple[str, int, str]] = set()
 
         for _, row in tqdm(df.iterrows(), total=len(df), desc="Loading TSV variants", leave=False):
+            if max_variants is not None and len(wt_list) >= max_variants:
+                break
             if variant_col is not None:
-                parsed = _parse_variant_id(str(row[variant_col]))
+                parsed = _parse_variant_id_fields(str(row[variant_col]))
                 if parsed is None:
-                    n_skipped += 1
+                    skipped[SKIPPED_UNPARSED] += 1
                     continue
                 chrom_raw, pos, ref_from_col, alt_allele = parsed
+                if not _is_snp_alleles(ref_from_col, alt_allele):
+                    skipped[SKIPPED_NOT_SNP] += 1
+                    continue
                 chrom = _normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
-                    n_skipped += 1
+                    skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1
                     continue
             else:
                 ref_from_col = None
                 chrom_raw = str(row[chr_col]).strip()
                 if chrom_raw in ("nan", "NaN", ""):
-                    n_skipped += 1
+                    skipped[SKIPPED_UNPARSED] += 1
                     continue
                 chrom = _normalise_chrom(chrom_raw, fasta_keys)
                 if chrom is None:
-                    n_skipped += 1
+                    skipped[SKIPPED_UNKNOWN_CHROMOSOME] += 1
                     continue
 
                 try:
                     pos = int(row[pos_col])
                     if pos <= 0:
-                        n_skipped += 1
+                        skipped[SKIPPED_UNPARSED] += 1
                         continue
                 except (ValueError, TypeError):
-                    n_skipped += 1
+                    skipped[SKIPPED_UNPARSED] += 1
                     continue
 
                 alt_allele = _parse_gwas_allele(str(row[allele_col]))
                 if alt_allele is None or len(alt_allele) != 1:
-                    n_skipped += 1
+                    skipped[SKIPPED_NOT_SNP] += 1
                     continue
 
+            key = (chrom, pos, alt_allele)
             try:
+                if _skip_variant(fasta, key, ref_from_col, seen, skipped):
+                    continue
                 wt_t, alt_t, ref_base = _build_wt_alt_tensors(fasta, chrom, pos, alt_allele, input_length)
             except (KeyError, IndexError, ValueError) as exc:
                 logger.warning("Skipping %s:%d — %s", chrom, pos, exc)
-                n_skipped += 1
+                skipped[SKIPPED_WINDOW_ERROR] += 1
                 continue
 
-            if ref_from_col is not None and ref_from_col != ref_base:
-                logger.warning(
-                    "Ref mismatch at %s:%d — variant_col says %r, FASTA says %r; using FASTA ref",
-                    chrom,
-                    pos,
-                    ref_from_col,
-                    ref_base,
-                )
-
+            seen.add(key)
             wt_list.append(wt_t)
             alt_list.append(alt_t)
 
@@ -635,16 +760,24 @@ class VariantData(BaseSequenceData):
             meta_row["alt"] = alt_allele
             meta_rows.append(meta_row)
 
-        logger.info("Loaded %d variants from TSV (%d skipped)", len(wt_list), n_skipped)
+        loaded_skipped = {reason: count for reason, count in skipped.items() if count}
+        logger.info("Loaded %d variants from TSV; skipped by reason: %s", len(wt_list), loaded_skipped or "none")
 
         if len(wt_list) == 0:
             logger.warning("No valid variants found in %s — returning empty VariantData", tsv_path)
             empty = torch.empty((0, input_length), dtype=torch.int64)
-            return cls(wt_sequences=empty, alt_sequences=empty, metadata_df=pd.DataFrame(), input_length=input_length)
+            return cls(
+                wt_sequences=empty,
+                alt_sequences=empty,
+                metadata_df=pd.DataFrame(),
+                input_length=input_length,
+                skipped=skipped,
+            )
 
         return cls(
             wt_sequences=torch.stack(wt_list),
             alt_sequences=torch.stack(alt_list),
             metadata_df=pd.DataFrame(meta_rows),
             input_length=input_length,
+            skipped=skipped,
         )

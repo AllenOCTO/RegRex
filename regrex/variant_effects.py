@@ -12,6 +12,7 @@ Usage examples:
     uv run regrex-variant-effects \\
         variant_effects.gwas_file=gwas_catalog.tsv \\
         variant_effects.fasta_file=hg38.fa \\
+        variant_effects.target_idx=0 \\
         model=enformer_pretrained
 
     # Multi-track analysis with custom thresholds
